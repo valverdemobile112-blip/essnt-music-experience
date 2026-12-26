@@ -1,11 +1,12 @@
 // Gesture handler must load before navigation modules (Expo Router requirement).
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "../global.css";
+import { Geist_400Regular, Geist_500Medium, Geist_600SemiBold, Geist_700Bold, useFonts } from "@expo-google-fonts/geist";
 import Constants from "expo-constants";
 import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { colorScheme } from "nativewind";
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -19,6 +20,9 @@ import { ExpandHost } from "../components/ui/ExpandCard";
 import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
 import { navigationThemes, useAppColorScheme } from "../lib/theme";
 import { ToastHost } from "../components/ui/Toast";
+import { PlaylistPickerHost, TrackMenuHost } from "../components/essnt/Menus";
+import { hydrate, useStore } from "../lib/store";
+import { useThemeColors } from "../lib/theme";
 
 // Only Quick view has a document; the phone's type check has no DOM types.
 declare const document: {
@@ -57,6 +61,25 @@ export const unstable_settings = {
 export default function RootLayout() {
   const scheme = useAppColorScheme();
   const entranceReady = useEntranceReady();
+  const [fontsReady] = useFonts({ Geist_400Regular, Geist_500Medium, Geist_600SemiBold, Geist_700Bold });
+  const stateReady = useStore((s) => s.ready);
+  const c = useThemeColors();
+
+  useEffect(() => {
+    void hydrate();
+  }, []);
+
+  // Pushed screens with a title bar: settings and the plain lists.
+  const bar = {
+    headerShown: true,
+    headerShadowVisible: false,
+    headerTintColor: c.foreground,
+    headerTitleStyle: { color: c.foreground, fontFamily: "Geist_600SemiBold" },
+    headerBackButtonDisplayMode: "minimal",
+    headerStyle: Platform.OS === "web" ? { backgroundColor: c.background } : undefined,
+    contentStyle: { backgroundColor: c.background },
+  } as const;
+  const sheet = { presentation: "modal", animation: "slide_from_bottom" } as const;
 
   useLayoutEffect(() => {
     // Native applies app.json's userInterfaceStyle itself; on web nothing reads it, so seed NativeWind's store.
@@ -71,7 +94,7 @@ export default function RootLayout() {
   }, [scheme]);
 
   // A few milliseconds on Android and web, while storage answers which screens have had their entrance.
-  if (!entranceReady) return null;
+  if (!entranceReady || !fontsReady || !stateReady) return null;
 
   return (
     // Native gesture components need this root, and Expo Router does not provide it.
@@ -86,12 +109,21 @@ export default function RootLayout() {
                 <OSBridge />
                 <StatusBar style="auto" />
                 <ExpandHost>
-                  <Stack
-                    screenOptions={{
-                      headerShown: false,
-                      ...platformStackOptions,
-                    }}
-                  />
+                  <Stack screenOptions={{ headerShown: false, ...platformStackOptions, contentStyle: { backgroundColor: c.background } }}>
+                    <Stack.Screen name="(tabs)" />
+                    <Stack.Screen name="player" options={sheet} />
+                    <Stack.Screen name="login" options={sheet} />
+                    <Stack.Screen name="playlist-edit" options={sheet} />
+                    <Stack.Screen name="history" options={{ ...bar, title: "Historial" }} />
+                    <Stack.Screen name="downloads" options={{ ...bar, title: "Descargas" }} />
+                    <Stack.Screen name="replay" options={{ ...bar, title: "Replay" }} />
+                    <Stack.Screen name="genre/[id]" options={{ ...bar, title: "" }} />
+                    <Stack.Screen name="settings/index" options={{ ...bar, title: "Configuración" }} />
+                    <Stack.Screen name="settings/[section]/index" options={{ ...bar, title: "" }} />
+                    <Stack.Screen name="settings/[section]/[item]" options={{ ...bar, title: "" }} />
+                  </Stack>
+                  <TrackMenuHost />
+                  <PlaylistPickerHost />
                 </ExpandHost>
                 <ToastHost />
               </ThemeProvider>
