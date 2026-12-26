@@ -17,14 +17,14 @@ import { T } from "./T";
 /** Room a tab screen keeps under its last row for the tab bar and the compact player. */
 export function useTabClearance(): number {
   const bar = useTabBarClearance();
-  const active = useStore((s) => s.queue.length > 0);
+  const active = useStore((s) => s.sessionActive && s.queue.length > 0);
   return bar + (active ? MINI_HEIGHT + 12 : 0) + 24;
 }
 
 /** Room a pushed screen keeps under its last row for the compact player. */
 export function useStackClearance(): number {
   const insets = useSafeAreaInsets();
-  const active = useStore((s) => s.queue.length > 0);
+  const active = useStore((s) => s.sessionActive && s.queue.length > 0);
   return insets.bottom + (active ? MINI_HEIGHT + 28 : 24);
 }
 

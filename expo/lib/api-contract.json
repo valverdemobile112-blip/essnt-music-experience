@@ -3,11 +3,32 @@
   "unknownEnumValue": "__unknown__",
   "operations": [
     {
+      "name": "disconnectYoutube",
+      "method": "DELETE",
+      "path": "/api/public/youtube/account",
+      "file": "src/routes/api/public/youtube.account.ts",
+      "public": false,
+      "input": null,
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "getLyrics",
       "method": "GET",
       "path": "/api/public/lyrics",
       "file": "src/routes/api/public/lyrics.ts",
-      "public": false,
+      "public": true,
       "input": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -72,11 +93,302 @@
       }
     },
     {
+      "name": "getUpdateManifest",
+      "method": "GET",
+      "path": "/api/public/updater/manifest",
+      "file": "src/routes/api/public/updater/manifest.ts",
+      "public": true,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "stable",
+              "beta",
+              "canary"
+            ]
+          },
+          "currentVersion": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "platform": {
+            "type": "string",
+            "maxLength": 20
+          }
+        }
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "versionCode": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "runtimeVersion": {
+            "type": "string"
+          },
+          "releaseChannel": {
+            "type": "string",
+            "enum": [
+              "stable",
+              "beta",
+              "canary"
+            ]
+          },
+          "releaseDate": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "changelog": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "improvements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bannerUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "apkUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updateType": {
+            "type": "string",
+            "enum": [
+              "ota",
+              "native-apk",
+              "none"
+            ]
+          },
+          "mandatory": {
+            "type": "boolean"
+          },
+          "minSupportedVersion": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "versionCode",
+          "runtimeVersion",
+          "releaseChannel",
+          "releaseDate",
+          "title",
+          "summary",
+          "changelog",
+          "improvements",
+          "fixes",
+          "bannerUrl",
+          "apkUrl",
+          "sha256",
+          "sizeBytes",
+          "updateType",
+          "mandatory",
+          "minSupportedVersion",
+          "notes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "getYoutubeAccount",
+      "method": "GET",
+      "path": "/api/public/youtube/account",
+      "file": "src/routes/api/public/youtube.account.ts",
+      "public": false,
+      "input": null,
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "channelTitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "configured",
+          "connected",
+          "channelTitle"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "listYoutubePlaylists",
+      "method": "GET",
+      "path": "/api/public/youtube/playlists",
+      "file": "src/routes/api/public/youtube.playlists.ts",
+      "public": false,
+      "input": null,
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "playlists": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "number"
+                },
+                "thumbnail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "count",
+                "thumbnail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "playlists"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "listYoutubePlaylistSongs",
+      "method": "GET",
+      "path": "/api/public/youtube/playlists/$id",
+      "file": "src/routes/api/public/youtube.playlists.$id.ts",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "songs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "videoId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "artist": {
+                  "type": "string"
+                },
+                "channel": {
+                  "type": "string"
+                },
+                "thumbnail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "videoId",
+                "title",
+                "artist",
+                "channel",
+                "thumbnail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "songs"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "searchSongs",
       "method": "GET",
       "path": "/api/public/songs/search",
       "file": "src/routes/api/public/songs.search.ts",
-      "public": false,
+      "public": true,
       "input": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -132,17 +444,59 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "startYoutubeConnect",
+      "method": "POST",
+      "path": "/api/public/youtube/account",
+      "file": "src/routes/api/public/youtube.account.ts",
+      "public": false,
+      "input": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "returnTo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "returnTo"
+        ]
+      },
+      "output": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "sources": {
     "expo/lib/lovable-api-version.ts": "sha256:bbc28bb4d07a1e7199dd69f190bbfaac8cdd318c897aebaf1647153f5536ce16",
+    "src/integrations/supabase/client.server.ts": "sha256:56ec7f9ac40ccdf96d8aba4f7fe33a586590ac63420b81e6cd5dc1e4777ee28e",
     "src/lib/api-auth.server.ts": "sha256:d021271dc0a50f3a082f494753c2dd8256bb6a0cfd2b501dc6c5830a55d4ea14",
     "src/lib/api-route.ts": "sha256:329612f84a59df70d8ffd91640bb35d99fb8adaab52d1a785ce5b2f804d4ad9c",
     "src/lib/api-schemas/music.ts": "sha256:ea4775060dc9caf2df5a66b056c7b7e2679c6b8e36bab605d3dad081f653c76a",
-    "src/lib/music.server.ts": "sha256:0e8952ca869eb0fca78068f2b3e770850543c2288d768111f216a2b26d533818",
+    "src/lib/api-schemas/updater.ts": "sha256:7694064ec038524ad503432af6ee865a78ad8b93d82a856c46920a766d06b417",
+    "src/lib/api-schemas/youtube.ts": "sha256:9f2ca7c88b8dfc6106510c4d7e81bfd1568c00ffbd85a4bfd0a67c0b15dc5315",
+    "src/lib/music.server.ts": "sha256:63b438e8ff051a188d7acf1524b2178e5c3aedfdb483aca45ab40bb8e3d3cebb",
     "src/lib/supabase-auth-api.server.ts": "sha256:c86f204e028cd834405e3e73045f139f12f423650c89774eb2a4857ccac9904e",
-    "src/routes/api/public/lyrics.ts": "sha256:046b86f55ab613c123fb1b78b2ccdbb56f02b0d1385131fa1c02fcc08e246969",
-    "src/routes/api/public/songs.search.ts": "sha256:7a8db115a47d0b8d463d2541eb791b1b1ed25f08fa48d6808e325f8ba4d880b4",
-    "src/routes/api/public/version.ts": "sha256:a0e9680baf0700f6716d068920d21c470034b70aa4461ab38f1d02f25bf5c49b"
+    "src/lib/youtube-account.server.ts": "sha256:e27eadfaa306741bdb19a85c81f4602e10bbf7aa4334b17cacb37dd33ffa666b",
+    "src/routes/api/public/lyrics.ts": "sha256:b67262e08172a4780017c69588bbf5f480ebe83bbf4181d041a9496998ef05b5",
+    "src/routes/api/public/songs.search.ts": "sha256:e0fcdc6182e06c7bb9243fdf18633eca9dc8fe8dba6db01e5040955537765477",
+    "src/routes/api/public/updater/manifest.ts": "sha256:c6d51758382a9bef54abede956d7a5aec9992984d95ddce4156fb7b378487523",
+    "src/routes/api/public/version.ts": "sha256:a0e9680baf0700f6716d068920d21c470034b70aa4461ab38f1d02f25bf5c49b",
+    "src/routes/api/public/youtube.account.ts": "sha256:fbd42a1afbdc5e76b622bf0c6d296017c084cc8b2aa5b068c7ebf979980f02ae",
+    "src/routes/api/public/youtube.callback.ts": "sha256:9eb59799b4b03412c37919089d8e81de44fd40f5066587ef71a09a93860ebfa8",
+    "src/routes/api/public/youtube.playlists.$id.ts": "sha256:7f5f9efec21e3a5984bf1ad87b403548e6f02e923deac944a12193700583e873",
+    "src/routes/api/public/youtube.playlists.ts": "sha256:0080cb408558e4584b6fee3cdbe8ff51820b5679b79b33f15a599fdbfc228449"
   }
 }

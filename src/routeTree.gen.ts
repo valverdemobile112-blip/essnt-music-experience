@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiPublicLyricsRouteImport } from './routes/api/public/lyrics'
 import { Route as ApiPublicVersionRouteImport } from './routes/api/public/version'
 import { Route as ApiPublicSongsSearchRouteImport } from './routes/api/public/songs.search'
+import { Route as ApiPublicUpdaterManifestRouteImport } from './routes/api/public/updater/manifest'
 import { Route as ApiPublicYoutubeAccountRouteImport } from './routes/api/public/youtube.account'
 import { Route as ApiPublicYoutubeCallbackRouteImport } from './routes/api/public/youtube.callback'
 import { Route as ApiPublicYoutubePlaylistsRouteImport } from './routes/api/public/youtube.playlists'
@@ -38,6 +39,12 @@ const ApiPublicSongsSearchRoute = ApiPublicSongsSearchRouteImport.update({
   path: '/api/public/songs/search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicUpdaterManifestRoute =
+  ApiPublicUpdaterManifestRouteImport.update({
+    id: '/api/public/updater/manifest',
+    path: '/api/public/updater/manifest',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicYoutubeAccountRoute = ApiPublicYoutubeAccountRouteImport.update({
   id: '/api/public/youtube/account',
   path: '/api/public/youtube/account',
@@ -67,6 +74,7 @@ export interface FileRoutesByFullPath {
   '/api/public/lyrics': typeof ApiPublicLyricsRoute
   '/api/public/version': typeof ApiPublicVersionRoute
   '/api/public/songs/search': typeof ApiPublicSongsSearchRoute
+  '/api/public/updater/manifest': typeof ApiPublicUpdaterManifestRoute
   '/api/public/youtube/account': typeof ApiPublicYoutubeAccountRoute
   '/api/public/youtube/callback': typeof ApiPublicYoutubeCallbackRoute
   '/api/public/youtube/playlists': typeof ApiPublicYoutubePlaylistsRouteWithChildren
@@ -77,6 +85,7 @@ export interface FileRoutesByTo {
   '/api/public/lyrics': typeof ApiPublicLyricsRoute
   '/api/public/version': typeof ApiPublicVersionRoute
   '/api/public/songs/search': typeof ApiPublicSongsSearchRoute
+  '/api/public/updater/manifest': typeof ApiPublicUpdaterManifestRoute
   '/api/public/youtube/account': typeof ApiPublicYoutubeAccountRoute
   '/api/public/youtube/callback': typeof ApiPublicYoutubeCallbackRoute
   '/api/public/youtube/playlists': typeof ApiPublicYoutubePlaylistsRouteWithChildren
@@ -88,6 +97,7 @@ export interface FileRoutesById {
   '/api/public/lyrics': typeof ApiPublicLyricsRoute
   '/api/public/version': typeof ApiPublicVersionRoute
   '/api/public/songs/search': typeof ApiPublicSongsSearchRoute
+  '/api/public/updater/manifest': typeof ApiPublicUpdaterManifestRoute
   '/api/public/youtube/account': typeof ApiPublicYoutubeAccountRoute
   '/api/public/youtube/callback': typeof ApiPublicYoutubeCallbackRoute
   '/api/public/youtube/playlists': typeof ApiPublicYoutubePlaylistsRouteWithChildren
@@ -100,6 +110,7 @@ export interface FileRouteTypes {
     | '/api/public/lyrics'
     | '/api/public/version'
     | '/api/public/songs/search'
+    | '/api/public/updater/manifest'
     | '/api/public/youtube/account'
     | '/api/public/youtube/callback'
     | '/api/public/youtube/playlists'
@@ -110,6 +121,7 @@ export interface FileRouteTypes {
     | '/api/public/lyrics'
     | '/api/public/version'
     | '/api/public/songs/search'
+    | '/api/public/updater/manifest'
     | '/api/public/youtube/account'
     | '/api/public/youtube/callback'
     | '/api/public/youtube/playlists'
@@ -120,6 +132,7 @@ export interface FileRouteTypes {
     | '/api/public/lyrics'
     | '/api/public/version'
     | '/api/public/songs/search'
+    | '/api/public/updater/manifest'
     | '/api/public/youtube/account'
     | '/api/public/youtube/callback'
     | '/api/public/youtube/playlists'
@@ -131,6 +144,7 @@ export interface RootRouteChildren {
   ApiPublicLyricsRoute: typeof ApiPublicLyricsRoute
   ApiPublicVersionRoute: typeof ApiPublicVersionRoute
   ApiPublicSongsSearchRoute: typeof ApiPublicSongsSearchRoute
+  ApiPublicUpdaterManifestRoute: typeof ApiPublicUpdaterManifestRoute
   ApiPublicYoutubeAccountRoute: typeof ApiPublicYoutubeAccountRoute
   ApiPublicYoutubeCallbackRoute: typeof ApiPublicYoutubeCallbackRoute
   ApiPublicYoutubePlaylistsRoute: typeof ApiPublicYoutubePlaylistsRouteWithChildren
@@ -164,6 +178,13 @@ declare module '@tanstack/react-router' {
       path: '/api/public/songs/search'
       fullPath: '/api/public/songs/search'
       preLoaderRoute: typeof ApiPublicSongsSearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/updater/manifest': {
+      id: '/api/public/updater/manifest'
+      path: '/api/public/updater/manifest'
+      fullPath: '/api/public/updater/manifest'
+      preLoaderRoute: typeof ApiPublicUpdaterManifestRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/youtube/account': {
@@ -216,6 +237,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicLyricsRoute: ApiPublicLyricsRoute,
   ApiPublicVersionRoute: ApiPublicVersionRoute,
   ApiPublicSongsSearchRoute: ApiPublicSongsSearchRoute,
+  ApiPublicUpdaterManifestRoute: ApiPublicUpdaterManifestRoute,
   ApiPublicYoutubeAccountRoute: ApiPublicYoutubeAccountRoute,
   ApiPublicYoutubeCallbackRoute: ApiPublicYoutubeCallbackRoute,
   ApiPublicYoutubePlaylistsRoute: ApiPublicYoutubePlaylistsRouteWithChildren,
