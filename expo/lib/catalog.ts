@@ -64,13 +64,42 @@ export const tracks: Track[] = [
 
 export const genres: Genre[] = [
   { id: "urbano", name: "Urbano", tint: "#7a1c4d" },
-  { id: "pop", name: "Pop", tint: "#1b4650" },
+  { id: "trap", name: "Trap", tint: "#2d1b4e" },
+  { id: "reggaeton", name: "Reggaetón", tint: "#9b1d42" },
   { id: "hiphop", name: "Hip-hop", tint: "#1c3f80" },
-  { id: "electronica", name: "Electrónica", tint: "#3f2870" },
   { id: "rnb", name: "R&B", tint: "#6a1d14" },
+  { id: "pop", name: "Pop", tint: "#1b4650" },
+  { id: "electronica", name: "Electrónica", tint: "#3f2870" },
+  { id: "latina", name: "Música latina", tint: "#8c3b15" },
+  { id: "alternativa", name: "Alternativa", tint: "#33424a" },
+  { id: "instrumental", name: "Instrumental", tint: "#2e3545" },
   { id: "rock", name: "Rock", tint: "#2f4a3a" },
   { id: "folk", name: "Folk", tint: "#7a3a12" },
   { id: "indie", name: "Indie", tint: "#4b4b50" },
+  { id: "mundiales", name: "Éxitos mundiales", tint: "#13426e" },
+];
+
+export type RadioStation = {
+  id: string;
+  title: string;
+  subtitle: string;
+  category: "emisora" | "genero" | "personalizada" | "artista";
+  tint: string;
+  badge: string;
+  trackIds: string[];
+  artistId?: string;
+};
+
+export const radioStations: RadioStation[] = [
+  { id: "rad-essnt-1", title: "ESSNT 1", subtitle: "En vivo · Selección global de ESSNT", category: "emisora", tint: "#132968", badge: "EN VIVO", trackIds: ["neon-1", "calle-1", "marea-1", "vidrio-2", "rojo-1", "ambar-1", "calle-2", "neon-2"] },
+  { id: "rad-noche", title: "ESSNT Noche", subtitle: "Electrónica, R&B y atmósferas lentas", category: "emisora", tint: "#2b164d", badge: "24/7", trackIds: ["vidrio-1", "vidrio-3", "rojo-1", "rojo-3", "marea-3", "grafito-3", "calle-3"] },
+  { id: "rad-pulso", title: "Pulso Urbano", subtitle: "Trap, reggaetón y calle sin cortes", category: "genero", tint: "#7a1c4d", badge: "GÉNERO", trackIds: ["neon-1", "neon-2", "neon-3", "calle-1", "calle-2", "rojo-2"] },
+  { id: "rad-electro", title: "Cristal FM", subtitle: "Beats de club y sintetizadores", category: "genero", tint: "#3f2870", badge: "GÉNERO", trackIds: ["vidrio-1", "vidrio-2", "vidrio-3", "marea-2", "grafito-2"] },
+  { id: "rad-acustica", title: "Carretera & Sol", subtitle: "Folk, indie y guitarras limpias", category: "genero", tint: "#7a3a12", badge: "GÉNERO", trackIds: ["ambar-1", "ambar-2", "ambar-3", "tierra-1", "tierra-2", "tierra-3", "grafito-1"] },
+  { id: "rad-para-ti", title: "Tu Radio Personal", subtitle: "Adaptada a tu historial real", category: "personalizada", tint: "#1b4650", badge: "PARA TI", trackIds: ["neon-1", "marea-1", "vidrio-2", "calle-1", "rojo-1", "ambar-2"] },
+  { id: "rad-kairo", title: "Radio de KAIRO", subtitle: "KAIRO y sonidos similares", category: "artista", tint: "#6e1941", badge: "ARTISTA", artistId: "kairo", trackIds: ["neon-1", "neon-2", "neon-3", "calle-2", "calle-1", "rojo-2"] },
+  { id: "rad-lia", title: "Radio de Lía Morán", subtitle: "Pop atmosférico y voces cercanas", category: "artista", tint: "#19434d", badge: "ARTISTA", artistId: "lia", trackIds: ["marea-1", "marea-2", "marea-3", "ambar-2", "vidrio-3", "rojo-1"] },
+  { id: "rad-novak", title: "Radio de NOVA K", subtitle: "Sesión electrónica continua", category: "artista", tint: "#322060", badge: "ARTISTA", artistId: "novak", trackIds: ["vidrio-1", "vidrio-2", "vidrio-3", "marea-1", "grafito-2"] },
 ];
 
 export const editorial: Playlist[] = [

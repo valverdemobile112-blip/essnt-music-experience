@@ -10,12 +10,15 @@ export const Route = createFileRoute("/api/public/lyrics")({
     handlers: apiHandlers(
       apiGet({
         name: "getLyrics",
+        public: true,
         input: z.object({ title: z.string().trim().min(1).max(200), artist: z.string().trim().max(200) }),
         output: Lyrics,
         handler: async ({ input }) => {
           try {
             return await fetchLyrics(input.title, input.artist);
-          } catch {
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : "Lyrics are unavailable";
+            if (msg.includes("timed out")) throw apiError(504, "Lyrics source timed out");
             throw apiError(502, "Lyrics are unavailable");
           }
         },

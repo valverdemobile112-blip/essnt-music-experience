@@ -20,7 +20,9 @@ import { ExpandHost } from "../components/ui/ExpandCard";
 import { ReduceMotionSync, useEntranceReady } from "../lib/motion";
 import { navigationThemes, useAppColorScheme } from "../lib/theme";
 import { ToastHost } from "../components/ui/Toast";
+import { AccountSwitcherHost } from "@/components/essnt/AccountSwitcher";
 import { PlaylistPickerHost, TrackMenuHost } from "../components/essnt/Menus";
+import { UpdaterPromptHost } from "@/components/essnt/UpdaterPrompt";
 import { hydrate, useStore } from "../lib/store";
 import { useThemeColors } from "../lib/theme";
 
@@ -69,7 +71,7 @@ export default function RootLayout() {
     void hydrate();
   }, []);
 
-  // Pushed screens with a title bar: settings and the plain lists.
+  // Pushed screens with a title bar: settings subsections and plain lists.
   const bar = {
     headerShown: true,
     headerShadowVisible: false,
@@ -116,14 +118,17 @@ export default function RootLayout() {
                     <Stack.Screen name="playlist-edit" options={sheet} />
                     <Stack.Screen name="history" options={{ ...bar, title: "Historial" }} />
                     <Stack.Screen name="downloads" options={{ ...bar, title: "Descargas" }} />
-                    <Stack.Screen name="replay" options={{ ...bar, title: "Replay" }} />
+                    <Stack.Screen name="replay" options={sheet} />
+                    <Stack.Screen name="updater" options={{ ...bar, title: "Actualizador" }} />
                     <Stack.Screen name="genre/[id]" options={{ ...bar, title: "" }} />
-                    <Stack.Screen name="settings/index" options={{ ...bar, title: "Configuración" }} />
+                    <Stack.Screen name="settings/index" options={{ headerShown: false }} />
                     <Stack.Screen name="settings/[section]/index" options={{ ...bar, title: "" }} />
                     <Stack.Screen name="settings/[section]/[item]" options={{ ...bar, title: "" }} />
                   </Stack>
                   <TrackMenuHost />
                   <PlaylistPickerHost />
+                  <AccountSwitcherHost />
+                  <UpdaterPromptHost />
                 </ExpandHost>
                 <ToastHost />
               </ThemeProvider>

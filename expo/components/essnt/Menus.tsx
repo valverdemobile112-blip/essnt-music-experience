@@ -5,7 +5,7 @@ import { Pressable, ScrollView, Share, View } from "react-native";
 import { useToast } from "@/components/ui/Toast";
 import { albumOf, artistNames, formatTime, getArtist, getTrack } from "@/lib/catalog";
 import { tick } from "@/lib/haptics";
-import { addToPlaylist, addToQueue, getState, next, openMenu, openPicker, playNext, setSleep, startRadio, toggleLike, useStore } from "@/lib/store";
+import { addToPlaylist, addToQueue, clearSession, getState, next, openMenu, openPicker, playNext, setSleep, startRadio, toggleLike, useStore } from "@/lib/store";
 import { useThemeColors } from "@/lib/theme";
 
 import { Mosaic } from "./Cover";
@@ -97,6 +97,7 @@ export function TrackMenuHost() {
             setSleep(sleepSteps[n] ?? null);
           }}
         />
+        <Item icon="xmark.circle" label="Cerrar reproductor" detail="Oculta el mini reproductor" onPress={run(() => clearSession(), "Reproductor oculto")} />
       </ScrollView>
     </Sheet>
   );

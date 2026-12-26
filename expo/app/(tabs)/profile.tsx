@@ -7,7 +7,7 @@ import { T } from "@/components/essnt/T";
 import { TrackRow } from "@/components/essnt/TrackRow";
 import { useToast } from "@/components/ui/Toast";
 import { avatar, getArtist, getTrack, miles } from "@/lib/catalog";
-import { clearSample, getState, playTracks, restore, signOut, useStore } from "@/lib/store";
+import { clearSample, getState, playTracks, restore, setAccountSwitcherOpen, signOut, useStore } from "@/lib/store";
 import { ago } from "@/lib/when";
 
 export default function Profile() {
@@ -28,16 +28,24 @@ export default function Profile() {
 
   return (
     <TabScroll>
-      <View className="flex-row justify-end px-margin pt-stack">
-        <GlassIcon name="gearshape" label="Configuración" onPress={() => router.push("/settings")} />
+      <View className="flex-row items-center justify-between px-margin pt-stack">
+        <GlassIcon name="chevron.left" label="Volver" onPress={() => router.back()} />
+        <View className="flex-row gap-stack">
+          <GlassIcon name="person.2" label="Cambiar de cuenta" onPress={() => setAccountSwitcherOpen(true)} />
+          <GlassIcon name="gearshape" label="Configuración" onPress={() => router.push("/settings")} />
+        </View>
       </View>
-      <View className="items-center gap-item px-margin">
+
+      <View className="items-center gap-item px-margin pt-stack">
         <Cover source={avatar} size={112} radius={56} />
         <View className="items-center">
           <T w="b" className="text-center text-[28px] leading-[34px]">{name}</T>
-          <T className="text-[15px] leading-[20px] text-muted-foreground">{user ? user.email : "@nico.h · sin sesión iniciada"}</T>
+          <T className="text-[15px] leading-[20px] text-muted-foreground">
+            {user ? `@${user.handle ?? user.name} · ${user.email}` : "@07.nykolas_ · modo invitado"}
+          </T>
         </View>
       </View>
+
       <View className="mt-group flex-row px-margin">
         {figures.map((f) => (
           <View key={f.label} className="flex-1 items-center">
@@ -46,11 +54,25 @@ export default function Profile() {
           </View>
         ))}
       </View>
-      {user ? null : (
-        <Pressable accessibilityRole="button" onPress={() => router.push("/login")} className="mx-margin mt-group min-h-[52px] items-center justify-center rounded-full bg-primary active:opacity-80">
-          <T w="s" className="text-[17px] text-primary-foreground">Iniciar sesión o crear cuenta</T>
+
+      <View className="mx-margin mt-margin flex-row gap-item">
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setAccountSwitcherOpen(true)}
+          className="min-h-[48px] flex-1 items-center justify-center rounded-full bg-secondary active:opacity-75"
+        >
+          <T w="s" className="text-[15px]">Cambiar cuenta</T>
         </Pressable>
-      )}
+        {user ? null : (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push("/login")}
+            className="min-h-[48px] flex-1 items-center justify-center rounded-full bg-primary active:opacity-80"
+          >
+            <T w="s" className="text-[15px] text-primary-foreground">Iniciar sesión</T>
+          </Pressable>
+        )}
+      </View>
 
       <SectionTitle title="Playlists públicas" action="Nueva lista" onAction={() => router.push("/playlist-edit")} />
       {playlists.length ? (
@@ -72,7 +94,12 @@ export default function Profile() {
           {activity.map((h, i) => {
             const track = getTrack(h.id);
             return track ? (
-              <TrackRow key={h.id} track={track} onPress={() => playTracks(activity.map((x) => x.id), i, "Actividad")} trailing={<T className="text-[13px] text-muted-foreground">{ago(h.at)}</T>} />
+              <TrackRow
+                key={h.id}
+                track={track}
+                onPress={() => playTracks(activity.map((x) => x.id), i, "Actividad")}
+                trailing={<T className="text-[13px] text-muted-foreground">{ago(h.at)}</T>}
+              />
             ) : null;
           })}
         </View>
@@ -82,6 +109,7 @@ export default function Profile() {
 
       <View className="mt-group">
         <NavRow icon="chart.bar.xaxis" label="Estadísticas y Replay" onPress={() => router.push("/replay")} />
+        <NavRow icon="arrow.down.app" label="Actualizador ESSNT" onPress={() => router.push("/updater")} />
         <NavRow icon="gearshape" label="Configuración" onPress={() => router.push("/settings")} last={!user} />
         {user ? (
           <NavRow

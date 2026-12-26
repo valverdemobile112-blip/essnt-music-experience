@@ -2,7 +2,8 @@
   "expo": {
     "name": "ESSNT MUSIC",
     "slug": "p036f5f20fcfc4903877cbde6d0deedea",
-    "version": "1.0.0",
+    "version": "2.0.0",
+    "runtimeVersion": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -15,6 +16,7 @@
     "ios": {
       "supportsTablet": false,
       "requireFullScreen": true,
+      "buildNumber": "2",
       "bundleIdentifier": "app.p036f5f20fcfc4903877cbde6d0deedea"
     },
     "web": {
@@ -31,7 +33,9 @@
       "expo-font"
     ],
     "android": {
-      "package": "app.p036f5f20fcfc4903877cbde6d0deedea"
+      "package": "app.p036f5f20fcfc4903877cbde6d0deedea",
+      "versionCode": 2,
+      "edgeToEdgeEnabled": true
     }
   }
 }
