@@ -1,0 +1,199 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalEssntVisuals
+
+/**
+ * Advanced Liquid Glass surface: translucent frosted tint, subtle top specular sheen,
+ * delicate refractive border, and soft ambient elevation shadow.
+ */
+@Composable
+fun LiquidGlassSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(28.dp),
+    strong: Boolean = false,
+    elevation: Dp = 14.dp,
+    tintOverride: Color? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val visuals = LocalEssntVisuals.current
+    val baseFill = tintOverride ?: if (strong) visuals.glassFillStrong else visuals.glassFill
+    val shadowAmbient = if (visuals.isDark) Color.Black.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.14f)
+    val shadowSpot = if (visuals.isDark) Color.Black.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.18f)
+
+    val sheenBrush = Brush.linearGradient(
+        colors = if (visuals.isDark) {
+            listOf(
+                Color.White.copy(alpha = 0.14f * visuals.blurStrength),
+                Color.White.copy(alpha = 0.03f),
+                Color.Transparent
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.85f),
+                Color.White.copy(alpha = 0.30f),
+                Color.White.copy(alpha = 0.10f)
+            )
+        },
+        start = Offset(0f, 0f),
+        end = Offset(0f, 260f)
+    )
+
+    val borderBrush = Brush.linearGradient(
+        colors = if (visuals.isDark) {
+            listOf(
+                Color.White.copy(alpha = 0.28f),
+                Color.White.copy(alpha = 0.10f),
+                Color.White.copy(alpha = 0.18f)
+            )
+        } else {
+            listOf(
+                Color.White.copy(alpha = 0.95f),
+                Color.Black.copy(alpha = 0.08f),
+                Color.Black.copy(alpha = 0.10f)
+            )
+        }
+    )
+
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = shadowAmbient,
+                spotColor = shadowSpot
+            )
+            .clip(shape)
+            .background(baseFill)
+            .drawWithContent {
+                drawRect(brush = sheenBrush)
+                drawContent()
+            }
+            .border(width = 0.9.dp, brush = borderBrush, shape = shape),
+        content = content
+    )
+}
+
+@Composable
+fun GlassIconButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    tint: Color? = null
+) {
+    val visuals = LocalEssntVisuals.current
+    LiquidGlassSurface(
+        modifier = modifier
+            .size(size)
+            .semantics { contentDescription = label }
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        elevation = 8.dp
+    ) {
+        Box(modifier = Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint ?: visuals.foreground,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun ShimmerSkeleton(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(14.dp)
+) {
+    val visuals = LocalEssntVisuals.current
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val x by transition.animateFloat(
+        initialValue = -240f,
+        targetValue = 700f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmerX"
+    )
+    val base = if (visuals.isDark) Color(0xFF1A1A1E) else Color(0xFFECECEF)
+    val highlight = if (visuals.isDark) Color(0xFF2B2B31) else Color(0xFFF7F7F9)
+    Spacer(
+        modifier = modifier
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(base, highlight, base),
+                    start = Offset(x, 0f),
+                    end = Offset(x + 220f, 160f)
+                )
+            )
+    )
+}
+
+@Composable
+fun GlassPillBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val visuals = LocalEssntVisuals.current
+    val clickableMod = if (onClick != null) modifier.clickable(onClick = onClick) else modifier
+    LiquidGlassSurface(
+        modifier = clickableMod.height(48.dp),
+        shape = RoundedCornerShape(24.dp),
+        elevation = 6.dp
+    ) {
+        androidx.compose.foundation.layout.Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+            modifier = Modifier.height(48.dp).padding(horizontal = 16.dp)
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(16.dp))
+            }
+            androidx.compose.material3.Text(
+                text = text,
+                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                color = visuals.foreground
+            )
+        }
+    }
+}

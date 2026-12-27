@@ -1,0 +1,6 @@
+{
+  "name": "ESSNT MUSIC",
+  "description": "Plataforma musical nativa para Android con diseño Liquid Glass, reproductor inmersivo, letras sincronizadas vía LRCLIB, Replay anual audiovisual, música local y actualizador oficial.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

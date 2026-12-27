@@ -1,0 +1,552 @@
+package com.example.data
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.ui.graphics.vector.ImageVector
+
+data class ChoiceOption(val value: String, val label: String, val detail: String? = null)
+
+sealed class SettingItem {
+    abstract val key: String
+    abstract val label: String
+
+    data class Toggle(
+        override val key: String,
+        override val label: String,
+        val detail: String? = null,
+        val default: Boolean
+    ) : SettingItem()
+
+    data class Choice(
+        override val key: String,
+        override val label: String,
+        val detail: String? = null,
+        val default: String,
+        val options: List<ChoiceOption>
+    ) : SettingItem()
+
+    data class Info(
+        override val key: String,
+        override val label: String,
+        val value: String
+    ) : SettingItem()
+
+    data class Pending(
+        override val key: String,
+        override val label: String,
+        val detail: String
+    ) : SettingItem()
+
+    data class Link(
+        override val key: String,
+        override val label: String,
+        val detail: String? = null,
+        val route: String
+    ) : SettingItem()
+
+    data class Action(
+        override val key: String,
+        override val label: String,
+        val actionId: String,
+        val detail: String? = null,
+        val destructive: Boolean = false
+    ) : SettingItem()
+}
+
+data class SettingGroup(
+    val title: String? = null,
+    val footer: String? = null,
+    val items: List<SettingItem>
+)
+
+data class SettingSection(
+    val id: String,
+    val blockNumber: Int,
+    val title: String,
+    val icon: ImageVector,
+    val summary: String,
+    val groups: List<SettingGroup>
+)
+
+object SettingsSchema {
+    private val qualityOptions = listOf(
+        ChoiceOption("auto", "Automática", "Se ajusta a tu conexión"),
+        ChoiceOption("low", "Baja", "Ahorra datos (96 kbps)"),
+        ChoiceOption("normal", "Normal", "Estándar (160 kbps)"),
+        ChoiceOption("high", "Alta", "Alta definición (320 kbps)"),
+        ChoiceOption("lossless", "Sin pérdida", "Requiere catálogo compatible")
+    )
+
+    // All 14 categorized blocks requested for ESSNT MUSIC 2.0
+    val sections: List<SettingSection> = listOf(
+        SettingSection(
+            id = "cuenta",
+            blockNumber = 1,
+            title = "Cuenta e integraciones",
+            icon = Icons.Outlined.PersonOutline,
+            summary = "Perfil, sesiones, seguridad e integraciones",
+            groups = listOf(
+                SettingGroup(
+                    title = "Cuenta",
+                    items = listOf(
+                        SettingItem.Info("plan", "Plan actual", "ESSNT Demo"),
+                        SettingItem.Link("gestionar", "Administrar cuentas y perfil", "Cambiar o agregar cuenta", "login"),
+                        SettingItem.Info("correo", "Sesiones activas", "Este dispositivo")
+                    )
+                ),
+                SettingGroup(
+                    title = "Integraciones externas",
+                    footer = "La búsqueda de letras está conectada en vivo con LRCLIB. La API de catálogo YouTube requiere configurar las credenciales del servidor.",
+                    items = listOf(
+                        SettingItem.Info("lrclib", "Letras LRCLIB", "Conectado"),
+                        SettingItem.Pending("youtube", "YouTube Data API", "Requiere credenciales de servidor para streaming/búsqueda remota")
+                    )
+                ),
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Action("muestra", "Restaurar datos de ejemplo", "restoreSample", "Vuelve a cargar la biblioteca inicial"),
+                        SettingItem.Action("borrarMuestra", "Borrar datos de ejemplo", "clearSample", destructive = true),
+                        SettingItem.Action("salir", "Cerrar sesión", "signOut"),
+                        SettingItem.Action("eliminar", "Eliminar cuenta local", "deleteAccount", destructive = true)
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "reproduccion",
+            blockNumber = 2,
+            title = "Reproducción",
+            icon = Icons.Outlined.PlayCircle,
+            summary = "Cola inteligente, fundido, velocidad y segundo plano",
+            groups = listOf(
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Toggle("continua", "Reproducción continua", "Sigue con música similar al terminar la cola", true),
+                        SettingItem.Toggle("sinPausas", "Reproducción sin pausas", null, true),
+                        SettingItem.Toggle("guardarHistorial", "Guardar historial de reproducción", null, true),
+                        SettingItem.Toggle("segundoPlano", "Mantener reproducción en segundo plano", null, true)
+                    )
+                ),
+                SettingGroup(
+                    title = "Transiciones",
+                    items = listOf(
+                        SettingItem.Choice(
+                            "crossfade",
+                            "Fundido entre canciones",
+                            default = "0",
+                            options = listOf(
+                                ChoiceOption("0", "Desactivado"),
+                                ChoiceOption("3", "3 segundos"),
+                                ChoiceOption("6", "6 segundos"),
+                                ChoiceOption("12", "12 segundos")
+                            )
+                        ),
+                        SettingItem.Choice(
+                            "velocidad",
+                            "Velocidad predeterminada",
+                            default = "1.0",
+                            options = listOf(
+                                ChoiceOption("0.75", "0.75×"),
+                                ChoiceOption("1.0", "Normal (1×)"),
+                                ChoiceOption("1.25", "1.25×"),
+                                ChoiceOption("1.5", "1.5×"),
+                                ChoiceOption("2.0", "2×")
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "calidad",
+            blockNumber = 3,
+            title = "Calidad de audio",
+            icon = Icons.Outlined.GraphicEq,
+            summary = "Wi-Fi, datos móviles, ecualizador y formatos",
+            groups = listOf(
+                SettingGroup(
+                    title = "Transmisión",
+                    items = listOf(
+                        SettingItem.Choice("wifi", "Calidad con Wi-Fi", default = "high", options = qualityOptions),
+                        SettingItem.Choice("datos", "Calidad con datos móviles", default = "auto", options = qualityOptions),
+                        SettingItem.Choice("descarga", "Calidad de descarga", default = "normal", options = qualityOptions.drop(1))
+                    )
+                ),
+                SettingGroup(
+                    title = "Motor de audio",
+                    footer = "La ecualización y los formatos dependen del motor nativo Android MediaPlayer y del archivo fuente.",
+                    items = listOf(
+                        SettingItem.Choice(
+                            "ecualizador",
+                            "Ecualizador",
+                            default = "flat",
+                            options = listOf(
+                                ChoiceOption("flat", "Plano"),
+                                ChoiceOption("bass", "Más graves"),
+                                ChoiceOption("vocal", "Voces"),
+                                ChoiceOption("acoustic", "Acústico"),
+                                ChoiceOption("club", "Club")
+                            )
+                        ),
+                        SettingItem.Toggle("normalizar", "Normalizar volumen", "Equilibra el nivel entre canciones", true),
+                        SettingItem.Info("formatos", "Formatos compatibles", "MP3, AAC, M4A, WAV, FLAC, OGG")
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "apariencia",
+            blockNumber = 4,
+            title = "Apariencia",
+            icon = Icons.Outlined.Palette,
+            summary = "Blanco puro, negro profundo, acentos y Liquid Glass",
+            groups = listOf(
+                SettingGroup(
+                    title = "Tema y color",
+                    items = listOf(
+                        SettingItem.Choice(
+                            "tema",
+                            "Tema",
+                            default = "dark",
+                            options = listOf(
+                                ChoiceOption("system", "Automático", "Sigue al sistema"),
+                                ChoiceOption("light", "Claro", "Blanco puro y cristal perla"),
+                                ChoiceOption("dark", "Oscuro", "Negro profundo y carbón")
+                            )
+                        ),
+                        SettingItem.Choice(
+                            "acento",
+                            "Color de acento",
+                            default = "mono",
+                            options = listOf(
+                                ChoiceOption("mono", "Monocromo ESSNT"),
+                                ChoiceOption("crimson", "Carmesí"),
+                                ChoiceOption("cobalt", "Cobalto"),
+                                ChoiceOption("amber", "Ámbar"),
+                                ChoiceOption("emerald", "Esmeralda")
+                            )
+                        )
+                    )
+                ),
+                SettingGroup(
+                    title = "Liquid Glass y tarjetas",
+                    items = listOf(
+                        SettingItem.Choice(
+                            "glass",
+                            "Transparencia Liquid Glass",
+                            default = "balanced",
+                            options = listOf(
+                                ChoiceOption("subtle", "Sutil", "Mayor opacidad"),
+                                ChoiceOption("balanced", "Equilibrada", "Recomendada"),
+                                ChoiceOption("ultra", "Cristal", "Más translúcida")
+                            )
+                        ),
+                        SettingItem.Choice(
+                            "blur",
+                            "Intensidad de reflejos",
+                            default = "high",
+                            options = listOf(
+                                ChoiceOption("low", "Baja"),
+                                ChoiceOption("medium", "Media"),
+                                ChoiceOption("high", "Alta")
+                            )
+                        ),
+                        SettingItem.Choice(
+                            "tarjetas",
+                            "Estilo de tarjetas",
+                            default = "rounded",
+                            options = listOf(
+                                ChoiceOption("sharp", "Compactas (12 dp)"),
+                                ChoiceOption("rounded", "Editoriales (22 dp)"),
+                                ChoiceOption("pill", "Suaves (28 dp)")
+                            )
+                        )
+                    )
+                ),
+                SettingGroup(
+                    title = "Reproductor e Inicio",
+                    items = listOf(
+                        SettingItem.Toggle("fondo", "Fondo dinámico con la portada", null, true),
+                        SettingItem.Toggle("portadaAnimada", "Portada que respira al reproducir", null, true),
+                        SettingItem.Toggle("mostrarReplay", "Mostrar acceso Replay en Inicio", null, true)
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "notificaciones",
+            blockNumber = 5,
+            title = "Notificaciones",
+            icon = Icons.Outlined.Notifications,
+            summary = "Lanzamientos, Replay, playlists y avisos",
+            groups = listOf(
+                SettingGroup(
+                    footer = "Las notificaciones remotas se activarán cuando conectes el servicio push del backend.",
+                    items = listOf(
+                        SettingItem.Toggle("generales", "Notificaciones generales", null, true),
+                        SettingItem.Toggle("lanzamientos", "Nuevos lanzamientos", "De artistas que sigues", true),
+                        SettingItem.Toggle("albumes", "Nuevos álbumes", null, true),
+                        SettingItem.Toggle("recomendaciones", "Recomendaciones personalizadas", null, false),
+                        SettingItem.Toggle("playlists", "Actividad de playlists", null, false),
+                        SettingItem.Toggle("actualizaciones", "Avisos de ESSNT Updater", null, true)
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "privacidad",
+            blockNumber = 6,
+            title = "Privacidad y seguridad",
+            icon = Icons.Outlined.Lock,
+            summary = "Perfil, sesión privada, historial y datos",
+            groups = listOf(
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Choice(
+                            "perfil",
+                            "Quién ve mi perfil",
+                            default = "public",
+                            options = listOf(
+                                ChoiceOption("public", "Público"),
+                                ChoiceOption("followers", "Solo seguidores"),
+                                ChoiceOption("private", "Privado")
+                            )
+                        ),
+                        SettingItem.Toggle("actividad", "Mostrar actividad de escucha", null, true),
+                        SettingItem.Toggle("privada", "Sesión privada", "No guarda historial mientras esté activa", false),
+                        SettingItem.Toggle("explicito", "Permitir contenido explícito", null, true)
+                    )
+                ),
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Action("borrarHistorial", "Borrar historial de reproducción", "clearHistory", destructive = true),
+                        SettingItem.Action("borrarBusquedas", "Borrar historial de búsqueda", "clearSearchHistory", destructive = true)
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "descargas",
+            blockNumber = 7,
+            title = "Descargas",
+            icon = Icons.Outlined.Download,
+            summary = "Música sin conexión y límites",
+            groups = listOf(
+                SettingGroup(
+                    footer = "Las descargas de streaming se activarán al conectar un catálogo con licencia. Los archivos locales ya funcionan.",
+                    items = listOf(
+                        SettingItem.Toggle("soloWifi", "Descargar solo con Wi-Fi", null, true),
+                        SettingItem.Toggle("auto", "Descargar lo que guardo", null, false),
+                        SettingItem.Choice(
+                            "limite",
+                            "Límite de almacenamiento",
+                            default = "5",
+                            options = listOf(
+                                ChoiceOption("1", "1 GB"),
+                                ChoiceOption("5", "5 GB"),
+                                ChoiceOption("10", "10 GB"),
+                                ChoiceOption("0", "Sin límite")
+                            )
+                        ),
+                        SettingItem.Link("verDescargas", "Ver descargas", null, "downloads")
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "musica_local",
+            blockNumber = 8,
+            title = "Música local",
+            icon = Icons.Outlined.FolderOpen,
+            summary = "Importar archivos de audio desde tu dispositivo",
+            groups = listOf(
+                SettingGroup(
+                    footer = "Usa el selector seguro de Android sin solicitar permisos amplios de almacenamiento.",
+                    items = listOf(
+                        SettingItem.Link("abrirLocal", "Administrar música local", "Importar y reproducir archivos", "local_music"),
+                        SettingItem.Toggle("portadasLocal", "Leer metadatos y duración", null, true),
+                        SettingItem.Choice(
+                            "ordenLocal",
+                            "Ordenar por",
+                            default = "recent",
+                            options = listOf(
+                                ChoiceOption("recent", "Añadidos recientemente"),
+                                ChoiceOption("title", "Título A–Z"),
+                                ChoiceOption("artist", "Artista A–Z")
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "almacenamiento",
+            blockNumber = 9,
+            title = "Almacenamiento",
+            icon = Icons.Outlined.Storage,
+            summary = "Caché, letras y datos locales",
+            groups = listOf(
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Info("cacheLetras", "Caché de letras LRCLIB", "En memoria"),
+                        SettingItem.Info("descargasEspacio", "Descargas offline", "0 MB"),
+                        SettingItem.Info("datosApp", "Datos locales de biblioteca", "Persistentes")
+                    )
+                ),
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Action("limpiarCache", "Limpiar caché", "clearCache", "Libera letras y datos temporales")
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "contenido",
+            blockNumber = 10,
+            title = "Contenido y preferencias",
+            icon = Icons.Outlined.Tune,
+            summary = "Géneros, recomendaciones y algoritmo",
+            groups = listOf(
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Choice(
+                            "idiomaContenido",
+                            "Idioma preferido del catálogo",
+                            default = "es",
+                            options = listOf(
+                                ChoiceOption("es", "Español"),
+                                ChoiceOption("en", "English"),
+                                ChoiceOption("all", "Todos")
+                            )
+                        ),
+                        SettingItem.Toggle("descubrimiento", "Recomendaciones personalizadas", null, true),
+                        SettingItem.Toggle("editoriales", "Mostrar selecciones editoriales", null, true)
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "idioma",
+            blockNumber = 11,
+            title = "Idioma y región",
+            icon = Icons.Outlined.Language,
+            summary = "Idioma de interfaz y formato regional",
+            groups = listOf(
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Choice(
+                            "appIdioma",
+                            "Idioma de la aplicación",
+                            default = "es",
+                            options = listOf(
+                                ChoiceOption("es", "Español"),
+                                ChoiceOption("en", "English"),
+                                ChoiceOption("pt", "Português")
+                            )
+                        ),
+                        SettingItem.Choice(
+                            "region",
+                            "Región",
+                            default = "latam",
+                            options = listOf(
+                                ChoiceOption("latam", "Latinoamérica"),
+                                ChoiceOption("es", "España"),
+                                ChoiceOption("us", "Estados Unidos")
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "accesibilidad",
+            blockNumber = 12,
+            title = "Accesibilidad",
+            icon = Icons.Outlined.AccessibilityNew,
+            summary = "Texto, contraste, háptica y movimiento",
+            groups = listOf(
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Toggle("haptica", "Respuesta táctil", null, true),
+                        SettingItem.Toggle("letraGrande", "Textos más grandes", null, false),
+                        SettingItem.Toggle("reducirAnimaciones", "Reducir animaciones", null, false),
+                        SettingItem.Toggle("contraste", "Aumentar contraste del reproductor", null, false),
+                        SettingItem.Choice(
+                            "tamanoLetra",
+                            "Tamaño de letras sincronizadas",
+                            default = "m",
+                            options = listOf(
+                                ChoiceOption("s", "Pequeña"),
+                                ChoiceOption("m", "Mediana"),
+                                ChoiceOption("l", "Grande")
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "dispositivos",
+            blockNumber = 13,
+            title = "Conexiones y dispositivos",
+            icon = Icons.Outlined.Devices,
+            summary = "Dispositivos activos y salidas de audio",
+            groups = listOf(
+                SettingGroup(
+                    title = "Este dispositivo",
+                    items = listOf(
+                        SettingItem.Info("telefono", "Este teléfono Android", "Activo")
+                    )
+                ),
+                SettingGroup(
+                    title = "Reproducción externa",
+                    items = listOf(
+                        SettingItem.Pending("cast", "Google Cast / AirPlay", "Disponible al integrar el SDK externo de transmisión"),
+                        SettingItem.Pending("auto", "Android Auto", "Próximamente con servicio multimedia Media3")
+                    )
+                ),
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Toggle("recordar", "Recordar último dispositivo", null, true)
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "info",
+            blockNumber = 14,
+            title = "Información y soporte",
+            icon = Icons.Outlined.Info,
+            summary = "Ayuda, privacidad, términos y licencias",
+            groups = listOf(
+                SettingGroup(
+                    items = listOf(
+                        SettingItem.Info("version", "Versión instalada", "2.0.0"),
+                        SettingItem.Info("build", "Compilación", "2"),
+                        SettingItem.Info("licencias", "Fuentes y licencias", "Geist · LRCLIB · Material Icons"),
+                        SettingItem.Info("privacidadDoc", "Privacidad", "Tus datos permanecen en este teléfono"),
+                        SettingItem.Info("soporte", "Contacto y soporte", "ESSNT MUSIC Official")
+                    )
+                )
+            )
+        )
+    )
+
+    fun getSection(id: String): SettingSection? = sections.firstOrNull { it.id == id }
+    fun getItem(sectionId: String, key: String): SettingItem? =
+        getSection(sectionId)?.groups?.flatMap { it.items }?.firstOrNull { it.key == key }
+    fun settingKey(sectionId: String, key: String): String = "$sectionId.$key"
+}

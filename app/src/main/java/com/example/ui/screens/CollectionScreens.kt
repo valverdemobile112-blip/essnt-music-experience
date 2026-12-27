@@ -1,0 +1,632 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.data.Catalog
+import com.example.data.EssntUiState
+import com.example.data.Track
+import com.example.ui.components.AlbumTile
+import com.example.ui.components.ArtistTile
+import com.example.ui.components.CoverImage
+import com.example.ui.components.EmptyState
+import com.example.ui.components.GlassIconButton
+import com.example.ui.components.MosaicCover
+import com.example.ui.components.SectionTitle
+import com.example.ui.components.ShelfRow
+import com.example.ui.components.TrackRow
+import com.example.ui.theme.LocalEssntVisuals
+import com.example.ui.theme.OnArt
+import com.example.ui.theme.mixColor
+import com.example.ui.theme.parseHexColor
+
+@Composable
+fun AlbumScreen(
+    albumId: String,
+    state: EssntUiState,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onToggleSave: (String) -> Unit,
+    onPlayTracks: (List<String>, Int, String) -> Unit,
+    onShufflePlay: (List<String>, String) -> Unit,
+    onOpenTrackMenu: (String) -> Unit
+) {
+    BackHandler { onBack() }
+    val album = Catalog.getAlbum(albumId)
+    if (album == null) {
+        EmptyState(Icons.Rounded.MusicNote, "Álbum no encontrado", "No está en el catálogo actual.", "Volver", onBack)
+        return
+    }
+    val artist = Catalog.getArtist(album.artistId)
+    val saved = album.id in state.savedAlbums
+    val songs = Catalog.albumTracks(album.id)
+
+    CollectionTemplate(
+        title = album.title,
+        byline = artist?.name ?: "",
+        onBylineClick = { onOpenArtist(album.artistId) },
+        meta = "${album.kind} · ${album.year} · ${songs.size} pistas · ${Catalog.totalLabel(songs.map { it.id })}",
+        tintHex = album.tintHex,
+        heroContent = {
+            Image(
+                painter = painterResource(id = album.coverRes),
+                contentDescription = album.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        },
+        tracks = songs,
+        currentTrackId = state.currentTrackId,
+        bottomPadding = bottomPadding,
+        onBack = onBack,
+        sideIcon = if (saved) Icons.Rounded.Check else Icons.Rounded.Add,
+        sideLabel = if (saved) "Quitar de biblioteca" else "Guardar álbum",
+        onSideClick = { onToggleSave(album.id) },
+        onPlay = { onPlayTracks(songs.map { it.id }, 0, album.title) },
+        onShuffle = { onShufflePlay(songs.map { it.id }, album.title) },
+        onTrackClick = { i -> onPlayTracks(songs.map { it.id }, i, album.title) },
+        onOpenTrackMenu = onOpenTrackMenu
+    )
+}
+
+@Composable
+fun PlaylistScreen(
+    playlistId: String,
+    state: EssntUiState,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onEditPlaylist: (String) -> Unit,
+    onSaveEditorialCopy: (String, String, List<String>) -> Unit,
+    onExplore: () -> Unit,
+    onPlayTracks: (List<String>, Int, String) -> Unit,
+    onShufflePlay: (List<String>, String) -> Unit,
+    onOpenTrackMenu: (String) -> Unit
+) {
+    BackHandler { onBack() }
+    val pl = if (playlistId == "liked") {
+        com.example.data.Playlist("liked", "Canciones favoritas", "Todo lo que marcaste con estrella.", "Tú", state.liked)
+    } else {
+        state.playlists.firstOrNull { it.id == playlistId } ?: Catalog.editorial.firstOrNull { it.id == playlistId }
+    }
+    if (pl == null) {
+        EmptyState(Icons.Rounded.MusicNote, "Esta lista ya no existe", "Puede que la hayas eliminado.", "Volver", onBack)
+        return
+    }
+    val songs = pl.trackIds.mapNotNull { Catalog.getTrack(it, state.localTracks) }
+    val isMine = state.playlists.any { it.id == pl.id }
+    val tintHex = songs.firstOrNull()?.let { Catalog.tintOf(it) } ?: "#3C3C42"
+
+    CollectionTemplate(
+        title = pl.title,
+        byline = pl.owner,
+        onBylineClick = null,
+        meta = "Playlist · ${songs.size} pistas" + if (songs.isNotEmpty()) " · ${Catalog.totalLabel(songs.map { it.id }, state.localTracks)}" else "",
+        tintHex = tintHex,
+        heroContent = {
+            MosaicCover(tracks = songs, modifier = Modifier.fillMaxSize(), radius = 0.dp)
+        },
+        tracks = songs,
+        currentTrackId = state.currentTrackId,
+        bottomPadding = bottomPadding,
+        onBack = onBack,
+        topActionIcon = if (isMine) Icons.Rounded.Edit else null,
+        topActionLabel = "Editar lista",
+        onTopActionClick = if (isMine) ({ onEditPlaylist(pl.id) }) else null,
+        sideIcon = if (isMine || pl.editorial) Icons.Rounded.Add else null,
+        sideLabel = if (isMine) "Añadir canciones" else "Guardar copia",
+        onSideClick = if (isMine) onExplore else if (pl.editorial) ({ onSaveEditorialCopy(pl.title, pl.description, pl.trackIds) }) else null,
+        onPlay = { onPlayTracks(songs.map { it.id }, 0, pl.title) },
+        onShuffle = { onShufflePlay(songs.map { it.id }, pl.title) },
+        onTrackClick = { i -> onPlayTracks(songs.map { it.id }, i, pl.title) },
+        onOpenTrackMenu = onOpenTrackMenu,
+        emptyAction = onExplore
+    )
+}
+
+@Composable
+private fun CollectionTemplate(
+    title: String,
+    byline: String,
+    onBylineClick: (() -> Unit)?,
+    meta: String,
+    tintHex: String,
+    heroContent: @Composable () -> Unit,
+    tracks: List<Track>,
+    currentTrackId: String?,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    topActionIcon: ImageVector? = null,
+    topActionLabel: String = "",
+    onTopActionClick: (() -> Unit)? = null,
+    sideIcon: ImageVector? = null,
+    sideLabel: String = "",
+    onSideClick: (() -> Unit)? = null,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    onTrackClick: (Int) -> Unit,
+    onOpenTrackMenu: (String) -> Unit,
+    emptyAction: (() -> Unit)? = null
+) {
+    val visuals = LocalEssntVisuals.current
+    val tint = parseHexColor(tintHex)
+    val ground = if (visuals.isDark) mixColor(tint, Color(0xFF050506), 0.78f) else mixColor(tint, Color.White, 0.86f)
+
+    Box(modifier = Modifier.fillMaxSize().background(ground)) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = bottomPadding),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.06f)) {
+                    heroContent()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, ground)))
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = visuals.foreground,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = byline,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = visuals.mutedForeground,
+                        modifier = if (onBylineClick != null) Modifier.clickable(onClick = onBylineClick).padding(vertical = 4.dp) else Modifier
+                    )
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = visuals.mutedForeground,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Spacer(modifier = Modifier.weight(0.2f))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(visuals.surface.copy(alpha = 0.72f))
+                                .border(1.dp, visuals.glassBorder, CircleShape)
+                                .clickable(enabled = tracks.isNotEmpty(), onClick = onShuffle)
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = "Aleatorio", tint = visuals.foreground)
+                        }
+                        Button(
+                            onClick = onPlay,
+                            enabled = tracks.isNotEmpty(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = visuals.foreground,
+                                contentColor = visuals.background
+                            ),
+                            modifier = Modifier.weight(1f).height(54.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Reproducir", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                        }
+                        if (sideIcon != null && onSideClick != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(visuals.surface.copy(alpha = 0.72f))
+                                    .border(1.dp, visuals.glassBorder, CircleShape)
+                                    .clickable(onClick = onSideClick)
+                            ) {
+                                Icon(sideIcon, contentDescription = sideLabel, tint = visuals.foreground)
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.size(54.dp))
+                        }
+                        Spacer(modifier = Modifier.weight(0.2f))
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
+
+            if (tracks.isEmpty()) {
+                item {
+                    EmptyState(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "Lista vacía",
+                        body = "Añade canciones desde el menú de cualquier pista.",
+                        actionLabel = if (emptyAction != null) "Explorar música" else null,
+                        onAction = emptyAction
+                    )
+                }
+            } else {
+                itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }) { i, track ->
+                    TrackRow(
+                        track = track,
+                        isCurrent = currentTrackId == track.id,
+                        showDuration = true,
+                        onClick = { onTrackClick(i) },
+                        onMore = { onOpenTrackMenu(track.id) }
+                    )
+                    if (i < tracks.lastIndex) {
+                        HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
+                    }
+                }
+            }
+        }
+
+        // Top Floating Glass Controls
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
+            if (topActionIcon != null && onTopActionClick != null) {
+                GlassIconButton(icon = topActionIcon, label = topActionLabel, onClick = onTopActionClick)
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistScreen(
+    artistId: String,
+    state: EssntUiState,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onToggleFollow: (String) -> Unit,
+    onOpenAlbum: (String) -> Unit,
+    onPlayTracks: (List<String>, Int, String) -> Unit,
+    onOpenTrackMenu: (String) -> Unit
+) {
+    BackHandler { onBack() }
+    val visuals = LocalEssntVisuals.current
+    val artist = Catalog.getArtist(artistId)
+    if (artist == null) {
+        EmptyState(Icons.Rounded.MusicNote, "Artista no encontrado", "Vuelve atrás.", "Volver", onBack)
+        return
+    }
+    val following = artist.id in state.followed
+    val songs = Catalog.artistTracks(artist.id)
+    val albums = Catalog.artistAlbums(artist.id)
+    val coverRes = Catalog.getAlbum(artist.albumId)?.coverRes ?: com.example.R.drawable.cover_grafito
+
+    Box(modifier = Modifier.fillMaxSize().background(visuals.background)) {
+        LazyColumn(contentPadding = PaddingValues(bottom = bottomPadding)) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.02f)) {
+                    Image(painter = painterResource(id = coverRes), contentDescription = artist.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, visuals.background)))
+                    )
+                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 6.dp)) {
+                        Text(artist.name, style = MaterialTheme.typography.displayLarge, color = visuals.foreground)
+                        Text("${Catalog.getGenre(artist.genre)?.name ?: ""} · ${artist.listeners} oyentes mensuales", style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(if (following) visuals.surfaceElevated else Color.Transparent)
+                            .border(1.dp, if (following) Color.Transparent else visuals.foreground, CircleShape)
+                            .clickable { onToggleFollow(artist.id) }
+                            .padding(horizontal = 26.dp)
+                    ) {
+                        Text(if (following) "Siguiendo" else "Seguir", style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(visuals.foreground)
+                            .clickable { onPlayTracks(songs.map { it.id }, 0, artist.name) }
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir ${artist.name}", tint = visuals.background, modifier = Modifier.size(28.dp))
+                    }
+                }
+            }
+
+            item { SectionTitle(title = "Populares") }
+            itemsIndexed(songs.take(5)) { i, track ->
+                TrackRow(
+                    track = track,
+                    rank = i + 1,
+                    isCurrent = state.currentTrackId == track.id,
+                    showDuration = true,
+                    onClick = { onPlayTracks(songs.map { it.id }, i, artist.name) },
+                    onMore = { onOpenTrackMenu(track.id) }
+                )
+            }
+
+            item {
+                SectionTitle(title = "Discografía")
+                ShelfRow(items = albums) { album ->
+                    AlbumTile(album = album, onClick = { onOpenAlbum(album.id) })
+                }
+                SectionTitle(title = "Acerca de")
+                Text(
+                    text = artist.bio,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = visuals.mutedForeground,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+            }
+        }
+        Box(modifier = Modifier.statusBarsPadding().padding(16.dp)) {
+            GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
+        }
+    }
+}
+
+@Composable
+fun GenreScreen(
+    genreId: String,
+    state: EssntUiState,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onPlayTracks: (List<String>, Int, String) -> Unit,
+    onOpenTrackMenu: (String) -> Unit
+) {
+    BackHandler { onBack() }
+    val visuals = LocalEssntVisuals.current
+    val genre = Catalog.getGenre(genreId)
+    val name = genre?.name ?: "Género"
+    val songs = Catalog.genreTracks(genreId)
+    val artists = Catalog.artists.filter { it.genre == genreId }
+    val tint = parseHexColor(genre?.tintHex ?: "#3A3A40")
+
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = bottomPadding),
+        modifier = Modifier.fillMaxSize().background(visuals.background)
+    ) {
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
+            }
+            Box(
+                contentAlignment = Alignment.BottomStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .height(132.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Brush.linearGradient(listOf(mixColor(tint, Color.White, 0.16f), tint, mixColor(tint, Color.Black, 0.3f))))
+                    .padding(22.dp)
+            ) {
+                Text(name, style = MaterialTheme.typography.displayLarge, color = OnArt.fg)
+            }
+            if (artists.isNotEmpty()) {
+                SectionTitle(title = "Artistas")
+                ShelfRow(items = artists) { artist -> ArtistTile(artist = artist, onClick = { onOpenArtist(artist.id) }) }
+            }
+            SectionTitle(title = "Canciones")
+        }
+        if (songs.isEmpty()) {
+            item { EmptyState(Icons.Rounded.MusicNote, "Sin canciones", "Aún no hay pistas en este género en el catálogo de muestra.") }
+        } else {
+            itemsIndexed(songs) { i, track ->
+                TrackRow(
+                    track = track,
+                    isCurrent = state.currentTrackId == track.id,
+                    showDuration = true,
+                    onClick = { onPlayTracks(songs.map { it.id }, i, name) },
+                    onMore = { onOpenTrackMenu(track.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaylistEditScreen(
+    playlistId: String?,
+    addTrackId: String?,
+    state: EssntUiState,
+    onClose: () -> Unit,
+    onSave: (String?, String, String, String?) -> Unit,
+    onRemoveTrack: (String, String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    BackHandler { onClose() }
+    val visuals = LocalEssntVisuals.current
+    val existing = state.playlists.firstOrNull { it.id == playlistId }
+    var title by remember { mutableStateOf(existing?.title ?: "") }
+    var description by remember { mutableStateOf(existing?.description ?: "") }
+    var error by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(visuals.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+    ) {
+        item {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Cancelar",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = visuals.mutedForeground,
+                    modifier = Modifier.clickable(onClick = onClose).padding(vertical = 12.dp, horizontal = 4.dp)
+                )
+                Text(
+                    "Guardar",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = visuals.foreground,
+                    modifier = Modifier.clickable {
+                        if (title.trim().isEmpty()) {
+                            error = "Ponle un nombre a tu lista."
+                        } else {
+                            onSave(existing?.id, title.trim(), description.trim(), addTrackId)
+                            onClose()
+                        }
+                    }.padding(vertical = 12.dp, horizontal = 4.dp)
+                )
+            }
+            Text(
+                text = if (existing != null) "Editar lista" else "Nueva lista",
+                style = MaterialTheme.typography.headlineLarge,
+                color = visuals.foreground,
+                modifier = Modifier.padding(vertical = 14.dp)
+            )
+            OutlinedTextField(
+                value = title,
+                onValueChange = {
+                    title = it
+                    error = ""
+                },
+                label = { Text("Nombre de la lista") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("Descripción (opcional)") },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (error.isNotEmpty()) {
+                Text(error, color = visuals.destructive, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+
+        if (existing != null) {
+            item {
+                SectionTitle(title = "Canciones", modifier = Modifier.padding(horizontal = 0.dp))
+            }
+            items(existing.trackIds, key = { it }) { tid ->
+                val track = Catalog.getTrack(tid, state.localTracks)
+                if (track != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                    ) {
+                        CoverImage(resId = Catalog.coverResOf(track), size = 44.dp, radius = 8.dp)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(track.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground)
+                            Text(Catalog.artistNames(track), style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                        }
+                        IconButton(onClick = { onRemoveTrack(existing.id, tid) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ${track.title}", tint = visuals.mutedForeground)
+                        }
+                    }
+                }
+            }
+            item {
+                Spacer(modifier = Modifier.height(28.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(CircleShape)
+                        .background(visuals.surfaceElevated)
+                        .clickable {
+                            onDelete(existing.id)
+                            onClose()
+                        }
+                ) {
+                    Text("Eliminar lista", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.destructive)
+                }
+            }
+        }
+    }
+}

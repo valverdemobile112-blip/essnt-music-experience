@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">ESSNT MUSIC</string>
+    <string name="tagline">Una nueva experiencia musical</string>
+    <string name="demo_catalog_notice">Catálogo de muestra sin audio licenciado. Importa música local desde Biblioteca o conecta una fuente autorizada.</string>
+</resources>
