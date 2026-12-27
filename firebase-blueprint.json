@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "ESSNT MUSIC user profile, music preferences, and custom avatar configuration stored per authenticated Google user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile."
+        },
+        "firstName": {
+          "type": "string",
+          "description": "User first name (1..60 chars)."
+        },
+        "lastName": {
+          "type": "string",
+          "description": "User last name (0..60 chars)."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Combined display name shown across ESSNT MUSIC."
+        },
+        "email": {
+          "type": "string",
+          "description": "Google account email associated with this profile."
+        },
+        "favoriteGenres": {
+          "type": "array",
+          "description": "Selected music genre IDs (max 20)."
+        },
+        "favoriteArtists": {
+          "type": "array",
+          "description": "Selected favorite singer/artist names (max 20)."
+        },
+        "avatarStyle": {
+          "type": "string",
+          "enum": ["monogram", "wave", "vinyl", "prism", "pulse", "photo"],
+          "description": "Selected custom avatar style."
+        },
+        "avatarGradientIndex": {
+          "type": "integer",
+          "description": "Selected avatar gradient palette index (0..11)."
+        },
+        "avatarIconKey": {
+          "type": "string",
+          "enum": ["music", "headphones", "bolt", "flame", "disc", "mic"],
+          "description": "Selected emblem icon key for custom avatar."
+        },
+        "avatarPhotoUrl": {
+          "type": "string",
+          "description": "Optional photo URL or picked media reference (max 500 chars)."
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether the user finished the ESSNT welcome onboarding."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "userId",
+        "firstName",
+        "lastName",
+        "displayName",
+        "email",
+        "favoriteGenres",
+        "favoriteArtists",
+        "avatarStyle",
+        "avatarGradientIndex",
+        "avatarIconKey",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedTrack": {
+      "title": "SavedTrack",
+      "description": "User-saved liked or recently played YouTube track for cross-device recovery.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this track record."
+        },
+        "videoId": {
+          "type": "string",
+          "description": "YouTube video ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Track title."
+        },
+        "channelTitle": {
+          "type": "string",
+          "description": "Artist or YouTube channel name."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "Optional thumbnail URL."
+        },
+        "url": {
+          "type": "string",
+          "description": "Watch URL."
+        },
+        "bucket": {
+          "type": "string",
+          "enum": ["liked", "history"],
+          "description": "Whether this item belongs to favorites or recent history."
+        },
+        "playedAtMs": {
+          "type": "integer",
+          "description": "Epoch millis when saved or played."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "videoId",
+        "title",
+        "channelTitle",
+        "url",
+        "bucket",
+        "playedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPlaylist": {
+      "title": "UserPlaylist",
+      "description": "Custom playlist created by an authenticated ESSNT MUSIC user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this playlist."
+        },
+        "title": {
+          "type": "string",
+          "description": "Playlist title."
+        },
+        "description": {
+          "type": "string",
+          "description": "Playlist description."
+        },
+        "owner": {
+          "type": "string",
+          "description": "Display owner name."
+        },
+        "trackIds": {
+          "type": "array",
+          "description": "Ordered list of track IDs (max 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "description",
+        "owner",
+        "trackIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile, preferences, and custom avatar."
+    },
+    "/users/{userId}/saved_tracks/{trackDocId}": {
+      "schema": { "$ref": "#/entities/SavedTrack" },
+      "description": "User-scoped liked and history tracks."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/UserPlaylist" },
+      "description": "User-scoped custom playlists."
+    }
+  }
+}

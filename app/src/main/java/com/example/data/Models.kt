@@ -83,11 +83,22 @@ data class HistoryEntry(
 )
 
 @Serializable
+data class AvatarConfig(
+    val style: String = "monogram",
+    val gradientIndex: Int = 0,
+    val iconKey: String = "music",
+    val photoUri: String? = null
+)
+
+@Serializable
 data class UserAccount(
     val id: String,
     val name: String,
+    val firstName: String = "",
+    val lastName: String = "",
     val handle: String,
     val email: String,
+    val avatar: AvatarConfig = AvatarConfig(),
     val isCurrent: Boolean = false
 )
 
@@ -110,6 +121,12 @@ data class UpdateManifest(
 
 @Serializable
 data class PersistedState(
+    val onboardingCompleted: Boolean = false,
+    val firstName: String = "",
+    val lastName: String = "",
+    val favoriteGenres: List<String> = emptyList(),
+    val favoriteArtists: List<String> = emptyList(),
+    val avatar: AvatarConfig = AvatarConfig(),
     val queue: List<String> = emptyList(),
     val index: Int = 0,
     val position: Int = 0,

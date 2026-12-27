@@ -50,6 +50,7 @@ fun MiniPlayerBar(
     if (ytTrack == null && localTrack == null) return
 
     val targetProgress = when {
+        ytTrack != null && state.ytDuration > 0 -> (state.ytPosition.toFloat() / state.ytDuration).coerceIn(0f, 1f)
         localTrack != null && localTrack.duration > 0 -> (state.position.toFloat() / localTrack.duration).coerceIn(0f, 1f)
         else -> 0f
     }
@@ -118,12 +119,12 @@ fun MiniPlayerBar(
                     )
                 }
                 IconButton(
-                    onClick = { if (state.isPureYouTubeSession) onOpenPlayer() else onTogglePlay() },
+                    onClick = onTogglePlay,
                     modifier = Modifier.testTag("mini_play_pause_button")
                 ) {
                     Icon(
-                        imageVector = if (state.playing && !state.isPureYouTubeSession) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (state.isPureYouTubeSession) "Abrir reproductor" else if (state.playing) "Pausar" else "Reproducir",
+                        imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (state.playing) "Pausar" else "Reproducir",
                         tint = visuals.foreground,
                         modifier = Modifier.size(28.dp)
                     )
@@ -140,7 +141,7 @@ fun MiniPlayerBar(
                     )
                 }
             }
-            if (!state.isPureYouTubeSession) {
+            if (localTrack != null || state.ytDuration > 0) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

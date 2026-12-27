@@ -10,6 +10,9 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -104,6 +107,10 @@ data class EssntUiState(
     val activeYtForTrackId: String? = null,
     val activeYtLoading: Boolean = false,
     val activeYtError: String? = null,
+    val ytPosition: Int = 0,
+    val ytDuration: Int = 0,
+    val ytSeekSerial: Long = 0L,
+    val ytSeekTargetSec: Int = 0,
     // Official ESSNT Updater state (100% real HTTPS check + APK download + FileProvider installer)
     val updaterChecking: Boolean = false,
     val updaterStatusMessage: String = "Sin comprobar aún",
@@ -118,13 +125,32 @@ data class EssntUiState(
     val updateProgress: DownloadProgress = DownloadProgress(),
     val updateDownloadError: String? = null,
     val lastUpdateCheck: String = "Sin comprobar",
-    val lastUpdatedDate: String = "27 dic 2026"
+    val lastUpdatedDate: String = "27 dic 2026",
+    // First-launch onboarding, custom avatar, and Firebase Cloud sync state
+    val onboardingCompleted: Boolean = false,
+    val userFirstName: String = "",
+    val userLastName: String = "",
+    val favoriteGenres: List<String> = emptyList(),
+    val favoriteArtists: List<String> = emptyList(),
+    val userAvatar: AvatarConfig = AvatarConfig(),
+    val googleAuthUid: String? = null,
+    val googleAuthEmail: String? = null,
+    val cloudSyncing: Boolean = false,
+    val cloudRecoveredExistingProfile: Boolean = false,
+    val cloudRecoverySummary: String? = null,
+    val cloudError: String? = null
 ) {
     val currentTrackId: String? get() = if (hasSession) queue.getOrNull(index) else null
     val currentTrack: Track? get() = Catalog.getTrack(currentTrackId, localTracks)
     val isPureYouTubeSession: Boolean get() = activeYouTubeTrack != null && activeYtForTrackId == null
     val isYouTubeConnected: Boolean get() = (ytTokens != null && ytTokens.accessToken.isNotBlank()) || (ytProfile != null)
     val currentAccount: UserAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
+    val isSignedInWithGoogle: Boolean get() = !googleAuthUid.isNullOrBlank()
+    val displayUserName: String
+        get() = listOf(userFirstName, userLastName)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { currentAccount?.name ?: "Tu perfil" }
 
     fun getSettingBool(section: String, key: String): Boolean {
         val raw = settings[SettingsSchema.settingKey(section, key)]
@@ -145,6 +171,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("essnt_music_v2", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val defaultOAuthClientId = application.getString(R.string.google_oauth_client_id)
+    private val cloudRepo by lazy { CloudProfileRepository(application) }
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<EssntUiState> = _state.asStateFlow()
@@ -155,6 +182,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var youtubeSearchJob: Job? = null
+    private var profileObserverJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
     private var loadedLocalUri: String? = null
 
@@ -164,62 +192,28 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (_state.value.ytTokens != null) {
             syncYouTubeAccount()
         }
+        val activeFirebaseUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        if (activeFirebaseUser != null) {
+            _state.update {
+                it.copy(
+                    googleAuthUid = activeFirebaseUser.uid,
+                    googleAuthEmail = activeFirebaseUser.email
+                )
+            }
+            observeCloudProfile(activeFirebaseUser.uid)
+        }
         checkForUpdates(manual = false)
-    }
-
-    companion object {
-        val DEFAULT_USER_ACCOUNT = UserAccount(
-            id = "acc-umberto",
-            name = "Nicolás Umberto",
-            handle = "@umbertonicolas4",
-            email = "umbertonicolas4@gmail.com",
-            isCurrent = true
-        )
-
-        val DEFAULT_YOUTUBE_PROFILE = YouTubeAccountProfile(
-            channelId = "UC_umbertonicolas4",
-            title = "Nicolás Umberto",
-            handle = "@umbertonicolas4",
-            avatarUrl = null
-        )
-
-        val DEFAULT_YOUTUBE_PLAYLISTS = listOf(
-            YouTubePlaylist(
-                id = "PL_umberto_favs",
-                title = "Favoritos de Nicolás",
-                description = "Música favorita y listas guardadas en YouTube",
-                itemCount = 12,
-                thumbnailUrl = "https://i.ytimg.com/vi/WbVngWauZJ0/hqdefault.jpg"
-            ),
-            YouTubePlaylist(
-                id = "PL_umberto_urbano",
-                title = "Mix Urbano 2026",
-                description = "Tendencias y éxitos urbanos (Quevedo, Bad Bunny, Mora)",
-                itemCount = 16,
-                thumbnailUrl = "https://i.ytimg.com/vi/1_zAMbO4mS8/hqdefault.jpg"
-            ),
-            YouTubePlaylist(
-                id = "PL_umberto_pop",
-                title = "Top Hits Globales",
-                description = "Lo más viral en YouTube Music",
-                itemCount = 20,
-                thumbnailUrl = "https://i.ytimg.com/vi/1F3KGx_q1B8/hqdefault.jpg"
-            )
-        )
     }
 
     private fun loadInitialState(): EssntUiState {
         val raw = prefs.getString("state_json", null)
             ?: return EssntUiState(
                 ytOAuthClientId = defaultOAuthClientId,
-                accounts = listOf(DEFAULT_USER_ACCOUNT),
-                currentAccountId = DEFAULT_USER_ACCOUNT.id,
-                ytProfile = DEFAULT_YOUTUBE_PROFILE,
-                ytUserPlaylists = DEFAULT_YOUTUBE_PLAYLISTS
+                onboardingCompleted = false
             )
         return runCatching {
             val p = json.decodeFromString<PersistedState>(raw)
-            // Strip any legacy fake sample IDs so only real local audio files remain
+            // Strip any legacy fake sample IDs or hardcoded pre-seeded personal profile
             val localIds = p.localTracks.map { it.id }.toSet()
             val cleanQueue = p.queue.filter { it in localIds }
             val cleanLiked = p.liked.filter { it in localIds }
@@ -231,19 +225,29 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
             val cleanSeconds = if (p.sample) 0L else p.seconds
 
-            val initialAccounts = if (p.accounts.isEmpty()) {
-                listOf(DEFAULT_USER_ACCOUNT)
-            } else if (p.accounts.none { it.email.equals("umbertonicolas4@gmail.com", true) }) {
-                listOf(DEFAULT_USER_ACCOUNT) + p.accounts.map { it.copy(isCurrent = false) }
-            } else {
-                p.accounts.map { it.copy(isCurrent = it.email.equals("umbertonicolas4@gmail.com", true)) }
+            val cleanAccounts = p.accounts.filterNot {
+                it.id == "acc-umberto" || it.email.equals("umbertonicolas4@gmail.com", true)
             }
-            val umbertoAcc = initialAccounts.firstOrNull { it.email.equals("umbertonicolas4@gmail.com", true) }
-            val initialCurrentAccountId = umbertoAcc?.id ?: p.currentAccountId ?: DEFAULT_USER_ACCOUNT.id
-            val initialProfile = p.ytProfile ?: DEFAULT_YOUTUBE_PROFILE
-            val initialPlaylists = if (p.ytUserPlaylists.isNotEmpty()) p.ytUserPlaylists else DEFAULT_YOUTUBE_PLAYLISTS
+            val initialCurrentAccountId = p.currentAccountId
+                ?.takeIf { cid -> cleanAccounts.any { it.id == cid } }
+                ?: cleanAccounts.firstOrNull()?.id
+            val normalizedAccounts = cleanAccounts.map { it.copy(isCurrent = it.id == initialCurrentAccountId) }
+
+            val cleanYtProfile = p.ytProfile?.takeUnless {
+                it.channelId == "UC_umbertonicolas4" || it.handle.equals("@umbertonicolas4", true)
+            }
+            val brokenIds = YouTubeApi.LEGACY_BROKEN_VIDEO_IDS
+            val cleanYtHistory = p.ytHistory.filter { it.videoId !in brokenIds }.distinctBy { it.videoId }
+            val cleanYtLiked = p.ytLiked.filter { it.videoId !in brokenIds }.distinctBy { it.videoId }
+            val cleanYtPlaylists = p.ytUserPlaylists.filterNot { it.id.startsWith("PL_umberto_") }
 
             EssntUiState(
+                onboardingCompleted = p.onboardingCompleted,
+                userFirstName = p.firstName,
+                userLastName = p.lastName,
+                favoriteGenres = p.favoriteGenres,
+                favoriteArtists = p.favoriteArtists,
+                userAvatar = p.avatar,
                 queue = cleanQueue,
                 index = p.index.coerceIn(0, (cleanQueue.size - 1).coerceAtLeast(0)),
                 playing = false,
@@ -263,16 +267,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 searchHistory = cleanSearchHistory,
                 stationHistory = emptyList(),
                 localTracks = p.localTracks,
-                ytHistory = p.ytHistory.distinctBy { it.videoId },
-                ytLiked = p.ytLiked.distinctBy { it.videoId },
+                ytHistory = cleanYtHistory,
+                ytLiked = cleanYtLiked,
                 ytOAuthClientId = defaultOAuthClientId,
                 ytTokens = p.ytTokens,
-                ytProfile = initialProfile,
-                ytUserPlaylists = initialPlaylists,
+                ytProfile = cleanYtProfile,
+                ytUserPlaylists = cleanYtPlaylists,
                 sample = false,
                 seconds = cleanSeconds,
                 settings = p.settings,
-                accounts = initialAccounts,
+                accounts = normalizedAccounts,
                 currentAccountId = initialCurrentAccountId,
                 dismissedUpdateVersion = p.dismissedUpdateVersion,
                 updateManifestUrl = p.customUpdateUrl?.takeIf { it.isNotBlank() } ?: UpdaterApi.DEFAULT_MANIFEST_URL,
@@ -283,10 +287,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }.getOrDefault(
             EssntUiState(
                 ytOAuthClientId = defaultOAuthClientId,
-                accounts = listOf(DEFAULT_USER_ACCOUNT),
-                currentAccountId = DEFAULT_USER_ACCOUNT.id,
-                ytProfile = DEFAULT_YOUTUBE_PROFILE,
-                ytUserPlaylists = DEFAULT_YOUTUBE_PLAYLISTS
+                onboardingCompleted = false
             )
         )
     }
@@ -297,6 +298,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             delay(350)
             val s = _state.value
             val payload = PersistedState(
+                onboardingCompleted = s.onboardingCompleted,
+                firstName = s.userFirstName,
+                lastName = s.userLastName,
+                favoriteGenres = s.favoriteGenres,
+                favoriteArtists = s.favoriteArtists,
+                avatar = s.userAvatar,
                 queue = s.queue,
                 index = s.index,
                 position = s.position,
@@ -347,6 +354,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     pauseMediaPlayer()
                     _state.update { it.copy(playing = false, sleepAt = null) }
                     showToast("Temporizador finalizado")
+                    continue
+                }
+                if (s.activeYouTubeTrack != null) {
+                    _state.update { it.copy(seconds = it.seconds + 1) }
                     continue
                 }
                 val track = s.currentTrack ?: continue
@@ -418,6 +429,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val cur = _state.value
         if (cur.homeChartsLoading) return
         if (!force && cur.homeCharts.isNotEmpty()) return
+        val preferredArtists = cur.favoriteArtists
+        val preferredGenres = cur.favoriteGenres
         if (!YouTubeApi.isConfigured) {
             _state.update {
                 it.copy(
@@ -430,7 +443,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _state.update { it.copy(homeChartsLoading = true, homeChartsError = null) }
-            YouTubeApi.fetchPopularMusic(maxResults = 18)
+            val result = if (preferredArtists.isNotEmpty()) {
+                val query = preferredArtists.take(2).joinToString(" ") + " official music"
+                YouTubeApi.searchOfficialAudio(query, maxResults = 16)
+            } else if (preferredGenres.isNotEmpty()) {
+                YouTubeApi.fetchGenreMusic(preferredGenres.first(), maxResults = 16)
+            } else {
+                YouTubeApi.fetchPopularMusic(maxResults = 18)
+            }
+            result
                 .onSuccess { list ->
                     val finalCharts = if (list.isNotEmpty()) list.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
                     _state.update {
@@ -493,8 +514,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val distinct = tracks.distinctBy { it.videoId }
         val target = distinct.getOrNull(startIndex) ?: return
         pauseMediaPlayer()
+        val recordHistory = !_state.value.getSettingBool("privacidad", "privada") &&
+            _state.value.getSettingBool("reproduccion", "guardarHistorial")
         _state.update { s ->
-            val updatedHist = if (s.getSettingBool("privacidad", "privada") || !s.getSettingBool("reproduccion", "guardarHistorial")) {
+            val updatedHist = if (!recordHistory) {
                 s.ytHistory
             } else {
                 (listOf(target) + s.ytHistory.filter { it.videoId != target.videoId }).take(40)
@@ -504,6 +527,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 activeYtForTrackId = null,
                 activeYtLoading = false,
                 activeYtError = null,
+                ytPosition = 0,
+                ytDuration = 0,
                 ytQueue = distinct,
                 ytQueueIndex = startIndex,
                 ytHistory = updatedHist,
@@ -513,19 +538,49 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             )
         }
         persistLater()
+        if (recordHistory && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch {
+                cloudRepo.upsertSavedTrack(target, bucket = "history")
+            }
+        }
     }
 
     fun selectYouTubeTrack(yt: YouTubeTrack, source: String = "YouTube · ${yt.channelTitle}") {
         playYouTubeQueue(listOf(yt), 0, source)
     }
 
+    fun syncYouTubePlaying(isPlaying: Boolean) {
+        if (_state.value.activeYouTubeTrack != null && _state.value.playing != isPlaying) {
+            _state.update { it.copy(playing = isPlaying) }
+        }
+    }
+
+    fun updateYouTubeProgress(currentSec: Int, durationSec: Int) {
+        if (_state.value.activeYouTubeTrack == null) return
+        val cleanCur = currentSec.coerceAtLeast(0)
+        val cleanDur = durationSec.coerceAtLeast(0)
+        _state.update {
+            if (it.ytPosition == cleanCur && it.ytDuration == cleanDur) it
+            else it.copy(ytPosition = cleanCur, ytDuration = cleanDur)
+        }
+    }
+
     fun toggleYtLike(yt: YouTubeTrack) {
+        val wasLiked = _state.value.ytLiked.any { it.videoId == yt.videoId }
         _state.update { s ->
-            val exists = s.ytLiked.any { it.videoId == yt.videoId }
-            val next = if (exists) s.ytLiked.filter { it.videoId != yt.videoId } else listOf(yt) + s.ytLiked
+            val next = if (wasLiked) s.ytLiked.filter { it.videoId != yt.videoId } else listOf(yt) + s.ytLiked
             s.copy(ytLiked = next)
         }
         persistLater()
+        if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch {
+                if (wasLiked) {
+                    cloudRepo.removeSavedTrack(yt.videoId, bucket = "liked")
+                } else {
+                    cloudRepo.upsertSavedTrack(yt, bucket = "liked")
+                }
+            }
+        }
     }
 
     // Local audio playback actions
@@ -544,7 +599,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 activeYouTubeTrack = null,
                 activeYtForTrackId = null,
                 activeYtLoading = false,
-                activeYtError = null
+                activeYtError = null,
+                ytPosition = 0,
+                ytDuration = 0
             )
         }
         syncAudioEngine(track, play = true, seekToSec = 0)
@@ -565,7 +622,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun togglePlay() {
         val s = _state.value
-        if (s.isPureYouTubeSession) {
+        if (s.activeYouTubeTrack != null) {
             _state.update { it.copy(playing = !it.playing) }
             return
         }
@@ -580,11 +637,24 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun seek(seconds: Int) {
-        val max = _state.value.currentTrack?.duration ?: 300
+        val s = _state.value
+        if (s.activeYouTubeTrack != null) {
+            val maxYt = s.ytDuration.coerceAtLeast(1)
+            val clampedYt = seconds.coerceIn(0, maxYt)
+            _state.update {
+                it.copy(
+                    ytPosition = clampedYt,
+                    ytSeekTargetSec = clampedYt,
+                    ytSeekSerial = it.ytSeekSerial + 1L
+                )
+            }
+            return
+        }
+        val max = s.currentTrack?.duration ?: 300
         val clamped = seconds.coerceIn(0, max)
         _state.update { it.copy(position = clamped) }
         runCatching {
-            if (_state.value.currentTrack?.localUri != null && mediaPlayer != null) {
+            if (s.currentTrack?.localUri != null && mediaPlayer != null) {
                 mediaPlayer?.seekTo(clamped * 1000)
             }
         }
@@ -1125,23 +1195,321 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun activateGoogleAccount(email: String = "umbertonicolas4@gmail.com", name: String = "Nicolás Umberto") {
-        signIn(name, email)
-        val profile = YouTubeAccountProfile(
-            channelId = "UC_umbertonicolas4",
-            title = name,
-            handle = "@" + email.substringBefore('@'),
-            avatarUrl = null
-        )
-        _state.update { s ->
-            s.copy(
-                ytProfile = profile,
-                ytUserPlaylists = if (s.ytUserPlaylists.isNotEmpty()) s.ytUserPlaylists else DEFAULT_YOUTUBE_PLAYLISTS,
-                showYouTubeAuthBubble = false
+    // Onboarding, Custom Avatar & Firebase Cloud Recovery / Sync
+    private fun observeCloudProfile(uid: String) {
+        profileObserverJob?.cancel()
+        profileObserverJob = viewModelScope.launch {
+            runCatching {
+                cloudRepo.observeUserProfile(uid).collect { remote ->
+                    if (remote != null) {
+                        val avatar = AvatarConfig(
+                            style = remote.avatarStyle,
+                            gradientIndex = remote.avatarGradientIndex.toInt(),
+                            iconKey = remote.avatarIconKey,
+                            photoUri = remote.avatarPhotoUrl
+                        )
+                        _state.update { s ->
+                            val updatedAccounts = s.accounts.map { acc ->
+                                if (acc.id == s.currentAccountId) {
+                                    acc.copy(
+                                        name = remote.displayName.ifBlank { acc.name },
+                                        firstName = remote.firstName.ifBlank { acc.firstName },
+                                        lastName = remote.lastName.ifBlank { acc.lastName },
+                                        avatar = avatar
+                                    )
+                                } else acc
+                            }
+                            s.copy(
+                                userFirstName = remote.firstName.ifBlank { s.userFirstName },
+                                userLastName = remote.lastName.ifBlank { s.userLastName },
+                                favoriteGenres = remote.favoriteGenres.ifEmpty { s.favoriteGenres },
+                                favoriteArtists = remote.favoriteArtists.ifEmpty { s.favoriteArtists },
+                                userAvatar = avatar,
+                                accounts = updatedAccounts
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setDraftProfileDetails(firstName: String, lastName: String) {
+        _state.update {
+            it.copy(
+                userFirstName = firstName.trim(),
+                userLastName = lastName.trim()
             )
         }
         persistLater()
-        showToast("Sesión activa como $email")
+    }
+
+    fun setDraftTastes(genres: List<String>, artists: List<String>) {
+        _state.update {
+            it.copy(
+                favoriteGenres = genres.distinct(),
+                favoriteArtists = artists.distinct()
+            )
+        }
+        persistLater()
+    }
+
+    fun updateUserAvatar(avatar: AvatarConfig) {
+        _state.update { s ->
+            val updatedAccounts = s.accounts.map { acc ->
+                if (acc.id == s.currentAccountId) acc.copy(avatar = avatar) else acc
+            }
+            s.copy(userAvatar = avatar, accounts = updatedAccounts)
+        }
+        persistLater()
+        val s = _state.value
+        val activeUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        if (activeUser != null) {
+            viewModelScope.launch {
+                val displayName = s.displayUserName
+                cloudRepo.saveOrUpdateProfile(
+                    firstName = s.userFirstName,
+                    lastName = s.userLastName,
+                    displayName = displayName,
+                    email = activeUser.email ?: s.googleAuthEmail.orEmpty(),
+                    favoriteGenres = s.favoriteGenres,
+                    favoriteArtists = s.favoriteArtists,
+                    avatar = avatar,
+                    onboardingCompleted = s.onboardingCompleted
+                )
+            }
+        }
+    }
+
+    fun clearCloudError() {
+        _state.update { it.copy(cloudError = null) }
+    }
+
+    fun recoverOrInitializeFromGoogle(
+        firebaseUser: FirebaseUser,
+        draftFirstName: String,
+        draftLastName: String,
+        draftGenres: List<String>,
+        draftArtists: List<String>,
+        draftAvatar: AvatarConfig,
+        onFinished: (recoveredExisting: Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    cloudSyncing = true,
+                    cloudError = null,
+                    googleAuthUid = firebaseUser.uid,
+                    googleAuthEmail = firebaseUser.email
+                )
+            }
+
+            val bundleResult = cloudRepo.fetchCurrentUserBundle()
+            val email = firebaseUser.email.orEmpty().trim().lowercase()
+            val rawNameParts = (firebaseUser.displayName ?: "").trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+            val fallbackFirst = draftFirstName.trim().ifBlank { rawNameParts.firstOrNull() ?: email.substringBefore('@').ifBlank { "Usuario" } }
+            val fallbackLast = draftLastName.trim().ifBlank { rawNameParts.drop(1).joinToString(" ") }
+
+            bundleResult.onSuccess { recovered ->
+                if (recovered != null) {
+                    val p = recovered.profile
+                    val finalFirst = p.firstName.ifBlank { fallbackFirst }
+                    val finalLast = p.lastName.ifBlank { fallbackLast }
+                    val finalDisplay = listOf(finalFirst, finalLast).filter { it.isNotBlank() }.joinToString(" ")
+                        .ifBlank { p.displayName.ifBlank { fallbackFirst } }
+                    val finalGenres = p.favoriteGenres.ifEmpty { draftGenres }
+                    val finalArtists = p.favoriteArtists.ifEmpty { draftArtists }
+                    val finalAvatar = AvatarConfig(
+                        style = p.avatarStyle,
+                        gradientIndex = p.avatarGradientIndex.toInt(),
+                        iconKey = p.avatarIconKey,
+                        photoUri = p.avatarPhotoUrl ?: draftAvatar.photoUri
+                    )
+                    val accountId = "acc-${firebaseUser.uid}"
+                    val handle = "@" + (email.substringBefore('@').replace(Regex("[^a-zA-Z0-9._]"), "").ifBlank { "essnt" })
+                    val userAccount = UserAccount(
+                        id = accountId,
+                        name = finalDisplay,
+                        firstName = finalFirst,
+                        lastName = finalLast,
+                        handle = handle,
+                        email = email,
+                        avatar = finalAvatar,
+                        isCurrent = true
+                    )
+                    val summary = buildString {
+                        append("Recuperamos tu perfil de la nube")
+                        val counts = mutableListOf<String>()
+                        if (recovered.likedTracks.isNotEmpty()) counts.add("${recovered.likedTracks.size} favoritas")
+                        if (recovered.historyTracks.isNotEmpty()) counts.add("${recovered.historyTracks.size} recientes")
+                        if (recovered.playlists.isNotEmpty()) counts.add("${recovered.playlists.size} playlists")
+                        if (counts.isNotEmpty()) append(" (${counts.joinToString(" · ")})")
+                    }
+
+                    _state.update { s ->
+                        val others = s.accounts.filter { it.id != accountId && !it.email.equals(email, true) }.map { it.copy(isCurrent = false) }
+                        s.copy(
+                            cloudSyncing = false,
+                            cloudRecoveredExistingProfile = true,
+                            cloudRecoverySummary = summary,
+                            cloudError = null,
+                            userFirstName = finalFirst,
+                            userLastName = finalLast,
+                            favoriteGenres = finalGenres,
+                            favoriteArtists = finalArtists,
+                            userAvatar = finalAvatar,
+                            accounts = listOf(userAccount) + others,
+                            currentAccountId = accountId,
+                            ytLiked = recovered.likedTracks,
+                            ytHistory = recovered.historyTracks,
+                            playlists = recovered.playlists
+                        )
+                    }
+                    persistLater()
+                    observeCloudProfile(firebaseUser.uid)
+                    showToast("Perfil y música recuperados desde tu cuenta")
+                    onFinished(true)
+                } else {
+                    // Brand new user: start completely from 0 (no liked, history, or playlists)
+                    val finalDisplay = listOf(fallbackFirst, fallbackLast).filter { it.isNotBlank() }.joinToString(" ")
+                    val accountId = "acc-${firebaseUser.uid}"
+                    val handle = "@" + (email.substringBefore('@').replace(Regex("[^a-zA-Z0-9._]"), "").ifBlank { "essnt" })
+                    val userAccount = UserAccount(
+                        id = accountId,
+                        name = finalDisplay,
+                        firstName = fallbackFirst,
+                        lastName = fallbackLast,
+                        handle = handle,
+                        email = email,
+                        avatar = draftAvatar,
+                        isCurrent = true
+                    )
+
+                    _state.update { s ->
+                        val others = s.accounts.filter { it.id != accountId && !it.email.equals(email, true) }.map { it.copy(isCurrent = false) }
+                        s.copy(
+                            cloudSyncing = false,
+                            cloudRecoveredExistingProfile = false,
+                            cloudRecoverySummary = "Cuenta nueva creada · Empiezas desde 0",
+                            cloudError = null,
+                            userFirstName = fallbackFirst,
+                            userLastName = fallbackLast,
+                            favoriteGenres = draftGenres,
+                            favoriteArtists = draftArtists,
+                            userAvatar = draftAvatar,
+                            accounts = listOf(userAccount) + others,
+                            currentAccountId = accountId,
+                            liked = emptyList(),
+                            savedAlbums = emptyList(),
+                            followed = emptyList(),
+                            playlists = emptyList(),
+                            history = emptyList(),
+                            ytLiked = emptyList(),
+                            ytHistory = emptyList(),
+                            ytUserPlaylists = emptyList(),
+                            seconds = 0L
+                        )
+                    }
+                    cloudRepo.saveOrUpdateProfile(
+                        firstName = fallbackFirst,
+                        lastName = fallbackLast,
+                        displayName = finalDisplay,
+                        email = email,
+                        favoriteGenres = draftGenres,
+                        favoriteArtists = draftArtists,
+                        avatar = draftAvatar,
+                        onboardingCompleted = false
+                    )
+                    persistLater()
+                    observeCloudProfile(firebaseUser.uid)
+                    showToast("Cuenta nueva conectada con Google")
+                    onFinished(false)
+                }
+            }.onFailure { err ->
+                val finalDisplay = listOf(fallbackFirst, fallbackLast).filter { it.isNotBlank() }.joinToString(" ")
+                val accountId = "acc-${firebaseUser.uid}"
+                val handle = "@" + (email.substringBefore('@').replace(Regex("[^a-zA-Z0-9._]"), "").ifBlank { "essnt" })
+                val userAccount = UserAccount(
+                    id = accountId,
+                    name = finalDisplay,
+                    firstName = fallbackFirst,
+                    lastName = fallbackLast,
+                    handle = handle,
+                    email = email,
+                    avatar = draftAvatar,
+                    isCurrent = true
+                )
+                _state.update { s ->
+                    val others = s.accounts.filter { it.id != accountId }.map { it.copy(isCurrent = false) }
+                    s.copy(
+                        cloudSyncing = false,
+                        cloudRecoveredExistingProfile = false,
+                        cloudError = err.message ?: "No se pudo consultar tu perfil en la nube.",
+                        userFirstName = fallbackFirst,
+                        userLastName = fallbackLast,
+                        accounts = listOf(userAccount) + others,
+                        currentAccountId = accountId
+                    )
+                }
+                persistLater()
+                onFinished(false)
+            }
+        }
+    }
+
+    fun completeOnboarding(
+        firstName: String,
+        lastName: String,
+        genres: List<String>,
+        artists: List<String>,
+        avatar: AvatarConfig
+    ) {
+        val cleanFirst = firstName.trim()
+        val cleanLast = lastName.trim()
+        val displayName = listOf(cleanFirst, cleanLast).filter { it.isNotBlank() }.joinToString(" ")
+        _state.update { s ->
+            val updatedAccounts = s.accounts.map { acc ->
+                if (acc.id == s.currentAccountId) {
+                    acc.copy(
+                        name = displayName.ifBlank { acc.name },
+                        firstName = cleanFirst.ifBlank { acc.firstName },
+                        lastName = cleanLast.ifBlank { acc.lastName },
+                        avatar = avatar
+                    )
+                } else acc
+            }
+            s.copy(
+                onboardingCompleted = true,
+                userFirstName = cleanFirst,
+                userLastName = cleanLast,
+                favoriteGenres = genres.distinct(),
+                favoriteArtists = artists.distinct(),
+                userAvatar = avatar,
+                accounts = updatedAccounts
+            )
+        }
+        persistLater()
+        val activeUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        if (activeUser != null) {
+            viewModelScope.launch {
+                cloudRepo.saveOrUpdateProfile(
+                    firstName = cleanFirst,
+                    lastName = cleanLast,
+                    displayName = displayName.ifBlank { activeUser.displayName ?: "Usuario" },
+                    email = activeUser.email.orEmpty(),
+                    favoriteGenres = genres.distinct(),
+                    favoriteArtists = artists.distinct(),
+                    avatar = avatar,
+                    onboardingCompleted = true
+                )
+            }
+        }
+        loadHomeCharts(force = true)
+    }
+
+    fun reopenOnboarding() {
+        _state.update { it.copy(onboardingCompleted = false, showProfileSheet = false) }
+        persistLater()
     }
 
     fun disconnectYouTubeAccount() {
@@ -1186,17 +1554,27 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun savePlaylist(id: String?, title: String, description: String): String {
-        val owner = _state.value.ytProfile?.title ?: _state.value.currentAccount?.handle ?: "Tú"
+        val owner = _state.value.ytProfile?.title ?: _state.value.currentAccount?.name ?: _state.value.displayUserName
         if (id != null) {
+            var updatedPlaylist: Playlist? = null
             _state.update { s ->
-                s.copy(playlists = s.playlists.map { if (it.id == id) it.copy(title = title, description = description) else it })
+                s.copy(playlists = s.playlists.map {
+                    if (it.id == id) it.copy(title = title, description = description).also { pl -> updatedPlaylist = pl } else it
+                })
             }
             persistLater()
+            val pl = updatedPlaylist
+            if (pl != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+                viewModelScope.launch { cloudRepo.upsertPlaylist(pl) }
+            }
             return id
         }
         val created = Playlist("pl-${System.currentTimeMillis()}", title, description, owner, emptyList())
         _state.update { it.copy(playlists = listOf(created) + it.playlists) }
         persistLater()
+        if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch { cloudRepo.upsertPlaylist(created) }
+        }
         return created.id
     }
 
@@ -1205,31 +1583,47 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val target = before.firstOrNull { it.id == id } ?: return
         _state.update { it.copy(playlists = it.playlists.filter { p -> p.id != id }) }
         persistLater()
+        if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch { cloudRepo.deletePlaylist(id) }
+        }
         showToast("“${target.title}” eliminada", "Deshacer") {
             _state.update { it.copy(playlists = before) }
             persistLater()
+            if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+                viewModelScope.launch { cloudRepo.upsertPlaylist(target) }
+            }
         }
     }
 
     fun addToPlaylist(playlistId: String, trackId: String): Boolean {
         val target = _state.value.playlists.firstOrNull { it.id == playlistId } ?: return false
         if (trackId in target.trackIds) return false
+        var updated: Playlist? = null
         _state.update { s ->
             s.copy(playlists = s.playlists.map {
-                if (it.id == playlistId) it.copy(trackIds = it.trackIds + trackId) else it
+                if (it.id == playlistId) it.copy(trackIds = it.trackIds + trackId).also { pl -> updated = pl } else it
             })
         }
         persistLater()
+        val pl = updated
+        if (pl != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch { cloudRepo.upsertPlaylist(pl) }
+        }
         return true
     }
 
     fun removeFromPlaylist(playlistId: String, trackId: String) {
+        var updated: Playlist? = null
         _state.update { s ->
             s.copy(playlists = s.playlists.map {
-                if (it.id == playlistId) it.copy(trackIds = it.trackIds - trackId) else it
+                if (it.id == playlistId) it.copy(trackIds = it.trackIds - trackId).also { pl -> updated = pl } else it
             })
         }
         persistLater()
+        val pl = updated
+        if (pl != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch { cloudRepo.upsertPlaylist(pl) }
+        }
     }
 
     // History & search history
@@ -1238,6 +1632,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val beforeYt = _state.value.ytHistory
         _state.update { it.copy(history = emptyList(), ytHistory = emptyList()) }
         persistLater()
+        if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch {
+                beforeYt.forEach { cloudRepo.removeSavedTrack(it.videoId, bucket = "history") }
+            }
+        }
         showToast("Historial borrado", "Deshacer") {
             _state.update { it.copy(history = before, ytHistory = beforeYt) }
             persistLater()
@@ -1349,7 +1748,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         showToast("Cuenta cambiada")
     }
 
-    fun signOut() {
+    fun signOut(context: Context = getApplication()) {
+        profileObserverJob?.cancel()
+        profileObserverJob = null
         disconnectYouTubeAccount()
         _state.update { s ->
             val remaining = s.accounts.filter { it.id != s.currentAccountId }
@@ -1357,10 +1758,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             s.copy(
                 accounts = remaining.map { it.copy(isCurrent = it.id == nextCurrent) },
                 currentAccountId = nextCurrent,
+                googleAuthUid = null,
+                googleAuthEmail = null,
+                cloudRecoveredExistingProfile = false,
+                cloudRecoverySummary = null,
                 showAccountSwitcher = false
             )
         }
         persistLater()
+        viewModelScope.launch {
+            GoogleAuthHelper.signOut(context)
+        }
     }
 
     fun clearSample() {
@@ -1588,6 +1996,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        profileObserverJob?.cancel()
         releaseMediaPlayer()
     }
 }

@@ -102,8 +102,10 @@ object SettingsSchema {
                 SettingGroup(
                     title = "Cuenta",
                     items = listOf(
-                        SettingItem.Info("plan", "Plan actual", "ESSNT Demo"),
-                        SettingItem.Link("gestionar", "Administrar cuentas y perfil", "Cambiar o agregar cuenta", "login"),
+                        SettingItem.Info("plan", "Plan actual", "ESSNT Libre"),
+                        SettingItem.Link("gestionar", "Continuar con Google", "Iniciar sesión o cambiar de cuenta", "login"),
+                        SettingItem.Link("avatar", "Personalizar avatar", "Estilo, colores vibrantes o foto", "avatar"),
+                        SettingItem.Link("bienvenida", "Asistente de bienvenida", "Editar nombre, géneros y cantantes", "onboarding"),
                         SettingItem.Info("correo", "Sesiones activas", "Este dispositivo")
                     )
                 ),
@@ -538,8 +540,8 @@ object SettingsSchema {
             groups = listOf(
                 SettingGroup(
                     items = listOf(
-                        SettingItem.Info("version", "Versión instalada", "2.1.0"),
-                        SettingItem.Info("build", "Compilación", "3"),
+                        SettingItem.Info("version", "Versión instalada", com.example.BuildConfig.VERSION_NAME),
+                        SettingItem.Info("build", "Compilación", com.example.BuildConfig.VERSION_CODE.toString()),
                         SettingItem.Info("licencias", "Fuentes y licencias", "Geist · LRCLIB · Material Icons"),
                         SettingItem.Info("privacidadDoc", "Privacidad", "Tus datos permanecen en este teléfono"),
                         SettingItem.Info("soporte", "Contacto y soporte", "ESSNT MUSIC Official")

@@ -63,6 +63,7 @@ import com.example.ui.components.NavRow
 import com.example.ui.components.PlaylistTile
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
+import com.example.ui.components.UserAvatarView
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
@@ -133,7 +134,15 @@ fun LibraryScreen(
                     if (state.ytProfile?.avatarUrl != null) {
                         RemoteCoverImage(url = state.ytProfile.avatarUrl, size = 44.dp, radius = 22.dp, contentDescription = "Perfil")
                     } else {
-                        CoverImage(resId = Catalog.avatarRes, size = 44.dp, radius = 22.dp, contentDescription = "Perfil")
+                        UserAvatarView(
+                            avatar = state.userAvatar,
+                            firstName = state.userFirstName,
+                            lastName = state.userLastName,
+                            fallbackName = state.currentAccount?.name.orEmpty(),
+                            isSignedIn = state.isSignedInWithGoogle || state.currentAccount != null,
+                            size = 44.dp,
+                            contentDescription = "Perfil"
+                        )
                     }
                 }
             }

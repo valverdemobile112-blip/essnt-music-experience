@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.data.EssntUiState
 import com.example.data.SettingItem
 import com.example.data.SettingsSchema
@@ -82,7 +83,7 @@ fun SettingsIndexScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text("Configuración", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
-                    Text("ESSNT MUSIC 2.1 · 14 bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    Text("ESSNT MUSIC ${BuildConfig.VERSION_NAME} · 14 bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                 }
             }
         }
@@ -175,7 +176,7 @@ fun SettingsIndexScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("ACTUALIZADOR", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = OnArt.fg)
                         Text(
-                            text = if (state.updaterUpToDate) "Versión 2.1.0 · Actualizada" else "Actualización disponible",
+                            text = if (state.updaterUpToDate) "Versión ${BuildConfig.VERSION_NAME} · Actualizada" else "Actualización disponible",
                             style = MaterialTheme.typography.bodySmall,
                             color = OnArt.dim
                         )
@@ -190,7 +191,7 @@ fun SettingsIndexScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 30.dp)
             ) {
                 EssntLogo(size = 28.dp, color = visuals.mutedForeground)
-                Text("ESSNT MUSIC · versión 2.1.0 (build 3)", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                Text("ESSNT MUSIC · versión ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
             }
         }
     }

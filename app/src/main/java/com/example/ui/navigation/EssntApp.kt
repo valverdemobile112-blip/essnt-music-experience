@@ -54,9 +54,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import com.example.data.Catalog
 import com.example.data.EssntStore
 import com.example.data.EssntUiState
+import com.example.ui.components.AvatarStudioEditor
+import com.example.ui.components.GlassBubbleDialog
 import com.example.ui.components.GlobalSheetsHost
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MiniPlayerBar
@@ -80,6 +86,7 @@ import com.example.ui.screens.SettingsChoiceScreen
 import com.example.ui.screens.SettingsIndexScreen
 import com.example.ui.screens.SettingsSectionScreen
 import com.example.ui.screens.UpdaterScreen
+import com.example.ui.screens.WelcomeOnboardingScreen
 import com.example.ui.screens.YouTubePlaylistScreen
 import com.example.ui.theme.LocalEssntVisuals
 
@@ -121,10 +128,16 @@ fun EssntApp(
     store: EssntStore
 ) {
     val visuals = LocalEssntVisuals.current
+    if (!state.onboardingCompleted) {
+        WelcomeOnboardingScreen(state = state, store = store)
+        return
+    }
+
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     val backStack = remember { mutableStateListOf<Route>(Route.Tabs) }
     val currentRoute = backStack.lastOrNull() ?: Route.Tabs
     var showPlayer by remember { mutableStateOf(false) }
+    var showAvatarEditor by remember { mutableStateOf(false) }
 
     fun push(route: Route) {
         if (route is Route.Player) {
@@ -284,10 +297,17 @@ fun EssntApp(
             is Route.Player -> Unit
             is Route.Replay -> ReplayScreen(state = state, onClose = { pop() })
             is Route.Login -> LoginScreen(
+                state = state,
                 onClose = { pop() },
-                onSignIn = { name, email ->
-                    store.signIn(name, email)
-                    store.showToast("Sesión iniciada como $name")
+                onGoogleSignIn = { user ->
+                    store.recoverOrInitializeFromGoogle(
+                        firebaseUser = user,
+                        draftFirstName = state.userFirstName,
+                        draftLastName = state.userLastName,
+                        draftGenres = state.favoriteGenres,
+                        draftArtists = state.favoriteArtists,
+                        draftAvatar = state.userAvatar
+                    )
                 }
             )
             is Route.Album -> AlbumScreen(
@@ -425,6 +445,8 @@ fun EssntApp(
                         "login" -> push(Route.Login)
                         "downloads" -> push(Route.Downloads)
                         "local_music" -> push(Route.LocalMusic)
+                        "avatar" -> showAvatarEditor = true
+                        "onboarding" -> store.reopenOnboarding()
                     }
                 },
                 onAction = { actionId ->
@@ -523,6 +545,8 @@ fun EssntApp(
                 onLoadLyrics = { store.loadLyricsFor(it) },
                 onLoadYouTubeLyrics = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onFindYouTubeVideo = { store.findYouTubeVideoForTrack(it) },
+                onSyncYouTubePlaying = { store.syncYouTubePlaying(it) },
+                onYouTubeProgress = { cur, dur -> store.updateYouTubeProgress(cur, dur) },
                 onOpenSearch = {
                     showPlayer = false
                     backStack.clear()
@@ -588,6 +612,7 @@ fun EssntApp(
             onCreatePlaylistWithTrack = { tid -> push(Route.PlaylistEdit(addTrackId = tid)) },
             onSwitchAccount = { store.switchAccount(it) },
             onAddAccount = { push(Route.Login) },
+            onOpenAvatarEditor = { showAvatarEditor = true },
             onOpenSettings = { push(Route.SettingsIndex) },
             onOpenAccountSettings = { push(Route.SettingsSection("cuenta")) },
             onCloseLiveLyricsBubble = { store.dismissLiveLyricsBubble() },
@@ -601,9 +626,44 @@ fun EssntApp(
             onDisconnectYouTube = { store.disconnectYouTubeAccount() },
             onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },
             onAddVideoToYouTubePlaylist = { pl, yt -> store.addVideoToYouTubePlaylist(pl, yt) },
-            onQuickConnectDemoAccount = { store.activateGoogleAccount() },
             onToast = { store.showToast(it) }
         )
+
+        if (showAvatarEditor) {
+            GlassBubbleDialog(onDismissRequest = { showAvatarEditor = false }) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        text = "Editar tu avatar",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = visuals.foreground
+                    )
+                    AvatarStudioEditor(
+                        avatar = state.userAvatar,
+                        firstName = state.userFirstName,
+                        lastName = state.userLastName,
+                        fallbackName = state.currentAccount?.name.orEmpty(),
+                        onAvatarChange = { store.updateUserAvatar(it) }
+                    )
+                    Button(
+                        onClick = { showAvatarEditor = false },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = visuals.foreground,
+                            contentColor = visuals.background
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Text("Listo", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                }
+            }
+        }
     }
 }
 

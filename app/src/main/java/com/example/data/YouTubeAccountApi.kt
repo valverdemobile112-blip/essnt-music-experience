@@ -54,7 +54,7 @@ object YouTubeAccountApi {
     @Volatile
     private var pendingCodeVerifier: String? = null
 
-    fun createAuthRequestUrl(clientId: String, loginHint: String = "umbertonicolas4@gmail.com"): String {
+    fun createAuthRequestUrl(clientId: String, loginHint: String = ""): String {
         val verifier = generateCodeVerifier()
         pendingCodeVerifier = verifier
         val challenge = generateCodeChallenge(verifier)

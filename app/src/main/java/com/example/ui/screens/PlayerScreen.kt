@@ -3,7 +3,11 @@ package com.example.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -13,7 +17,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -66,11 +69,13 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
@@ -88,9 +93,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,6 +119,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import com.example.data.Catalog
 import com.example.data.EssntUiState
 import com.example.data.RepeatMode
@@ -162,6 +170,8 @@ fun PlayerScreen(
     onLoadLyrics: (Track) -> Unit,
     onLoadYouTubeLyrics: (String, String) -> Unit,
     onFindYouTubeVideo: (Track) -> Unit,
+    onSyncYouTubePlaying: (Boolean) -> Unit = {},
+    onYouTubeProgress: (Int, Int) -> Unit = { _, _ -> },
     onOpenSearch: () -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
@@ -170,7 +180,6 @@ fun PlayerScreen(
     val rawTrack = state.currentTrack
     val activeYt = state.activeYouTubeTrack
     val isPureYt = state.isPureYouTubeSession
-    // When playing a YouTube search result directly, never show a stale unrelated catalog track in Portada mode!
     val track: Track? = if (isPureYt) null else rawTrack
     var mode by remember { mutableStateOf(PlayerMode.COVER) }
     var mediaView by remember { mutableStateOf(if (activeYt != null) MediaView.VIDEO else MediaView.PORTADA) }
@@ -178,7 +187,6 @@ fun PlayerScreen(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var editingQueue by remember { mutableStateOf(false) }
 
-    // Interactive swipe-down-to-dismiss state
     val dismissOffset = remember { Animatable(0f) }
     val collapseProgress = (dismissOffset.value / 900f).coerceIn(0f, 1f)
 
@@ -197,11 +205,9 @@ fun PlayerScreen(
     LaunchedEffect(activeYt?.videoId) {
         if (activeYt != null && isPureYt) {
             mode = PlayerMode.COVER
-            mediaView = MediaView.VIDEO
         }
     }
 
-    // Automatically match the same catalog/local song to its official YouTube video when switching to Video mode
     LaunchedEffect(mediaView, track?.id) {
         if (mediaView == MediaView.VIDEO && track != null && activeYt == null && YouTubeApi.isConfigured) {
             onFindYouTubeVideo(track)
@@ -237,6 +243,7 @@ fun PlayerScreen(
     val targetTint = when {
         !tinted -> Color(0xFF28282D)
         activeYt != null && mediaView == MediaView.VIDEO -> Color(0xFF7B1C1C)
+        activeYt != null -> Color(0xFF3A1A22)
         track != null -> parseHexColor(Catalog.tintOf(track))
         else -> Color(0xFF28282D)
     }
@@ -268,8 +275,8 @@ fun PlayerScreen(
     val showVideoCard = mode == PlayerMode.COVER && mediaView == MediaView.VIDEO
     val showFullBleedArt = mode == PlayerMode.COVER && mediaView == MediaView.PORTADA
     val ytCoverBitmap = rememberRemoteBitmap(
-        url = if (isPureYt) activeYt?.thumbnailUrl else null,
-        highResVideoId = if (isPureYt) activeYt?.videoId else null
+        url = activeYt?.thumbnailUrl,
+        highResVideoId = activeYt?.videoId
     )
 
     Box(
@@ -286,7 +293,7 @@ fun PlayerScreen(
             .clip(RoundedCornerShape(topStart = dynamicCorner, topEnd = dynamicCorner))
             .background(bgBrush)
     ) {
-        // Apple Music-style Full-Screen Edge-to-Edge Cover Artwork in PORTADA mode (for BOTH catalog & YouTube songs!)
+        // Full-Screen Edge-to-Edge Cover Artwork in PORTADA mode (for BOTH catalog & YouTube songs!)
         if (showFullBleedArt) {
             var totalDrag by remember { mutableFloatStateOf(0f) }
             Box(
@@ -295,23 +302,21 @@ fun PlayerScreen(
                     .fillMaxHeight(0.68f)
                     .align(Alignment.TopCenter)
                     .pointerInput(track?.id ?: activeYt?.videoId) {
-                        if (track != null) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    if (totalDrag < -110f) onNext()
-                                    else if (totalDrag > 110f) onPrevious()
-                                    totalDrag = 0f
-                                },
-                                onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount }
-                            )
-                        }
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (totalDrag < -110f) onNext()
+                                else if (totalDrag > 110f) onPrevious()
+                                totalDrag = 0f
+                            },
+                            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount }
+                        )
                     }
             ) {
-                if (isPureYt) {
+                if (activeYt != null && (isPureYt || track == null)) {
                     if (ytCoverBitmap != null) {
                         Image(
                             bitmap = ytCoverBitmap.asImageBitmap(),
-                            contentDescription = activeYt?.title ?: "Portada",
+                            contentDescription = activeYt.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -324,14 +329,14 @@ fun PlayerScreen(
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color(0xFF421212), baseTint)
+                                        listOf(Color(0xFF3E1820), baseTint)
                                     )
                                 )
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.VideoLibrary,
+                                imageVector = Icons.Rounded.MusicNote,
                                 contentDescription = null,
-                                tint = OnArt.fg.copy(alpha = 0.25f),
+                                tint = OnArt.fg.copy(alpha = 0.28f),
                                 modifier = Modifier.size(96.dp)
                             )
                         }
@@ -356,7 +361,6 @@ fun PlayerScreen(
                     }
                 }
 
-                // Subtle top scrim so status bar & drag handle stay crisp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -369,7 +373,6 @@ fun PlayerScreen(
                         )
                 )
 
-                // Lush multi-stop dissolve into the darkened album tint
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -456,6 +459,42 @@ fun PlayerScreen(
 
             // Middle content (Cover / Video / Lyrics / Queue)
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // Single persistent YouTube WebView across Portada, Video, Lyrics & Queue so playback NEVER restarts
+                if (activeYt != null) {
+                    YouTubeIFrameCard(
+                        video = activeYt,
+                        playing = state.playing,
+                        volume = state.volume,
+                        playbackSpeed = state.playbackSpeed,
+                        seekSerial = state.ytSeekSerial,
+                        seekTargetSec = state.ytSeekTargetSec,
+                        interactive = showVideoCard,
+                        onPlayingSynced = onSyncYouTubePlaying,
+                        onProgress = onYouTubeProgress,
+                        onEnded = onNext,
+                        onOpenExternal = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
+                            }
+                        },
+                        cornerRadius = 22.dp,
+                        modifier = if (showVideoCard) {
+                            Modifier
+                                .zIndex(1f)
+                                .align(Alignment.Center)
+                                .padding(bottom = 110.dp)
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                        } else {
+                            Modifier
+                                .zIndex(-1f)
+                                .align(Alignment.TopStart)
+                                .size(160.dp, 90.dp)
+                                .graphicsLayer { alpha = 0f }
+                        }
+                    )
+                }
+
                 AnimatedContent(
                     targetState = mode,
                     transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) },
@@ -468,57 +507,14 @@ fun PlayerScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                // Single persistent viewport: when activeYt != null, the EXACT SAME WebView
-                                // stays mounted and visible across BOTH Portada (compact 200dp floating window)
-                                // and Video (full 16:9 stage) so playback NEVER stops when switching!
                                 BoxWithConstraints(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
                                         .padding(vertical = 10.dp)
                                 ) {
-                                    val fullWidth = maxWidth
-                                    val pipWidth = 200.dp.coerceAtMost(fullWidth)
-                                    val targetWidth = if (showVideoCard) fullWidth else pipWidth
-                                    val animatedWidth by animateDpAsState(
-                                        targetValue = targetWidth,
-                                        animationSpec = spring(
-                                            dampingRatio = 0.85f,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        ),
-                                        label = "ytMorphWidth"
-                                    )
-                                    val animatedCorner by animateDpAsState(
-                                        targetValue = if (showVideoCard) 22.dp else 16.dp,
-                                        animationSpec = tween(260),
-                                        label = "ytMorphCorner"
-                                    )
-                                    val targetTopPadding = if (showVideoCard) {
-                                        ((maxHeight - (fullWidth * 9f / 16f)) / 2f).coerceAtLeast(0.dp)
-                                    } else {
-                                        6.dp
-                                    }
-                                    val animatedTopPadding by animateDpAsState(
-                                        targetValue = targetTopPadding,
-                                        animationSpec = spring(
-                                            dampingRatio = 0.85f,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        ),
-                                        label = "ytMorphTop"
-                                    )
-
-                                    if (activeYt != null) {
-                                        YouTubeIFrameCard(
-                                            video = activeYt,
-                                            cornerRadius = animatedCorner,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(top = animatedTopPadding)
-                                                .width(animatedWidth)
-                                                .aspectRatio(16f / 9f)
-                                        )
-                                    } else if (showVideoCard) {
-                                        // Automatically searching or honest fallback state for catalog/local track
+                                    if (activeYt == null && showVideoCard) {
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier.fillMaxSize()
@@ -562,7 +558,7 @@ fun PlayerScreen(
                                                             textAlign = TextAlign.Center
                                                         )
                                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                            if (track != null && YouTubeApi.isConfigured) {
+                                                            if (track != null) {
                                                                 Row(
                                                                     verticalAlignment = Alignment.CenterVertically,
                                                                     modifier = Modifier
@@ -598,11 +594,7 @@ fun PlayerScreen(
                                                             modifier = Modifier.size(34.dp)
                                                         )
                                                         Text(
-                                                            text = if (YouTubeApi.isConfigured) {
-                                                                "Busca o reproduce el video oficial de esta canción."
-                                                            } else {
-                                                                "Configura YOUTUBE_API_KEY en Secrets para emparejar videos oficiales automáticamente."
-                                                            },
+                                                            text = "Pulsa para cargar el video oficial de esta canción.",
                                                             style = MaterialTheme.typography.bodySmall,
                                                             color = OnArt.dim,
                                                             textAlign = TextAlign.Center
@@ -615,7 +607,7 @@ fun PlayerScreen(
                                                                 .clip(CircleShape)
                                                                 .background(OnArt.fill)
                                                                 .clickable {
-                                                                    if (track != null && YouTubeApi.isConfigured) onFindYouTubeVideo(track)
+                                                                    if (track != null) onFindYouTubeVideo(track)
                                                                     else onOpenSearch()
                                                                 }
                                                                 .padding(horizontal = 18.dp)
@@ -623,7 +615,7 @@ fun PlayerScreen(
                                                         ) {
                                                             Icon(Icons.Rounded.Search, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(18.dp))
                                                             Text(
-                                                                if (track != null && YouTubeApi.isConfigured) "Cargar video" else "Buscar video",
+                                                                if (track != null) "Cargar video" else "Buscar video",
                                                                 style = MaterialTheme.typography.labelLarge,
                                                                 color = OnArt.fg
                                                             )
@@ -642,8 +634,8 @@ fun PlayerScreen(
                                     modifier = Modifier.padding(bottom = 12.dp)
                                 )
 
-                                // Unified track title row — ALWAYS displays the exact same active song in BOTH Portada & Video!
-                                if (activeYt != null && (isPureYt || mediaView == MediaView.VIDEO)) {
+                                // Unified track title row — ALWAYS displays active track in BOTH Portada & Video!
+                                if (activeYt != null && (isPureYt || mediaView == MediaView.VIDEO || track == null)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -799,7 +791,7 @@ fun PlayerScreen(
                                 } else {
                                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                                         Text(
-                                            text = "Usa el botón de letra LRCLIB en la vista de video para ver letras en vivo.",
+                                            text = "Usa el botón de letra LRCLIB junto al título para ver letras en vivo.",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = OnArt.dim,
                                             textAlign = TextAlign.Center
@@ -921,106 +913,79 @@ fun PlayerScreen(
                 }
             }
 
-            // Scrubber + Transport: show Apple Music-style thumb-less FluidBar for local audio tracks,
-            // or official YouTube controls + Prev/Next queue navigation when playing YouTube.
-            if (activeYt != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                ) {
-                    if (isPureYt && state.ytQueue.size > 1) {
-                        IconButton(onClick = onPrevious, modifier = Modifier.size(48.dp).testTag("player_yt_prev")) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Canción anterior", tint = OnArt.fg, modifier = Modifier.size(32.dp))
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(OnArt.fill)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (isPureYt && state.ytQueue.size > 1) {
-                                "YouTube oficial · ${state.ytQueueIndex + 1}/${state.ytQueue.size}"
-                            } else {
-                                "YouTube IFrame oficial · Reproducción activa"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OnArt.fg.copy(alpha = 0.88f),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    if (isPureYt && state.ytQueue.size > 1) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(onClick = onNext, modifier = Modifier.size(48.dp).testTag("player_yt_next")) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente canción", tint = OnArt.fg, modifier = Modifier.size(32.dp))
-                        }
-                    }
-                }
-            } else if (track != null) {
-                // Apple Music-style thumb-less expanding Progress Bar (NO dots!)
-                val durationF = track.duration.coerceAtLeast(1).toFloat()
-                FluidBar(
-                    value = state.position.toFloat() / durationF,
-                    onValueChange = { frac -> onSeek((frac * durationF).toInt()) },
-                    activeColor = OnArt.fg,
-                    trackColor = OnArt.fill,
-                    restingHeight = 6.dp,
-                    activeHeight = 12.dp,
-                    touchHeight = 36.dp,
-                    modifier = Modifier.testTag("player_scrubber")
-                )
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(Catalog.formatTime(state.position), style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(OnArt.fill)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = if (track.localUri != null) "Audio local · Lossless" else "ESSNT 2.1 · Muestra",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = OnArt.dim
-                        )
-                    }
-                    Text("-${Catalog.formatTime(track.duration - state.position)}", style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
-                }
+            // Unified Scrubber + ALWAYS-PRESENT Play/Pause/Prev/Next controls (for BOTH Cover & Video modes!)
+            val isYtPlayback = activeYt != null
+            val activePos = if (isYtPlayback) state.ytPosition else state.position
+            val activeDur = if (isYtPlayback) state.ytDuration else (track?.duration ?: 0)
+            val durationF = activeDur.coerceAtLeast(1).toFloat()
 
-                // Main Transport Controls
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+            FluidBar(
+                value = if (activeDur > 0) (activePos.toFloat() / durationF).coerceIn(0f, 1f) else 0f,
+                onValueChange = { frac ->
+                    if (activeDur > 0) onSeek((frac * durationF).toInt())
+                },
+                activeColor = OnArt.fg,
+                trackColor = OnArt.fill,
+                restingHeight = 6.dp,
+                activeHeight = 12.dp,
+                touchHeight = 36.dp,
+                modifier = Modifier.testTag("player_scrubber")
+            )
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(Catalog.formatTime(activePos), style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(OnArt.fill)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    IconButton(onClick = onPrevious, modifier = Modifier.size(64.dp).testTag("player_prev_button")) {
-                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = OnArt.fg, modifier = Modifier.size(46.dp))
-                    }
-                    IconButton(onClick = onTogglePlay, modifier = Modifier.size(80.dp).testTag("player_play_pause_button")) {
-                        Icon(
-                            imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (state.playing) "Pausar" else "Reproducir",
-                            tint = OnArt.fg,
-                            modifier = Modifier.size(62.dp)
-                        )
-                    }
-                    IconButton(onClick = onNext, modifier = Modifier.size(64.dp).testTag("player_next_button")) {
-                        Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = OnArt.fg, modifier = Modifier.size(46.dp))
-                    }
+                    Text(
+                        text = when {
+                            isYtPlayback && isPureYt && state.ytQueue.size > 1 -> "YouTube Oficial · ${state.ytQueueIndex + 1}/${state.ytQueue.size}"
+                            isYtPlayback -> "YouTube Oficial"
+                            track?.localUri != null -> "Audio local · Lossless"
+                            else -> "ESSNT"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = OnArt.dim
+                    )
+                }
+                Text(
+                    text = if (activeDur > 0) "-${Catalog.formatTime((activeDur - activePos).coerceAtLeast(0))}" else "--:--",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OnArt.dim
+                )
+            }
+
+            // Main Transport Controls — ALWAYS rendered whether Cover or Video!
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+            ) {
+                IconButton(onClick = onPrevious, modifier = Modifier.size(64.dp).testTag("player_prev_button")) {
+                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = OnArt.fg, modifier = Modifier.size(46.dp))
+                }
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(80.dp).testTag("player_play_pause_button")) {
+                    Icon(
+                        imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (state.playing) "Pausar" else "Reproducir",
+                        tint = OnArt.fg,
+                        modifier = Modifier.size(62.dp)
+                    )
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(64.dp).testTag("player_next_button")) {
+                    Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = OnArt.fg, modifier = Modifier.size(46.dp))
                 }
             }
 
-            // Apple Music-style thumb-less expanding Volume Bar (NO dots!)
+            // Volume Bar
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -1434,31 +1399,58 @@ private fun MediaViewDoubleCapsule(
 @Composable
 private fun YouTubeIFrameCard(
     video: YouTubeTrack,
+    playing: Boolean,
+    volume: Float,
+    playbackSpeed: Float,
+    seekSerial: Long,
+    seekTargetSec: Int,
+    interactive: Boolean,
+    onPlayingSynced: (Boolean) -> Unit,
+    onProgress: (Int, Int) -> Unit,
+    onEnded: () -> Unit,
+    onOpenExternal: () -> Unit,
     cornerRadius: Dp = 22.dp,
     modifier: Modifier = Modifier
 ) {
-    val embedUrl = "https://www.youtube.com/embed/${video.videoId}?autoplay=1&playsinline=1&rel=0&modestbranding=1"
-    val html = remember(video.videoId) {
-        """
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-            <style>
-              html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; }
-              iframe { border: 0; width: 100%; height: 100%; }
-            </style>
-          </head>
-          <body>
-            <iframe
-              src="$embedUrl"
-              title="${video.title.replace("\"", "'")}"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowfullscreen>
-            </iframe>
-          </body>
-        </html>
-        """.trimIndent()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var playerErrorCode by remember(video.videoId) { mutableIntStateOf(0) }
+    var reloadNonce by remember(video.videoId) { mutableIntStateOf(0) }
+    var lastHandledSeek by remember(video.videoId) { mutableStateOf(0L) }
+
+    val latestOnPlayingSynced by rememberUpdatedState(onPlayingSynced)
+    val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnEnded by rememberUpdatedState(onEnded)
+    val latestPlaying by rememberUpdatedState(playing)
+    val latestVolume by rememberUpdatedState(volume)
+    val latestSpeed by rememberUpdatedState(playbackSpeed)
+
+    val html = remember(video.videoId, reloadNonce) {
+        buildYouTubePlayerHtml(video.videoId)
+    }
+
+    LaunchedEffect(playing, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.evaluateJavascript("window.essntSetPlaying(${if (playing) "true" else "false"});", null)
+    }
+
+    LaunchedEffect(volume, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val pct = (volume * 100f).toInt().coerceIn(0, 100)
+        wv.evaluateJavascript("window.essntSetVolume($pct);", null)
+    }
+
+    LaunchedEffect(playbackSpeed, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.evaluateJavascript("window.essntSetSpeed($playbackSpeed);", null)
+    }
+
+    LaunchedEffect(seekSerial, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (seekSerial != lastHandledSeek && seekSerial > 0L) {
+            lastHandledSeek = seekSerial
+            wv.evaluateJavascript("window.essntSeekTo($seekTargetSec);", null)
+        }
     }
 
     Box(
@@ -1482,20 +1474,72 @@ private fun YouTubeIFrameCard(
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    // Strip "; wv" marker so YouTube embed player treats it as standard mobile Chrome
+                    settings.userAgentString =
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webChromeClient = WebChromeClient()
                     webViewClient = WebViewClient()
-                    tag = video.videoId
-                    loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onReady() {
+                                mainHandler.post {
+                                    val pct = (latestVolume * 100f).toInt().coerceIn(0, 100)
+                                    evaluateJavascript(
+                                        "window.essntInitState(${if (latestPlaying) "true" else "false"}, $pct, $latestSpeed);",
+                                        null
+                                    )
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onStateChange(ytState: Int) {
+                                mainHandler.post {
+                                    when (ytState) {
+                                        1 -> {
+                                            playerErrorCode = 0
+                                            latestOnPlayingSynced(true)
+                                        }
+                                        2 -> latestOnPlayingSynced(false)
+                                        0 -> latestOnEnded()
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onTimeUpdate(curSec: Int, durSec: Int) {
+                                mainHandler.post {
+                                    latestOnProgress(curSec, durSec)
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onPlayerError(code: Int) {
+                                mainHandler.post {
+                                    playerErrorCode = code
+                                }
+                            }
+                        },
+                        "EssntYtBridge"
+                    )
+                    tag = "${video.videoId}::$reloadNonce"
+                    webViewRef = this
+                    loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", "https://www.youtube.com")
                 }
             },
             update = { webView ->
-                if (webView.tag != video.videoId) {
-                    webView.tag = video.videoId
-                    webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
+                webViewRef = webView
+                val expectedTag = "${video.videoId}::$reloadNonce"
+                if (webView.tag != expectedTag) {
+                    webView.tag = expectedTag
+                    webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", "https://www.youtube.com")
                 }
             },
             onRelease = { webView ->
+                webViewRef = null
                 runCatching {
+                    webView.removeJavascriptInterface("EssntYtBridge")
                     webView.stopLoading()
                     webView.loadUrl("about:blank")
                     webView.destroy()
@@ -1503,6 +1547,161 @@ private fun YouTubeIFrameCard(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (interactive && playerErrorCode != 0) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.84f))
+                    .padding(16.dp)
+            ) {
+                Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(30.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Este video restringe la reproducción integrada (código $playerErrorCode).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnArt.dim,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(OnArt.fill)
+                            .clickable {
+                                playerErrorCode = 0
+                                reloadNonce++
+                            }
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(16.dp))
+                        Text("Reintentar", style = MaterialTheme.typography.labelMedium, color = OnArt.fg)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(OnArt.fill)
+                            .clickable(onClick = onOpenExternal)
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(16.dp))
+                        Text("Abrir en YouTube", style = MaterialTheme.typography.labelMedium, color = OnArt.fg)
+                    }
+                }
+            }
+        }
     }
 }
 
+private fun buildYouTubePlayerHtml(videoId: String): String {
+    val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+    return """
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+            <style>
+              html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; }
+              #player { position: fixed; inset: 0; width: 100%; height: 100%; }
+            </style>
+          </head>
+          <body>
+            <div id="player"></div>
+            <script>
+              var ytPlayer = null;
+              var desiredPlaying = true;
+              var desiredVolume = 80;
+              var desiredSpeed = 1.0;
+
+              var tag = document.createElement('script');
+              tag.src = "https://www.youtube.com/iframe_api";
+              document.head.appendChild(tag);
+
+              function onYouTubeIframeAPIReady() {
+                ytPlayer = new YT.Player('player', {
+                  videoId: '$safeId',
+                  host: 'https://www.youtube.com',
+                  playerVars: {
+                    autoplay: 1,
+                    playsinline: 1,
+                    controls: 0,
+                    rel: 0,
+                    modestbranding: 1,
+                    enablejsapi: 1,
+                    origin: 'https://www.youtube.com'
+                  },
+                  events: {
+                    onReady: function() {
+                      if (window.EssntYtBridge) window.EssntYtBridge.onReady();
+                    },
+                    onStateChange: function(e) {
+                      if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(e.data);
+                    },
+                    onError: function(e) {
+                      if (window.EssntYtBridge) window.EssntYtBridge.onPlayerError(e.data || 150);
+                    }
+                  }
+                });
+              }
+
+              window.essntInitState = function(shouldPlay, volPct, speed) {
+                desiredPlaying = shouldPlay;
+                desiredVolume = volPct;
+                desiredSpeed = speed;
+                if (!ytPlayer) return;
+                try {
+                  if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(volPct);
+                  if (typeof ytPlayer.setPlaybackRate === 'function') ytPlayer.setPlaybackRate(speed);
+                  if (shouldPlay && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+                  else if (!shouldPlay && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+                } catch (_) {}
+              };
+
+              window.essntSetPlaying = function(shouldPlay) {
+                desiredPlaying = shouldPlay;
+                if (!ytPlayer) return;
+                try {
+                  var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
+                  if (shouldPlay && st !== 1 && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+                  else if (!shouldPlay && st === 1 && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+                } catch (_) {}
+              };
+
+              window.essntSetVolume = function(volPct) {
+                desiredVolume = volPct;
+                try { if (ytPlayer && typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(volPct); } catch (_) {}
+              };
+
+              window.essntSetSpeed = function(speed) {
+                desiredSpeed = speed;
+                try { if (ytPlayer && typeof ytPlayer.setPlaybackRate === 'function') ytPlayer.setPlaybackRate(speed); } catch (_) {}
+              };
+
+              window.essntSeekTo = function(sec) {
+                try { if (ytPlayer && typeof ytPlayer.seekTo === 'function') ytPlayer.seekTo(sec, true); } catch (_) {}
+              };
+
+              setInterval(function() {
+                if (!ytPlayer || !window.EssntYtBridge) return;
+                try {
+                  if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
+                    var c = Math.floor(ytPlayer.getCurrentTime() || 0);
+                    var d = Math.floor(ytPlayer.getDuration() || 0);
+                    if (d > 0) window.EssntYtBridge.onTimeUpdate(c, d);
+                  }
+                } catch (_) {}
+              }, 750);
+            </script>
+          </body>
+        </html>
+    """.trimIndent()
+}

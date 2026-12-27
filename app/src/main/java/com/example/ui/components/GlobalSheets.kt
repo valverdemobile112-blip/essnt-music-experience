@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
@@ -99,6 +100,7 @@ fun GlobalSheetsHost(
     onCreatePlaylistWithTrack: (String) -> Unit,
     onSwitchAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
+    onOpenAvatarEditor: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAccountSettings: () -> Unit,
     onCloseLiveLyricsBubble: () -> Unit,
@@ -112,7 +114,6 @@ fun GlobalSheetsHost(
     onDisconnectYouTube: () -> Unit,
     onCloseYouTubePlaylistPicker: () -> Unit,
     onAddVideoToYouTubePlaylist: (YouTubePlaylist, YouTubeTrack) -> Unit,
-    onQuickConnectDemoAccount: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
@@ -320,7 +321,14 @@ fun GlobalSheetsHost(
                                 .clickable { onSwitchAccount(acc.id) }
                                 .padding(14.dp)
                         ) {
-                            CoverImage(resId = Catalog.avatarRes, size = 44.dp, radius = 22.dp)
+                            UserAvatarView(
+                                avatar = acc.avatar,
+                                firstName = acc.firstName,
+                                lastName = acc.lastName,
+                                fallbackName = acc.name,
+                                isSignedIn = true,
+                                size = 44.dp
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(acc.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.foreground)
@@ -341,7 +349,7 @@ fun GlobalSheetsHost(
                     colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
-                    Text("Agregar o iniciar sesión")
+                    Text("Continuar con Google")
                 }
                 Text(
                     text = "Configuración de cuenta",
@@ -362,7 +370,7 @@ fun GlobalSheetsHost(
     // Profile Push Sheet: Profile header on top, Configuraciones below, Integraciones below that
     if (state.showProfileSheet) {
         val account = state.currentAccount
-        val displayName = account?.name ?: "Tu perfil"
+        val displayName = account?.name ?: state.displayUserName
         val displaySubtitle = account?.let { "${it.handle} · ${it.email}" } ?: "Sin sesión iniciada · Toca para entrar"
 
         GlassBubbleDialog(onDismissRequest = onCloseProfileSheet) {
@@ -388,10 +396,13 @@ fun GlobalSheetsHost(
                         .padding(16.dp)
                         .testTag("profile_sheet_header")
                 ) {
-                    CoverImage(
-                        resId = Catalog.avatarRes,
+                    UserAvatarView(
+                        avatar = state.userAvatar,
+                        firstName = state.userFirstName,
+                        lastName = state.userLastName,
+                        fallbackName = displayName.takeIf { it != "Tu perfil" }.orEmpty(),
+                        isSignedIn = state.isSignedInWithGoogle || account != null,
                         size = 54.dp,
-                        radius = 27.dp,
                         contentDescription = "Foto de perfil"
                     )
                     Spacer(modifier = Modifier.width(14.dp))
@@ -414,7 +425,7 @@ fun GlobalSheetsHost(
                     )
                 }
 
-                // Menu items: Configuraciones -> Integraciones
+                // Menu items: Personalizar avatar -> Configuraciones -> Integraciones
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -422,6 +433,47 @@ fun GlobalSheetsHost(
                         .background(visuals.surfaceElevated)
                         .border(0.7.dp, visuals.border, RoundedCornerShape(22.dp))
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onCloseProfileSheet()
+                                onOpenAvatarEditor()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                            .testTag("profile_sheet_avatar")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(visuals.background)
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Editar avatar",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = "Colores vibrantes, estilo o foto",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
+                    }
+
+                    HorizontalDivider(
+                        color = visuals.border,
+                        thickness = 0.6.dp,
+                        modifier = Modifier.padding(start = 70.dp, end = 16.dp)
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -952,17 +1004,6 @@ fun GlobalSheetsHost(
                         style = MaterialTheme.typography.bodySmall,
                         color = visuals.mutedForeground
                     )
-
-                    Button(
-                        onClick = onQuickConnectDemoAccount,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = visuals.accent, contentColor = visuals.background),
-                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("youtube_oauth_quick_connect")
-                    ) {
-                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Activar Umbertonicolas4@gmail.com", style = MaterialTheme.typography.labelLarge)
-                    }
 
                     Button(
                         onClick = {

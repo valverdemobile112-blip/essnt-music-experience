@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 60 &&
+             data.lastName is string && data.lastName.size() <= 60 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.email is string && data.email.size() <= 160 &&
+             data.favoriteGenres is list && data.favoriteGenres.size() <= 20 &&
+             (data.favoriteGenres.size() == 0 || data.favoriteGenres[0] is string) &&
+             data.favoriteArtists is list && data.favoriteArtists.size() <= 20 &&
+             (data.favoriteArtists.size() == 0 || data.favoriteArtists[0] is string) &&
+             data.avatarStyle is string &&
+             data.avatarStyle in ['monogram', 'wave', 'vinyl', 'prism', 'pulse', 'photo'] &&
+             data.avatarGradientIndex is int &&
+             data.avatarGradientIndex >= 0 && data.avatarGradientIndex <= 11 &&
+             data.avatarIconKey is string &&
+             data.avatarIconKey in ['music', 'headphones', 'bolt', 'flame', 'disc', 'mic'] &&
+             (!('avatarPhotoUrl' in data) || (data.avatarPhotoUrl is string && data.avatarPhotoUrl.size() <= 500)) &&
+             data.onboardingCompleted is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSavedTrack(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.videoId is string && data.videoId.size() >= 1 && data.videoId.size() <= 64 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.channelTitle is string && data.channelTitle.size() <= 150 &&
+             (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500)) &&
+             data.url is string && data.url.size() >= 1 && data.url.size() <= 300 &&
+             data.bucket is string && data.bucket in ['liked', 'history'] &&
+             data.playedAtMs is int && data.playedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserPlaylist(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.description is string && data.description.size() <= 300 &&
+             data.owner is string && data.owner.size() >= 1 && data.owner.size() <= 120 &&
+             data.trackIds is list && data.trackIds.size() <= 100 &&
+             (data.trackIds.size() == 0 || data.trackIds[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'firstName', 'lastName', 'displayName', 'email',
+                         'favoriteGenres', 'favoriteArtists', 'avatarStyle',
+                         'avatarGradientIndex', 'avatarIconKey', 'onboardingCompleted',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firstName', 'lastName', 'displayName', 'email',
+                         'favoriteGenres', 'favoriteArtists', 'avatarStyle',
+                         'avatarGradientIndex', 'avatarIconKey', 'avatarPhotoUrl',
+                         'onboardingCompleted', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firstName', 'lastName', 'displayName', 'email',
+                         'favoriteGenres', 'favoriteArtists', 'avatarStyle',
+                         'avatarGradientIndex', 'avatarIconKey', 'avatarPhotoUrl',
+                         'onboardingCompleted', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /saved_tracks/{trackDocId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(trackDocId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(trackDocId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'videoId', 'title', 'channelTitle',
+                           'url', 'bucket', 'playedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'videoId', 'title', 'channelTitle', 'thumbnailUrl',
+                           'url', 'bucket', 'playedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSavedTrack(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(trackDocId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().videoId == existing().videoId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidSavedTrack(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'channelTitle', 'thumbnailUrl',
+                           'url', 'bucket', 'playedAtMs', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(trackDocId);
+      }
+
+      match /playlists/{playlistId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(playlistId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(playlistId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'description', 'owner',
+                           'trackIds', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'description', 'owner',
+                           'trackIds', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidUserPlaylist(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(playlistId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidUserPlaylist(incoming(), userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'description', 'owner', 'trackIds', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(playlistId);
+      }
+    }
+  }
+}

@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,31 +57,42 @@ private val sharedImageCache = object : LinkedHashMap<String, Bitmap>(40, 0.75f,
 @Composable
 fun rememberRemoteBitmap(url: String?, highResVideoId: String? = null): Bitmap? {
     val key = highResVideoId ?: url
+    val cachedInitial = remember(key) {
+        if (key == null) null else synchronized(sharedImageCache) { sharedImageCache[key] }
+    }
     val bitmap by produceState<Bitmap?>(
-        initialValue = key?.let { sharedImageCache[it] },
-        key1 = key
+        initialValue = cachedInitial,
+        key1 = key,
+        key2 = url
     ) {
         if (key == null) {
             value = null
             return@produceState
         }
-        sharedImageCache[key]?.let {
+        synchronized(sharedImageCache) { sharedImageCache[key] }?.let {
             value = it
             return@produceState
         }
         val candidates = buildList {
             if (!highResVideoId.isNullOrBlank()) {
                 add("https://i.ytimg.com/vi/$highResVideoId/maxresdefault.jpg")
+                add("https://i.ytimg.com/vi/$highResVideoId/sddefault.jpg")
                 add("https://i.ytimg.com/vi/$highResVideoId/hqdefault.jpg")
+                add("https://i.ytimg.com/vi/$highResVideoId/mqdefault.jpg")
             }
             if (!url.isNullOrBlank()) add(url)
-        }
+        }.distinct()
         val loaded = withContext(Dispatchers.IO) {
-            for (candidate in candidates) {
+            for ((index, candidate) in candidates.withIndex()) {
                 val bmp = runCatching {
                     val conn = (URL(candidate).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5000
-                        readTimeout = 5000
+                        connectTimeout = 6000
+                        readTimeout = 6000
+                        instanceFollowRedirects = true
+                        setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+                        )
                     }
                     try {
                         if (conn.responseCode in 200..299) {
@@ -90,14 +102,15 @@ fun rememberRemoteBitmap(url: String?, highResVideoId: String? = null): Bitmap? 
                         conn.disconnect()
                     }
                 }.getOrNull()
-                if (bmp != null && (highResVideoId == null || bmp.width >= 300)) {
+                val isPlaceholderThumb = highResVideoId != null && index < candidates.lastIndex && bmp != null && bmp.width < 200
+                if (bmp != null && !isPlaceholderThumb) {
                     return@withContext bmp
                 }
             }
             null
         }
         if (loaded != null) {
-            sharedImageCache[key] = loaded
+            synchronized(sharedImageCache) { sharedImageCache[key] = loaded }
             value = loaded
         }
     }

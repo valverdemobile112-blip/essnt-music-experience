@@ -60,6 +60,7 @@ import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
 import com.example.ui.components.TrackRow
+import com.example.ui.components.UserAvatarView
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
@@ -152,7 +153,15 @@ fun HomeScreen(
                             contentDescription = "Tu perfil"
                         )
                     } else {
-                        CoverImage(resId = Catalog.avatarRes, size = 40.dp, radius = 20.dp, contentDescription = "Tu perfil")
+                        UserAvatarView(
+                            avatar = state.userAvatar,
+                            firstName = state.userFirstName,
+                            lastName = state.userLastName,
+                            fallbackName = state.currentAccount?.name.orEmpty(),
+                            isSignedIn = state.isSignedInWithGoogle || state.currentAccount != null,
+                            size = 40.dp,
+                            contentDescription = "Tu perfil"
+                        )
                     }
                 }
             }
@@ -160,8 +169,13 @@ fun HomeScreen(
 
         // Top Picks Hero Carousel — 100% Real Licensed Music from YouTube Music Charts
         item {
+            val heroTitle = if (state.userFirstName.isNotBlank()) {
+                "Para ${state.userFirstName}"
+            } else {
+                "Top Picks para ti"
+            }
             SectionTitle(
-                title = "Top Picks para ti",
+                title = heroTitle,
                 action = if (state.homeCharts.isNotEmpty()) "Actualizar" else null,
                 onAction = onRetryHomeCharts
             )
