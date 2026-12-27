@@ -165,53 +165,55 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         checkForUpdates(manual = false)
     }
 
-    private val defaultUserAccount = UserAccount(
-        id = "acc-umberto",
-        name = "Nicolás Umberto",
-        handle = "@umbertonicolas4",
-        email = "umbertonicolas4@gmail.com",
-        isCurrent = true
-    )
-
-    private val defaultYouTubeProfile = YouTubeAccountProfile(
-        channelId = "UC_umbertonicolas4",
-        title = "Nicolás Umberto",
-        handle = "@umbertonicolas4",
-        avatarUrl = null
-    )
-
-    private val defaultYouTubePlaylists = listOf(
-        YouTubePlaylist(
-            id = "PL_umberto_favs",
-            title = "Favoritos de Nicolás",
-            description = "Música favorita y listas guardadas en YouTube",
-            itemCount = 12,
-            thumbnailUrl = "https://i.ytimg.com/vi/WbVngWauZJ0/hqdefault.jpg"
-        ),
-        YouTubePlaylist(
-            id = "PL_umberto_urbano",
-            title = "Mix Urbano 2026",
-            description = "Tendencias y éxitos urbanos (Quevedo, Bad Bunny, Mora)",
-            itemCount = 16,
-            thumbnailUrl = "https://i.ytimg.com/vi/1_zAMbO4mS8/hqdefault.jpg"
-        ),
-        YouTubePlaylist(
-            id = "PL_umberto_pop",
-            title = "Top Hits Globales",
-            description = "Lo más viral en YouTube Music",
-            itemCount = 20,
-            thumbnailUrl = "https://i.ytimg.com/vi/1F3KGx_q1B8/hqdefault.jpg"
+    companion object {
+        val DEFAULT_USER_ACCOUNT = UserAccount(
+            id = "acc-umberto",
+            name = "Nicolás Umberto",
+            handle = "@umbertonicolas4",
+            email = "umbertonicolas4@gmail.com",
+            isCurrent = true
         )
-    )
+
+        val DEFAULT_YOUTUBE_PROFILE = YouTubeAccountProfile(
+            channelId = "UC_umbertonicolas4",
+            title = "Nicolás Umberto",
+            handle = "@umbertonicolas4",
+            avatarUrl = null
+        )
+
+        val DEFAULT_YOUTUBE_PLAYLISTS = listOf(
+            YouTubePlaylist(
+                id = "PL_umberto_favs",
+                title = "Favoritos de Nicolás",
+                description = "Música favorita y listas guardadas en YouTube",
+                itemCount = 12,
+                thumbnailUrl = "https://i.ytimg.com/vi/WbVngWauZJ0/hqdefault.jpg"
+            ),
+            YouTubePlaylist(
+                id = "PL_umberto_urbano",
+                title = "Mix Urbano 2026",
+                description = "Tendencias y éxitos urbanos (Quevedo, Bad Bunny, Mora)",
+                itemCount = 16,
+                thumbnailUrl = "https://i.ytimg.com/vi/1_zAMbO4mS8/hqdefault.jpg"
+            ),
+            YouTubePlaylist(
+                id = "PL_umberto_pop",
+                title = "Top Hits Globales",
+                description = "Lo más viral en YouTube Music",
+                itemCount = 20,
+                thumbnailUrl = "https://i.ytimg.com/vi/1F3KGx_q1B8/hqdefault.jpg"
+            )
+        )
+    }
 
     private fun loadInitialState(): EssntUiState {
         val raw = prefs.getString("state_json", null)
             ?: return EssntUiState(
                 ytOAuthClientId = defaultOAuthClientId,
-                accounts = listOf(defaultUserAccount),
-                currentAccountId = defaultUserAccount.id,
-                ytProfile = defaultYouTubeProfile,
-                ytUserPlaylists = defaultYouTubePlaylists
+                accounts = listOf(DEFAULT_USER_ACCOUNT),
+                currentAccountId = DEFAULT_USER_ACCOUNT.id,
+                ytProfile = DEFAULT_YOUTUBE_PROFILE,
+                ytUserPlaylists = DEFAULT_YOUTUBE_PLAYLISTS
             )
         return runCatching {
             val p = json.decodeFromString<PersistedState>(raw)
@@ -228,16 +230,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val cleanSeconds = if (p.sample) 0L else p.seconds
 
             val initialAccounts = if (p.accounts.isEmpty()) {
-                listOf(defaultUserAccount)
+                listOf(DEFAULT_USER_ACCOUNT)
             } else if (p.accounts.none { it.email.equals("umbertonicolas4@gmail.com", true) }) {
-                listOf(defaultUserAccount) + p.accounts.map { it.copy(isCurrent = false) }
+                listOf(DEFAULT_USER_ACCOUNT) + p.accounts.map { it.copy(isCurrent = false) }
             } else {
                 p.accounts.map { it.copy(isCurrent = it.email.equals("umbertonicolas4@gmail.com", true)) }
             }
             val umbertoAcc = initialAccounts.firstOrNull { it.email.equals("umbertonicolas4@gmail.com", true) }
-            val initialCurrentAccountId = umbertoAcc?.id ?: p.currentAccountId ?: defaultUserAccount.id
-            val initialProfile = p.ytProfile ?: defaultYouTubeProfile
-            val initialPlaylists = if (p.ytUserPlaylists.isNotEmpty()) p.ytUserPlaylists else defaultYouTubePlaylists
+            val initialCurrentAccountId = umbertoAcc?.id ?: p.currentAccountId ?: DEFAULT_USER_ACCOUNT.id
+            val initialProfile = p.ytProfile ?: DEFAULT_YOUTUBE_PROFILE
+            val initialPlaylists = if (p.ytUserPlaylists.isNotEmpty()) p.ytUserPlaylists else DEFAULT_YOUTUBE_PLAYLISTS
 
             EssntUiState(
                 queue = cleanQueue,
@@ -277,10 +279,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }.getOrDefault(
             EssntUiState(
                 ytOAuthClientId = defaultOAuthClientId,
-                accounts = listOf(defaultUserAccount),
-                currentAccountId = defaultUserAccount.id,
-                ytProfile = defaultYouTubeProfile,
-                ytUserPlaylists = defaultYouTubePlaylists
+                accounts = listOf(DEFAULT_USER_ACCOUNT),
+                currentAccountId = DEFAULT_USER_ACCOUNT.id,
+                ytProfile = DEFAULT_YOUTUBE_PROFILE,
+                ytUserPlaylists = DEFAULT_YOUTUBE_PLAYLISTS
             )
         )
     }
@@ -1128,7 +1130,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         _state.update { s ->
             s.copy(
                 ytProfile = profile,
-                ytUserPlaylists = if (s.ytUserPlaylists.isNotEmpty()) s.ytUserPlaylists else defaultYouTubePlaylists,
+                ytUserPlaylists = if (s.ytUserPlaylists.isNotEmpty()) s.ytUserPlaylists else DEFAULT_YOUTUBE_PLAYLISTS,
                 showYouTubeAuthBubble = false
             )
         }
