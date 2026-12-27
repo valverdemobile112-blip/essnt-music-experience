@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -26,7 +30,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,22 +47,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.Catalog
 import com.example.data.EssntUiState
-import com.example.ui.components.AlbumTile
-import com.example.ui.components.ArtistTile
+import com.example.data.YouTubeApi
+import com.example.data.YouTubeTrack
 import com.example.ui.components.EmptyState
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.PlaylistTile
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
 import com.example.ui.components.TrackRow
+import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
 import com.example.ui.theme.parseHexColor
@@ -64,32 +74,41 @@ import com.example.ui.theme.parseHexColor
 fun SearchScreen(
     state: EssntUiState,
     bottomPadding: Dp,
+    onQueryChange: (String) -> Unit,
+    onClearResults: () -> Unit,
     onAddHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onOpenAlbum: (String) -> Unit,
-    onOpenArtist: (String) -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onOpenGenre: (String) -> Unit,
     onPlayTracks: (List<String>, Int, String) -> Unit,
-    onOpenTrackMenu: (String) -> Unit
+    onOpenTrackMenu: (String) -> Unit,
+    onSearchYouTube: (String) -> Unit,
+    onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
+    onFetchLyricsByQuery: (String) -> Unit,
+    onFetchLyricsForYouTube: (String, String) -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
+    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var query by remember { mutableStateOf("") }
+    val query = state.searchQuery
     var tab by remember { mutableStateOf("Todo") }
-    val tabs = listOf("Todo", "Canciones", "Artistas", "Álbumes", "Playlists", "Géneros")
+    val tabs = listOf("Todo", "YouTube", "Local", "Playlists", "Géneros")
 
-    val results = remember(query, state.localTracks, state.playlists) {
+    val localResults = remember(query, state.localTracks, state.playlists) {
         Catalog.search(query, state.localTracks, state.playlists)
     }
+    val ytUnique = remember(state.youtubeResults) {
+        state.youtubeResults.distinctBy { it.videoId }
+    }
     val hasQuery = query.trim().isNotEmpty()
-    val noResults = hasQuery &&
-        results.tracks.isEmpty() &&
-        results.albums.isEmpty() &&
-        results.artists.isEmpty() &&
-        results.playlists.isEmpty() &&
-        results.genres.isEmpty()
+    val noAnyResults = hasQuery &&
+        !state.youtubeLoading &&
+        ytUnique.isEmpty() &&
+        localResults.tracks.isEmpty() &&
+        localResults.playlists.isEmpty() &&
+        localResults.genres.isEmpty()
 
     LazyColumn(
         modifier = Modifier
@@ -134,21 +153,25 @@ fun SearchScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "Canciones, artistas, álbumes, géneros",
+                                    text = "Canciones, artistas, géneros o letras",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = visuals.mutedForeground
                                 )
                             }
                             BasicTextField(
                                 value = query,
-                                onValueChange = { query = it },
+                                onValueChange = onQueryChange,
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = visuals.foreground),
                                 cursorBrush = SolidColor(visuals.accent),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(
                                     onSearch = {
-                                        onAddHistory(query)
+                                        val clean = query.trim()
+                                        if (clean.isNotEmpty()) {
+                                            onAddHistory(clean)
+                                            if (YouTubeApi.isConfigured) onSearchYouTube(clean)
+                                        }
                                         keyboard?.hide()
                                     }
                                 ),
@@ -158,7 +181,7 @@ fun SearchScreen(
                             )
                         }
                         if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
+                            IconButton(onClick = { onClearResults() }) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Limpiar búsqueda",
@@ -199,56 +222,157 @@ fun SearchScreen(
                 }
             }
 
-            if (noResults) {
+            // Quick Actions: Search YouTube immediately / Look up LRCLIB Lyrics
+            item {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(visuals.surface)
+                            .border(0.7.dp, visuals.border, CircleShape)
+                            .clickable {
+                                keyboard?.hide()
+                                tab = "YouTube"
+                                onSearchYouTube(query)
+                            }
+                            .padding(horizontal = 12.dp)
+                            .testTag("search_youtube_button")
+                    ) {
+                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("YouTube Oficial", style = MaterialTheme.typography.labelLarge, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(visuals.surface)
+                            .border(0.7.dp, visuals.border, CircleShape)
+                            .clickable {
+                                keyboard?.hide()
+                                onAddHistory(query)
+                                onFetchLyricsByQuery(query)
+                            }
+                            .padding(horizontal = 12.dp)
+                            .testTag("search_lrclib_button")
+                    ) {
+                        Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Letra LRCLIB", style = MaterialTheme.typography.labelLarge, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            // YouTube Live Results Section (deduplicated, real thumbnails, debounced!)
+            if (tab == "Todo" || tab == "YouTube") {
+                val showYtSection = state.youtubeLoading || ytUnique.isNotEmpty() || state.youtubeError != null || tab == "YouTube"
+                if (showYtSection) {
+                    item { SectionTitle(title = "YouTube · Música oficial") }
+                    when {
+                        !YouTubeApi.isConfigured -> {
+                            item {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(visuals.surface)
+                                        .border(0.7.dp, visuals.border, RoundedCornerShape(20.dp))
+                                        .padding(16.dp)
+                                ) {
+                                    Text("Configura YOUTUBE_API_KEY en Secrets", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.foreground)
+                                    Text("Agrega tu clave de YouTube Data API v3 en el panel Secrets de AI Studio para buscar y reproducir música oficial.", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                                }
+                            }
+                        }
+                        state.youtubeLoading -> {
+                            item {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                                ) {
+                                    CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                    Text("Buscando “${query.trim()}” en YouTube…", style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
+                                }
+                            }
+                        }
+                        state.youtubeError != null -> {
+                            item {
+                                Text(
+                                    text = state.youtubeError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = visuals.destructive,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                        ytUnique.isNotEmpty() -> {
+                            itemsIndexed(ytUnique, key = { _, y -> "search-yt-${y.videoId}" }) { idx, yt ->
+                                YouTubeTrackRow(
+                                    track = yt,
+                                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                                    onClick = {
+                                        keyboard?.hide()
+                                        onAddHistory(query)
+                                        onPlayYouTubeQueue(ytUnique, idx, "Búsqueda · ${query.trim()}")
+                                    },
+                                    onLyrics = {
+                                        val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                        onFetchLyricsForYouTube(title, artist)
+                                    },
+                                    onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
+                                    onOpenExternal = {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (noAnyResults && state.youtubeError == null) {
                 item {
                     EmptyState(
                         icon = Icons.Rounded.Search,
                         title = "Sin resultados",
-                        body = "No encontramos coincidencias para “${query.trim()}”. Prueba otro término."
+                        body = "No encontramos canciones para “${query.trim()}”. Prueba con otro título o artista."
                     )
                 }
             } else {
-                if ((tab == "Todo" || tab == "Canciones") && results.tracks.isNotEmpty()) {
-                    item { SectionTitle(title = "Canciones") }
-                    items(results.tracks.take(10).size) { i ->
-                        val track = results.tracks[i]
+                if ((tab == "Todo" || tab == "Local") && localResults.tracks.isNotEmpty()) {
+                    item { SectionTitle(title = "Música local") }
+                    itemsIndexed(localResults.tracks.take(10), key = { _, t -> "local-s-${t.id}" }) { i, track ->
                         TrackRow(
                             track = track,
-                            isCurrent = state.currentTrackId == track.id,
+                            isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
                             onClick = {
+                                keyboard?.hide()
                                 onAddHistory(query)
-                                onPlayTracks(results.tracks.map { it.id }, i, "Búsqueda")
+                                onPlayTracks(localResults.tracks.map { it.id }, i, "Búsqueda local")
                             },
                             onMore = { onOpenTrackMenu(track.id) }
                         )
                     }
                 }
-                if ((tab == "Todo" || tab == "Artistas") && results.artists.isNotEmpty()) {
+                if ((tab == "Todo" || tab == "Playlists") && localResults.playlists.isNotEmpty()) {
                     item {
-                        SectionTitle(title = "Artistas")
-                        ShelfRow(items = results.artists) { artist ->
-                            ArtistTile(artist = artist, onClick = {
-                                onAddHistory(query)
-                                onOpenArtist(artist.id)
-                            })
-                        }
-                    }
-                }
-                if ((tab == "Todo" || tab == "Álbumes") && results.albums.isNotEmpty()) {
-                    item {
-                        SectionTitle(title = "Álbumes")
-                        ShelfRow(items = results.albums) { album ->
-                            AlbumTile(album = album, onClick = {
-                                onAddHistory(query)
-                                onOpenAlbum(album.id)
-                            })
-                        }
-                    }
-                }
-                if ((tab == "Todo" || tab == "Playlists") && results.playlists.isNotEmpty()) {
-                    item {
-                        SectionTitle(title = "Playlists")
-                        ShelfRow(items = results.playlists) { pl ->
+                        SectionTitle(title = "Tus playlists")
+                        ShelfRow(items = localResults.playlists) { pl ->
                             PlaylistTile(playlist = pl, localTracks = state.localTracks, onClick = {
                                 onAddHistory(query)
                                 onOpenPlaylist(pl.id)
@@ -256,10 +380,10 @@ fun SearchScreen(
                         }
                     }
                 }
-                if ((tab == "Todo" || tab == "Géneros") && results.genres.isNotEmpty()) {
+                if ((tab == "Todo" || tab == "Géneros") && localResults.genres.isNotEmpty()) {
                     item {
                         SectionTitle(title = "Géneros")
-                        ShelfRow(items = results.genres) { g ->
+                        ShelfRow(items = localResults.genres) { g ->
                             Box(
                                 contentAlignment = Alignment.BottomStart,
                                 modifier = Modifier
@@ -270,18 +394,14 @@ fun SearchScreen(
                                     .clickable { onOpenGenre(g.id) }
                                     .padding(14.dp)
                             ) {
-                                Text(
-                                    text = g.name,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = OnArt.fg
-                                )
+                                Text(g.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = OnArt.fg)
                             }
                         }
                     }
                 }
             }
         } else {
-            // Search History & Suggestions
+            // Search History
             if (state.searchHistory.isNotEmpty()) {
                 item {
                     SectionTitle(
@@ -290,78 +410,66 @@ fun SearchScreen(
                         onAction = onClearHistory
                     )
                 }
-                items(state.searchHistory, key = { it }) { itemText ->
+                items(state.searchHistory, key = { "sh-$it" }) { itemText ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { query = itemText }
+                            .clickable { onSearchYouTube(itemText) }
                             .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.History,
-                            contentDescription = null,
-                            tint = visuals.mutedForeground,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Rounded.History, contentDescription = null, tint = visuals.mutedForeground, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = itemText,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = visuals.foreground,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Text(itemText, style = MaterialTheme.typography.bodyLarge, color = visuals.foreground, modifier = Modifier.weight(1f))
                         IconButton(onClick = { onRemoveHistory(itemText) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Eliminar $itemText",
-                                tint = visuals.mutedForeground,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Icon(Icons.Rounded.Close, contentDescription = "Eliminar $itemText", tint = visuals.mutedForeground, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
 
+            // Real Genre Quick Chips
             item {
-                SectionTitle(title = "Sugerencias")
+                SectionTitle(title = "Explorar géneros")
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val suggestions = listOf("Neón Sur", "Lía Morán", "Vidrio", "Pop", "Mila Duarte", "Electrónica")
-                    items(suggestions) { s ->
+                    items(Catalog.genres.take(8), key = { "sg-${it.id}" }) { g ->
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .height(48.dp)
                                 .clip(CircleShape)
                                 .background(visuals.surface)
-                                .clickable {
-                                    query = s
-                                    onAddHistory(s)
-                                }
+                                .clickable { onOpenGenre(g.id) }
                                 .padding(horizontal = 18.dp)
                         ) {
-                            Text(text = s, style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
+                            Text(text = g.name, style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
                         }
                     }
                 }
             }
 
-            item {
-                SectionTitle(title = "Tendencias")
-            }
-            val trending = Catalog.trendingIds.mapNotNull { Catalog.getTrack(it) }.take(4)
-            items(trending.size) { i ->
-                val track = trending[i]
-                TrackRow(
-                    track = track,
-                    rank = i + 1,
-                    isCurrent = state.currentTrackId == track.id,
-                    onClick = { onPlayTracks(trending.map { it.id }, i, "Tendencias") },
-                    onMore = { onOpenTrackMenu(track.id) }
-                )
+            // Live YouTube Trending Charts
+            if (state.homeCharts.isNotEmpty()) {
+                item { SectionTitle(title = "Tendencias en YouTube") }
+                itemsIndexed(state.homeCharts.take(6), key = { _, t -> "strend-${t.videoId}" }) { i, yt ->
+                    YouTubeTrackRow(
+                        track = yt,
+                        rank = i + 1,
+                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                        onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias · YouTube") },
+                        onLyrics = {
+                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                            onFetchLyricsForYouTube(title, artist)
+                        },
+                        onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
+                        onOpenExternal = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                        }
+                    )
+                }
             }
         }
     }

@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,8 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -41,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Catalog
 import com.example.data.EssntUiState
-import com.example.data.RadioStation
-import com.example.ui.components.CoverImage
+import com.example.data.YouTubePlaylist
+import com.example.data.YouTubeTrack
+import com.example.ui.components.EmptyState
+import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
 import com.example.ui.theme.LocalEssntVisuals
@@ -54,14 +53,13 @@ import com.example.ui.theme.parseHexColor
 fun RadioScreen(
     state: EssntUiState,
     bottomPadding: Dp,
-    onPlayStation: (RadioStation) -> Unit,
-    onOpenArtist: (String) -> Unit
+    onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
+    onOpenGenre: (String) -> Unit,
+    onOpenYouTubePlaylist: (YouTubePlaylist) -> Unit,
+    onRetryHomeCharts: () -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
-    val featured = Catalog.radioStations.filter { it.category == "Emisora" }
-    val byGenre = Catalog.radioStations.filter { it.category == "Género" }
-    val byArtist = Catalog.radioStations.filter { it.category == "Artista" }
-    val history = state.stationHistory.mapNotNull { id -> Catalog.radioStations.firstOrNull { it.id == id } }
+    val charts = state.homeCharts
 
     LazyColumn(
         modifier = Modifier
@@ -83,220 +81,171 @@ fun RadioScreen(
                     color = visuals.foreground
                 )
                 Text(
-                    text = "Emisoras editoriales y estaciones del catálogo local",
+                    text = "Mixes continuos generados con música licenciada de YouTube",
                     style = MaterialTheme.typography.bodyMedium,
                     color = visuals.mutedForeground
                 )
             }
         }
 
-        // Featured Hero Stations
+        // Featured Continuous Mixes built from real YouTube Charts
         item {
-            SectionTitle(title = "Emisoras destacadas")
-            ShelfRow(items = featured) { station ->
-                val tint = parseHexColor(station.tintHex)
-                Box(
-                    modifier = Modifier
-                        .width(280.dp)
-                        .height(190.dp)
-                        .clip(RoundedCornerShape(visuals.cardRadius.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(mixColor(tint, Color.White, 0.16f), tint, Color(0xFF060607))
-                            )
-                        )
-                        .clickable { onPlayStation(station) }
-                ) {
-                    station.coverRes?.let { res ->
-                        Image(
-                            painter = painterResource(id = res),
-                            contentDescription = station.title,
-                            contentScale = ContentScale.Crop,
-                            alpha = 0.42f,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+            SectionTitle(title = "Mixes destacados")
+        }
+        if (charts.isNotEmpty()) {
+            val mixes = listOf(
+                Triple("Éxitos de hoy", "Lo más escuchado en YouTube", charts),
+                Triple("Modo aleatorio", "Rotación continua de tendencias", charts.shuffled()),
+                Triple("Descubrimiento", "Canciones destacadas de la semana", charts.reversed())
+            )
+            item {
+                ShelfRow(items = mixes) { (title, subtitle, list) ->
+                    val coverTrack = list.first()
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD8050506))))
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(16.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .width(280.dp)
+                            .height(190.dp)
+                            .clip(RoundedCornerShape(visuals.cardRadius.dp))
+                            .background(Color(0xFF141418))
+                            .clickable { onPlayYouTubeQueue(list, 0, "Radio · $title") }
                     ) {
-                        Icon(Icons.Rounded.Radio, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(14.dp))
-                        Text(
-                            text = "ESTACIÓN",
-                            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
-                            color = OnArt.fg
+                        RemoteCoverImage(
+                            url = coverTrack.thumbnailUrl,
+                            highResVideoId = coverTrack.videoId,
+                            radius = 0.dp,
+                            contentDescription = title,
+                            modifier = Modifier.fillMaxSize()
                         )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = station.title,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = OnArt.fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = station.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OnArt.dim,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
                         Box(
-                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(48.dp)
+                                .fillMaxSize()
+                                .background(Brush.verticalGradient(listOf(Color(0x40000000), Color(0xE0050506))))
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(16.dp)
                                 .clip(CircleShape)
-                                .background(OnArt.fg)
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir ${station.title}", tint = Color.Black, modifier = Modifier.size(26.dp))
+                            Icon(Icons.Rounded.Radio, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "MIX EN VIVO",
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
+                                color = OnArt.fg
+                            )
                         }
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(title, style = MaterialTheme.typography.headlineMedium, color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("$subtitle · ${list.size} pistas", style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(48.dp).clip(CircleShape).background(OnArt.fg)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir $title", tint = Color.Black, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            item {
+                EmptyState(
+                    icon = Icons.Rounded.Radio,
+                    title = "Mixes sin cargar",
+                    body = state.homeChartsError ?: "Conecta YOUTUBE_API_KEY en Secrets para activar los mixes reales de YouTube.",
+                    actionLabel = "Reintentar",
+                    onAction = onRetryHomeCharts
+                )
+            }
+        }
+
+        // User's Connected YouTube Playlists as Stations
+        if (state.isYouTubeConnected && state.ytUserPlaylists.isNotEmpty()) {
+            item {
+                SectionTitle(title = "Tus estaciones de YouTube")
+            }
+            items(state.ytUserPlaylists.take(6), key = { "yt-radio-${it.id}" }) { pl ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenYouTubePlaylist(pl) }
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                ) {
+                    RemoteCoverImage(url = pl.thumbnailUrl, size = 56.dp, radius = 14.dp, contentDescription = pl.title)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(pl.title, style = MaterialTheme.typography.titleMedium, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${pl.itemCount} videos · Tu cuenta de YouTube", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(48.dp).clip(CircleShape).background(visuals.surfaceElevated)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Abrir ${pl.title}", tint = visuals.foreground, modifier = Modifier.size(22.dp))
                     }
                 }
             }
         }
 
-        // Radios por género
+        // Radios por género (each opens the real live YouTube genre feed)
         item {
             SectionTitle(title = "Radios por género")
-            ShelfRow(items = byGenre) { station ->
+            ShelfRow(items = Catalog.genres) { genre ->
+                val tint = parseHexColor(genre.tintHex)
                 Column(
                     modifier = Modifier
                         .width(164.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable { onPlayStation(station) }
+                        .clickable { onOpenGenre(genre.id) }
                 ) {
-                    val tint = parseHexColor(station.tintHex)
                     Box(
                         modifier = Modifier
                             .size(164.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(tint)
-                    ) {
-                        station.coverRes?.let { res ->
-                            Image(
-                                painter = painterResource(id = res),
-                                contentDescription = station.title,
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.65f,
-                                modifier = Modifier.fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(mixColor(tint, Color.White, 0.16f), tint, mixColor(tint, Color.Black, 0.4f))
+                                )
                             )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xC0000000))))
-                        )
+                            .padding(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Radio, contentDescription = null, tint = OnArt.fg.copy(alpha = 0.72f), modifier = Modifier.size(24.dp).align(Alignment.TopEnd))
                         Text(
-                            text = station.title,
+                            text = genre.name,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = OnArt.fg,
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(14.dp)
+                            modifier = Modifier.align(Alignment.BottomStart)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = station.subtitle,
+                        text = "Mix de ${genre.name} en YouTube",
                         style = MaterialTheme.typography.bodySmall,
                         color = visuals.mutedForeground,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
 
-        // Radios basadas en artistas
-        item {
-            SectionTitle(title = "Basadas en artistas")
-        }
-        items(byArtist, key = { it.id }) { station ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onPlayStation(station) }
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
-            ) {
-                CoverImage(
-                    resId = station.coverRes ?: com.example.R.drawable.cover_grafito,
-                    size = 56.dp,
-                    radius = 28.dp
-                )
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = station.title, style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
-                    Text(text = station.subtitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(visuals.surfaceElevated)
-                        .clickable { onPlayStation(station) }
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir ${station.title}", tint = visuals.foreground, modifier = Modifier.size(22.dp))
-                }
-            }
-        }
-
-        // Historial de emisoras
-        if (history.isNotEmpty()) {
-            item {
-                SectionTitle(title = "Escuchadas recientemente")
-            }
-            items(history, key = { "hist-${it.id}" }) { station ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlayStation(station) }
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(parseHexColor(station.tintHex))
-                    ) {
-                        Icon(Icons.Rounded.Radio, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = station.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground)
-                        Text(text = "${station.category} · ${station.trackIds.size} pistas", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
-                    }
-                }
-            }
-        }
-
         item {
             Text(
-                text = "Nota: estas estaciones reproducen rotación continua del catálogo local y de muestra. Las emisoras en vivo externas requieren una fuente de streaming licenciada.",
+                text = "Todos los mixes reproducen canciones reales a través del reproductor oficial de YouTube.",
                 style = MaterialTheme.typography.bodySmall,
                 color = visuals.mutedForeground,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)

@@ -59,18 +59,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.Catalog
 import com.example.data.EssntUiState
 import com.example.data.Track
+import com.example.data.YouTubeApi
+import com.example.data.YouTubePlaylist
+import com.example.data.YouTubeTrack
 import com.example.ui.components.AlbumTile
 import com.example.ui.components.ArtistTile
 import com.example.ui.components.CoverImage
 import com.example.ui.components.EmptyState
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.MosaicCover
+import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
 import com.example.ui.components.TrackRow
+import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
 import com.example.ui.theme.mixColor
@@ -449,17 +459,22 @@ fun GenreScreen(
     state: EssntUiState,
     bottomPadding: Dp,
     onBack: () -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onPlayTracks: (List<String>, Int, String) -> Unit,
-    onOpenTrackMenu: (String) -> Unit
+    onLoadGenre: (String, String) -> Unit,
+    onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
+    onFetchLyricsForYouTube: (String, String) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
+    val context = LocalContext.current
     val genre = Catalog.getGenre(genreId)
     val name = genre?.name ?: "Género"
-    val songs = Catalog.genreTracks(genreId)
-    val artists = Catalog.artists.filter { it.genre == genreId }
     val tint = parseHexColor(genre?.tintHex ?: "#3A3A40")
+    val ytSongs = state.genreTracksMap[genreId].orEmpty()
+
+    LaunchedEffect(genreId) {
+        onLoadGenre(genreId, name)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = bottomPadding),
@@ -484,24 +499,182 @@ fun GenreScreen(
             ) {
                 Text(name, style = MaterialTheme.typography.displayLarge, color = OnArt.fg)
             }
-            if (artists.isNotEmpty()) {
-                SectionTitle(title = "Artistas")
-                ShelfRow(items = artists) { artist -> ArtistTile(artist = artist, onClick = { onOpenArtist(artist.id) }) }
-            }
-            SectionTitle(title = "Canciones")
+            SectionTitle(title = "Canciones en YouTube")
         }
-        if (songs.isEmpty()) {
-            item { EmptyState(Icons.Rounded.MusicNote, "Sin canciones", "Aún no hay pistas en este género en el catálogo de muestra.") }
-        } else {
-            itemsIndexed(songs) { i, track ->
-                TrackRow(
-                    track = track,
-                    isCurrent = state.currentTrackId == track.id,
-                    showDuration = true,
-                    onClick = { onPlayTracks(songs.map { it.id }, i, name) },
-                    onMore = { onOpenTrackMenu(track.id) }
-                )
+        when {
+            state.genreTracksLoading && ytSongs.isEmpty() -> {
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                    ) {
+                        CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                        Text("Cargando éxitos de $name…", style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
+                    }
+                }
             }
+            ytSongs.isEmpty() -> {
+                item {
+                    EmptyState(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "Sin canciones",
+                        body = state.genreTracksError ?: "Configura YOUTUBE_API_KEY en Secrets para cargar música real de $name."
+                    )
+                }
+            }
+            else -> {
+                itemsIndexed(ytSongs, key = { _, y -> "genre-$genreId-${y.videoId}" }) { i, yt ->
+                    YouTubeTrackRow(
+                        track = yt,
+                        rank = i + 1,
+                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                        onClick = { onPlayYouTubeQueue(ytSongs, i, "Género · $name") },
+                        onLyrics = {
+                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                            onFetchLyricsForYouTube(title, artist)
+                        },
+                        onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
+                        onOpenExternal = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun YouTubePlaylistScreen(
+    state: EssntUiState,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
+    onFetchLyricsForYouTube: (String, String) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit
+) {
+    BackHandler { onBack() }
+    val visuals = LocalEssntVisuals.current
+    val context = LocalContext.current
+    val pl = state.selectedYtPlaylist
+    if (pl == null) {
+        EmptyState(Icons.Rounded.MusicNote, "Playlist no disponible", "Vuelve atrás e intenta de nuevo.", "Volver", onBack)
+        return
+    }
+    val songs = state.selectedYtPlaylistItems
+
+    Box(modifier = Modifier.fillMaxSize().background(visuals.background)) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = bottomPadding),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.1f)) {
+                    RemoteCoverImage(
+                        url = pl.thumbnailUrl,
+                        radius = 0.dp,
+                        contentDescription = pl.title,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, visuals.background)))
+                    )
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
+                ) {
+                    Text(pl.title, style = MaterialTheme.typography.headlineLarge, color = visuals.foreground, textAlign = TextAlign.Center)
+                    Text(
+                        text = if (pl.description.isNotBlank()) pl.description else "Playlist de tu cuenta de YouTube",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = visuals.mutedForeground,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "${songs.size.takeIf { it > 0 } ?: pl.itemCount} videos · YouTube",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = visuals.mutedForeground
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .background(visuals.surfaceElevated)
+                                .clickable(enabled = songs.isNotEmpty()) { onPlayYouTubeQueue(songs.shuffled(), 0, pl.title) }
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = "Aleatorio", tint = visuals.foreground)
+                        }
+                        Button(
+                            onClick = { onPlayYouTubeQueue(songs, 0, pl.title) },
+                            enabled = songs.isNotEmpty(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                            modifier = Modifier.weight(1f).height(54.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Reproducir", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
+
+            when {
+                state.selectedYtPlaylistLoading -> {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                        ) {
+                            CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            Text("Cargando videos de tu playlist…", style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
+                        }
+                    }
+                }
+                songs.isEmpty() -> {
+                    item {
+                        EmptyState(Icons.Rounded.MusicNote, "Playlist vacía", "No se encontraron videos reproducibles en esta playlist.")
+                    }
+                }
+                else -> {
+                    itemsIndexed(songs, key = { _, y -> "ytpl-item-${y.videoId}" }) { i, yt ->
+                        YouTubeTrackRow(
+                            track = yt,
+                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                            onClick = { onPlayYouTubeQueue(songs, i, pl.title) },
+                            onLyrics = {
+                                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                onFetchLyricsForYouTube(title, artist)
+                            },
+                            onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
+                            onOpenExternal = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                            }
+                        )
+                        if (i < songs.lastIndex) {
+                            HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
+                        }
+                    }
+                }
+            }
+        }
+        Box(modifier = Modifier.statusBarsPadding().padding(16.dp)) {
+            GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
         }
     }
 }

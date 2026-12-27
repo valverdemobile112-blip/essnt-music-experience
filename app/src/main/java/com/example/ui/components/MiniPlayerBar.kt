@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,9 +44,24 @@ fun MiniPlayerBar(
     onNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val track = state.currentTrack ?: return
     val visuals = LocalEssntVisuals.current
-    val progress = if (track.duration > 0) (state.position.toFloat() / track.duration).coerceIn(0f, 1f) else 0f
+    val ytTrack = state.activeYouTubeTrack
+    val localTrack = if (state.isPureYouTubeSession) null else state.currentTrack
+    if (ytTrack == null && localTrack == null) return
+
+    val targetProgress = when {
+        localTrack != null && localTrack.duration > 0 -> (state.position.toFloat() / localTrack.duration).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val progress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 450),
+        label = "miniProgress"
+    )
+
+    val title = if (localTrack != null) localTrack.title else ytTrack!!.title
+    val subtitle = if (localTrack != null) Catalog.artistNames(localTrack) else ytTrack!!.channelTitle
+    val isExplicit = localTrack?.explicit == true
 
     LiquidGlassSurface(
         shape = CircleShape,
@@ -63,18 +81,28 @@ fun MiniPlayerBar(
                     .height(62.dp)
                     .padding(start = 10.dp, end = 6.dp)
             ) {
-                CoverImage(
-                    resId = Catalog.coverResOf(track),
-                    size = 42.dp,
-                    radius = 12.dp,
-                    contentDescription = track.title
-                )
+                if (state.isPureYouTubeSession && ytTrack != null) {
+                    RemoteCoverImage(
+                        url = ytTrack.thumbnailUrl,
+                        highResVideoId = ytTrack.videoId,
+                        size = 42.dp,
+                        radius = 12.dp,
+                        contentDescription = title
+                    )
+                } else if (localTrack != null) {
+                    CoverImage(
+                        resId = Catalog.coverResOf(localTrack),
+                        size = 42.dp,
+                        radius = 12.dp,
+                        contentDescription = title
+                    )
+                }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (track.explicit) ExplicitBadge()
+                        if (isExplicit) ExplicitBadge()
                         Text(
-                            text = track.title,
+                            text = title,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = visuals.foreground,
                             maxLines = 1,
@@ -82,7 +110,7 @@ fun MiniPlayerBar(
                         )
                     }
                     Text(
-                        text = Catalog.artistNames(track),
+                        text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = visuals.mutedForeground,
                         maxLines = 1,
@@ -90,12 +118,12 @@ fun MiniPlayerBar(
                     )
                 }
                 IconButton(
-                    onClick = onTogglePlay,
+                    onClick = { if (state.isPureYouTubeSession) onOpenPlayer() else onTogglePlay() },
                     modifier = Modifier.testTag("mini_play_pause_button")
                 ) {
                     Icon(
-                        imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (state.playing) "Pausar" else "Reproducir",
+                        imageVector = if (state.playing && !state.isPureYouTubeSession) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (state.isPureYouTubeSession) "Abrir reproductor" else if (state.playing) "Pausar" else "Reproducir",
                         tint = visuals.foreground,
                         modifier = Modifier.size(28.dp)
                     )
@@ -112,23 +140,24 @@ fun MiniPlayerBar(
                     )
                 }
             }
-            // Subtle bottom progress line inside capsule
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 26.dp)
-                    .height(2.dp)
-                    .clip(CircleShape)
-                    .background(visuals.foreground.copy(alpha = 0.14f))
-            ) {
+            if (!state.isPureYouTubeSession) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress)
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 26.dp)
                         .height(2.dp)
                         .clip(CircleShape)
-                        .background(visuals.accent.copy(alpha = 0.85f))
-                )
+                        .background(visuals.foreground.copy(alpha = 0.14f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(2.dp)
+                            .clip(CircleShape)
+                            .background(visuals.accent.copy(alpha = 0.85f))
+                    )
+                }
             }
         }
     }

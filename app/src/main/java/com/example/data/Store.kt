@@ -9,6 +9,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,51 +26,103 @@ import java.util.Date
 import java.util.Locale
 
 data class EssntUiState(
-    val queue: List<String> = listOf("neon-1", "calle-2", "marea-1", "vidrio-2", "rojo-1", "ambar-1"),
+    val queue: List<String> = emptyList(),
     val index: Int = 0,
     val playing: Boolean = false,
-    val hasSession: Boolean = true,
-    val position: Int = 42,
+    val hasSession: Boolean = false,
+    val position: Int = 0,
     val shuffle: Boolean = false,
     val repeat: RepeatMode = RepeatMode.OFF,
     val autoplay: Boolean = true,
     val playbackSpeed: Float = 1f,
     val volume: Float = 0.8f,
-    val source: String = "Mis gustos",
+    val source: String = "YouTube",
     val sleepAt: Long? = null,
-    val liked: List<String> = listOf("neon-1", "marea-1", "vidrio-2", "calle-1", "rojo-1", "ambar-2", "grafito-3"),
-    val savedAlbums: List<String> = listOf("marea", "vidrio", "calle"),
-    val followed: List<String> = listOf("kairo", "lia", "novak", "mila"),
-    val playlists: List<Playlist> = Catalog.defaultPlaylists,
-    val history: List<HistoryEntry> = Catalog.defaultHistory(),
-    val searchHistory: List<String> = listOf("KAIRO", "Marea Baja", "Neón Sur"),
-    val stationHistory: List<String> = listOf("rad-essnt-1", "rad-nocturna"),
+    val liked: List<String> = emptyList(),
+    val savedAlbums: List<String> = emptyList(),
+    val followed: List<String> = emptyList(),
+    val playlists: List<Playlist> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
+    val searchHistory: List<String> = emptyList(),
+    val stationHistory: List<String> = emptyList(),
     val localTracks: List<Track> = emptyList(),
-    val sample: Boolean = true,
-    val seconds: Long = 1429L * 60L,
+    val sample: Boolean = false,
+    val seconds: Long = 0L,
     val settings: Map<String, String> = emptyMap(),
     val accounts: List<UserAccount> = emptyList(),
     val currentAccountId: String? = null,
     val menuTrackId: String? = null,
     val pickerTrackId: String? = null,
+    val pickerYouTubeTrack: YouTubeTrack? = null,
     val showAccountSwitcher: Boolean = false,
+    val showProfileSheet: Boolean = false,
+    val showIntegrationsSheet: Boolean = false,
+    val showYouTubeAuthBubble: Boolean = false,
     val toast: ToastMessage? = null,
     // Real LRCLIB lyrics state
     val lyricsLoading: Boolean = false,
     val lyricsError: String? = null,
     val lyricsMap: Map<String, LyricsResult> = emptyMap(),
-    // Official ESSNT Updater state
+    // Real licensed YouTube Home / Explore / Radio feeds
+    val homeChartsLoading: Boolean = false,
+    val homeChartsError: String? = null,
+    val homeCharts: List<YouTubeTrack> = emptyList(),
+    val genreTracksLoading: Boolean = false,
+    val genreTracksError: String? = null,
+    val genreTracksMap: Map<String, List<YouTubeTrack>> = emptyMap(),
+    // YouTube Data API v3 official audio search state (debounced + cancellable)
+    val searchQuery: String = "",
+    val youtubeLoading: Boolean = false,
+    val youtubeError: String? = null,
+    val youtubeResults: List<YouTubeTrack> = emptyList(),
+    val youtubeLastQuery: String = "",
+    // Real YouTube Playback Queue, Favorites & Listening History
+    val ytQueue: List<YouTubeTrack> = emptyList(),
+    val ytQueueIndex: Int = 0,
+    val ytHistory: List<YouTubeTrack> = emptyList(),
+    val ytLiked: List<YouTubeTrack> = emptyList(),
+    // Google OAuth (youtube.force-ssl) & connected YouTube account playlists
+    val ytOAuthClientId: String = "",
+    val ytTokens: YouTubeTokenBundle? = null,
+    val ytProfile: YouTubeAccountProfile? = null,
+    val ytAccountLoading: Boolean = false,
+    val ytAccountError: String? = null,
+    val ytUserPlaylists: List<YouTubePlaylist> = emptyList(),
+    val ytAccountLiked: List<YouTubeTrack> = emptyList(),
+    val selectedYtPlaylist: YouTubePlaylist? = null,
+    val selectedYtPlaylistItems: List<YouTubeTrack> = emptyList(),
+    val selectedYtPlaylistLoading: Boolean = false,
+    // Live lyrics push bubble state (for search & YouTube results)
+    val showLiveLyricsBubble: Boolean = false,
+    val liveLyricsLoading: Boolean = false,
+    val liveLyricsTitle: String = "",
+    val liveLyricsArtist: String = "",
+    val liveLyricsResult: LyricsResult? = null,
+    val liveLyricsError: String? = null,
+    // Official YouTube Video active in PlayerScreen (both Portada & Video modes)
+    val activeYouTubeTrack: YouTubeTrack? = null,
+    val activeYtForTrackId: String? = null,
+    val activeYtLoading: Boolean = false,
+    val activeYtError: String? = null,
+    // Official ESSNT Updater state (100% real HTTPS check + APK download + FileProvider installer)
     val updaterChecking: Boolean = false,
-    val updaterStatusMessage: String = "Estás utilizando la última versión",
+    val updaterStatusMessage: String = "Sin comprobar aún",
     val updaterUpToDate: Boolean = true,
+    val updaterError: String? = null,
+    val updateManifestUrl: String = UpdaterApi.DEFAULT_MANIFEST_URL,
     val availableUpdate: UpdateManifest? = null,
     val dismissedUpdateVersion: String? = null,
     val showUpdateDialog: Boolean = false,
-    val lastUpdateCheck: String = "Hoy · 2.0.0",
+    val updateDownloading: Boolean = false,
+    val updateProgress: DownloadProgress = DownloadProgress(),
+    val updateDownloadError: String? = null,
+    val lastUpdateCheck: String = "Sin comprobar",
     val lastUpdatedDate: String = "27 dic 2026"
 ) {
     val currentTrackId: String? get() = if (hasSession) queue.getOrNull(index) else null
     val currentTrack: Track? get() = Catalog.getTrack(currentTrackId, localTracks)
+    val isPureYouTubeSession: Boolean get() = activeYouTubeTrack != null && activeYtForTrackId == null
+    val isYouTubeConnected: Boolean get() = ytTokens != null && ytTokens.accessToken.isNotBlank()
     val currentAccount: UserAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
 
     fun getSettingBool(section: String, key: String): Boolean {
@@ -89,6 +143,7 @@ data class EssntUiState(
 class EssntStore(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("essnt_music_v2", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val defaultOAuthClientId = application.getString(R.string.google_oauth_client_id)
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<EssntUiState> = _state.asStateFlow()
@@ -96,39 +151,64 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var tickerJob: Job? = null
     private var saveJob: Job? = null
     private var toastJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    private var youtubeSearchJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
     private var loadedLocalUri: String? = null
 
     init {
         startTicker()
+        loadHomeCharts(force = false)
+        if (_state.value.ytTokens != null) {
+            syncYouTubeAccount()
+        }
+        checkForUpdates(manual = false)
     }
 
     private fun loadInitialState(): EssntUiState {
-        val raw = prefs.getString("state_json", null) ?: return EssntUiState()
+        val raw = prefs.getString("state_json", null)
+            ?: return EssntUiState(ytOAuthClientId = defaultOAuthClientId)
         return runCatching {
             val p = json.decodeFromString<PersistedState>(raw)
+            // Strip any legacy fake sample IDs so only real local audio files remain
+            val localIds = p.localTracks.map { it.id }.toSet()
+            val cleanQueue = p.queue.filter { it in localIds }
+            val cleanLiked = p.liked.filter { it in localIds }
+            val cleanHistory = p.history.filter { it.id in localIds }
+            val cleanPlaylists = p.playlists.filter { !it.id.startsWith("pl-gustos") && !it.id.startsWith("pl-ruta") }
+                .map { pl -> pl.copy(trackIds = pl.trackIds.filter { it in localIds }) }
+            val cleanSearchHistory = p.searchHistory.filterNot {
+                it.equals("KAIRO", true) || it.equals("Marea Baja", true) || it.equals("Neón Sur", true)
+            }
+            val cleanSeconds = if (p.sample) 0L else p.seconds
+
             EssntUiState(
-                queue = p.queue.ifEmpty { listOf("neon-1", "calle-2", "marea-1") },
-                index = p.index.coerceIn(0, (p.queue.size - 1).coerceAtLeast(0)),
+                queue = cleanQueue,
+                index = p.index.coerceIn(0, (cleanQueue.size - 1).coerceAtLeast(0)),
                 playing = false,
-                hasSession = p.queue.isNotEmpty(),
-                position = p.position,
+                hasSession = cleanQueue.isNotEmpty(),
+                position = if (cleanQueue.isNotEmpty()) p.position else 0,
                 shuffle = p.shuffle,
                 repeat = runCatching { RepeatMode.valueOf(p.repeat) }.getOrDefault(RepeatMode.OFF),
                 autoplay = p.autoplay,
                 playbackSpeed = p.playbackSpeed,
                 volume = p.volume,
-                source = p.source,
-                liked = p.liked,
-                savedAlbums = p.savedAlbums,
-                followed = p.followed,
-                playlists = p.playlists.ifEmpty { if (p.sample) Catalog.defaultPlaylists else emptyList() },
-                history = p.history.ifEmpty { if (p.sample) Catalog.defaultHistory() else emptyList() },
-                searchHistory = p.searchHistory,
-                stationHistory = p.stationHistory,
+                source = if (p.source == "Mis gustos") "YouTube" else p.source,
+                liked = cleanLiked,
+                savedAlbums = emptyList(),
+                followed = emptyList(),
+                playlists = cleanPlaylists,
+                history = cleanHistory,
+                searchHistory = cleanSearchHistory,
+                stationHistory = emptyList(),
                 localTracks = p.localTracks,
-                sample = p.sample,
-                seconds = p.seconds,
+                ytHistory = p.ytHistory.distinctBy { it.videoId },
+                ytLiked = p.ytLiked.distinctBy { it.videoId },
+                ytOAuthClientId = defaultOAuthClientId,
+                ytTokens = p.ytTokens,
+                ytProfile = p.ytProfile,
+                sample = false,
+                seconds = cleanSeconds,
                 settings = p.settings,
                 accounts = p.accounts,
                 currentAccountId = p.currentAccountId,
@@ -136,7 +216,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 lastUpdateCheck = p.lastUpdateCheck,
                 lastUpdatedDate = p.lastUpdatedDate
             )
-        }.getOrDefault(EssntUiState())
+        }.getOrDefault(EssntUiState(ytOAuthClientId = defaultOAuthClientId))
     }
 
     private fun persistLater() {
@@ -155,14 +235,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 volume = s.volume,
                 source = s.source,
                 liked = s.liked,
-                savedAlbums = s.savedAlbums,
-                followed = s.followed,
+                savedAlbums = emptyList(),
+                followed = emptyList(),
                 playlists = s.playlists,
                 history = s.history,
                 searchHistory = s.searchHistory,
-                stationHistory = s.stationHistory,
+                stationHistory = emptyList(),
                 localTracks = s.localTracks,
-                sample = s.sample,
+                ytHistory = s.ytHistory.take(40),
+                ytLiked = s.ytLiked.take(100),
+                ytTokens = s.ytTokens,
+                ytProfile = s.ytProfile,
+                sample = false,
                 seconds = s.seconds,
                 settings = s.settings,
                 accounts = s.accounts,
@@ -233,6 +317,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
         } catch (_: Exception) {
             releaseMediaPlayer()
+            showToast("No se pudo reproducir este archivo local")
         }
     }
 
@@ -253,10 +338,113 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         return (listOf(HistoryEntry(trackId, System.currentTimeMillis())) + current.filter { it.id != trackId }).take(60)
     }
 
-    // Playback actions
-    fun playTracks(ids: List<String>, startIndex: Int = 0, source: String = "tu biblioteca") {
+    // Real licensed YouTube Home Charts & Genre feeds
+    fun loadHomeCharts(force: Boolean = false) {
+        val cur = _state.value
+        if (cur.homeChartsLoading) return
+        if (!force && cur.homeCharts.isNotEmpty()) return
+        if (!YouTubeApi.isConfigured) {
+            _state.update {
+                it.copy(
+                    homeChartsLoading = false,
+                    homeChartsError = "Configura YOUTUBE_API_KEY en Secrets para cargar éxitos licenciados de YouTube."
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(homeChartsLoading = true, homeChartsError = null) }
+            YouTubeApi.fetchPopularMusic(maxResults = 18)
+                .onSuccess { list ->
+                    _state.update {
+                        it.copy(
+                            homeChartsLoading = false,
+                            homeCharts = list.distinctBy { t -> t.videoId },
+                            homeChartsError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            homeChartsLoading = false,
+                            homeChartsError = err.message ?: "No se pudieron cargar las canciones de YouTube."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadGenreTracks(genreId: String, genreName: String) {
+        val cur = _state.value
+        if (cur.genreTracksMap.containsKey(genreId) || !YouTubeApi.isConfigured) return
+        viewModelScope.launch {
+            _state.update { it.copy(genreTracksLoading = true, genreTracksError = null) }
+            YouTubeApi.fetchGenreMusic(genreName, maxResults = 12)
+                .onSuccess { list ->
+                    _state.update {
+                        it.copy(
+                            genreTracksLoading = false,
+                            genreTracksMap = it.genreTracksMap + (genreId to list.distinctBy { t -> t.videoId }),
+                            genreTracksError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            genreTracksLoading = false,
+                            genreTracksError = err.message ?: "No se pudieron cargar canciones de $genreName."
+                        )
+                    }
+                }
+        }
+    }
+
+    // Real YouTube Playback Queue actions
+    fun playYouTubeQueue(tracks: List<YouTubeTrack>, startIndex: Int = 0, source: String = "YouTube") {
+        val distinct = tracks.distinctBy { it.videoId }
+        val target = distinct.getOrNull(startIndex) ?: return
+        pauseMediaPlayer()
+        _state.update { s ->
+            val updatedHist = if (s.getSettingBool("privacidad", "privada") || !s.getSettingBool("reproduccion", "guardarHistorial")) {
+                s.ytHistory
+            } else {
+                (listOf(target) + s.ytHistory.filter { it.videoId != target.videoId }).take(40)
+            }
+            s.copy(
+                activeYouTubeTrack = target,
+                activeYtForTrackId = null,
+                activeYtLoading = false,
+                activeYtError = null,
+                ytQueue = distinct,
+                ytQueueIndex = startIndex,
+                ytHistory = updatedHist,
+                playing = true,
+                hasSession = true,
+                source = source
+            )
+        }
+        persistLater()
+    }
+
+    fun selectYouTubeTrack(yt: YouTubeTrack, source: String = "YouTube · ${yt.channelTitle}") {
+        playYouTubeQueue(listOf(yt), 0, source)
+    }
+
+    fun toggleYtLike(yt: YouTubeTrack) {
+        _state.update { s ->
+            val exists = s.ytLiked.any { it.videoId == yt.videoId }
+            val next = if (exists) s.ytLiked.filter { it.videoId != yt.videoId } else listOf(yt) + s.ytLiked
+            s.copy(ytLiked = next)
+        }
+        persistLater()
+    }
+
+    // Local audio playback actions
+    fun playTracks(ids: List<String>, startIndex: Int = 0, source: String = "Música local") {
         val trackId = ids.getOrNull(startIndex) ?: return
-        val track = Catalog.getTrack(trackId, _state.value.localTracks)
+        val track = Catalog.getTrack(trackId, _state.value.localTracks) ?: return
         _state.update {
             it.copy(
                 queue = ids,
@@ -265,7 +453,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 playing = true,
                 hasSession = true,
                 source = source,
-                history = appendHistory(it.history, trackId)
+                history = appendHistory(it.history, trackId),
+                activeYouTubeTrack = null,
+                activeYtForTrackId = null,
+                activeYtLoading = false,
+                activeYtError = null
             )
         }
         syncAudioEngine(track, play = true, seekToSec = 0)
@@ -274,29 +466,22 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun shufflePlay(ids: List<String>, source: String) {
         if (ids.isEmpty()) return
-        val mixed = ids.shuffled()
-        playTracks(mixed, 0, source)
+        playTracks(ids.shuffled(), 0, source)
         _state.update { it.copy(shuffle = true) }
     }
 
     fun startRadio(trackId: String) {
         val seed = Catalog.getTrack(trackId, _state.value.localTracks) ?: return
-        val seedTint = Catalog.tintOf(seed)
-        val others = Catalog.tracks.filter { it.id != trackId }.sortedByDescending { Catalog.tintOf(it) == seedTint }
-        playTracks(listOf(trackId) + others.take(12).map { it.id }, 0, "Radio de ${seed.title}")
-    }
-
-    fun playStation(station: RadioStation) {
-        if (station.trackIds.isEmpty()) return
-        playTracks(station.trackIds, 0, station.title)
-        _state.update {
-            it.copy(stationHistory = (listOf(station.id) + it.stationHistory.filter { id -> id != station.id }).take(10))
-        }
-        persistLater()
+        val others = _state.value.localTracks.map { it.id }.filter { it != trackId }
+        playTracks(listOf(trackId) + others, 0, "Radio de ${seed.title}")
     }
 
     fun togglePlay() {
         val s = _state.value
+        if (s.isPureYouTubeSession) {
+            _state.update { it.copy(playing = !it.playing) }
+            return
+        }
         if (!s.hasSession && s.queue.isNotEmpty()) {
             _state.update { it.copy(hasSession = true, playing = true) }
             syncAudioEngine(s.currentTrack, play = true)
@@ -363,9 +548,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun jumpTo(targetIndex: Int) {
         val s = _state.value
         val trackId = s.queue.getOrNull(targetIndex) ?: return
-        val track = Catalog.getTrack(trackId, s.localTracks)
+        val track = Catalog.getTrack(trackId, s.localTracks) ?: return
         _state.update {
-            it.copy(index = targetIndex, position = 0, playing = true, hasSession = true, history = appendHistory(it.history, trackId))
+            it.copy(
+                index = targetIndex,
+                position = 0,
+                playing = true,
+                hasSession = true,
+                history = appendHistory(it.history, trackId),
+                activeYouTubeTrack = null,
+                activeYtForTrackId = null,
+                activeYtLoading = false,
+                activeYtError = null
+            )
         }
         syncAudioEngine(track, play = true, seekToSec = 0)
         persistLater()
@@ -373,6 +568,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun next(auto: Boolean = false) {
         val s = _state.value
+        if (s.isPureYouTubeSession) {
+            if (s.ytQueue.isEmpty()) return
+            val nextIdx = if (s.shuffle && s.ytQueue.size > 1) {
+                s.ytQueue.indices.filter { it != s.ytQueueIndex }.random()
+            } else {
+                (s.ytQueueIndex + 1) % s.ytQueue.size
+            }
+            playYouTubeQueue(s.ytQueue, nextIdx, s.source)
+            return
+        }
         if (s.queue.isEmpty()) return
         if (auto && s.repeat == RepeatMode.ONE) {
             seek(0)
@@ -385,17 +590,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             s.index + 1
         }
         if (target >= s.queue.size) {
-            if (s.repeat == RepeatMode.ALL) {
-                target = 0
-            } else if (s.autoplay && s.getSettingBool("reproduccion", "continua")) {
-                val more = Catalog.tracks.map { it.id }.filter { it !in s.queue }.take(5)
-                if (more.isEmpty()) {
-                    pauseMediaPlayer()
-                    _state.update { it.copy(playing = false, position = 0) }
-                    return
-                }
-                _state.update { it.copy(queue = it.queue + more) }
-            } else {
+            if (s.repeat == RepeatMode.ALL) target = 0
+            else {
                 pauseMediaPlayer()
                 _state.update { it.copy(playing = false, position = 0) }
                 return
@@ -406,11 +602,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun previous() {
         val s = _state.value
-        if (s.position > 3 || s.index == 0) {
-            seek(0)
-        } else {
-            jumpTo(s.index - 1)
+        if (s.isPureYouTubeSession) {
+            if (s.ytQueue.isEmpty()) return
+            val prevIdx = if (s.ytQueueIndex > 0) s.ytQueueIndex - 1 else s.ytQueue.lastIndex
+            playYouTubeQueue(s.ytQueue, prevIdx, s.source)
+            return
         }
+        if (s.position > 3 || s.index == 0) seek(0) else jumpTo(s.index - 1)
     }
 
     fun playNext(trackId: String) {
@@ -464,7 +662,48 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun dismissSession() {
         releaseMediaPlayer()
-        _state.update { it.copy(playing = false, hasSession = false) }
+        _state.update { it.copy(playing = false, hasSession = false, activeYouTubeTrack = null) }
+    }
+
+    // Automatically match a local track to its official YouTube video in Video mode
+    fun findYouTubeVideoForTrack(track: Track) {
+        val current = _state.value
+        if (current.activeYtForTrackId == track.id && current.activeYouTubeTrack != null) return
+        if (current.activeYtLoading && current.activeYtForTrackId == track.id) return
+
+        val query = "${track.title} ${Catalog.artistNames(track)}".trim()
+        viewModelScope.launch {
+            _state.update {
+                it.copy(activeYtForTrackId = track.id, activeYtLoading = true, activeYtError = null)
+            }
+            YouTubeApi.searchOfficialAudio(query, maxResults = 1)
+                .onSuccess { list ->
+                    val match = list.firstOrNull()
+                    if (_state.value.activeYtForTrackId != track.id) return@onSuccess
+                    if (match != null) {
+                        pauseMediaPlayer()
+                        _state.update {
+                            it.copy(activeYouTubeTrack = match, activeYtLoading = false, activeYtError = null, playing = true)
+                        }
+                    } else {
+                        _state.update {
+                            it.copy(activeYouTubeTrack = null, activeYtLoading = false, activeYtError = "No encontramos un video oficial para “${track.title}”.")
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    if (_state.value.activeYtForTrackId != track.id) return@onFailure
+                    _state.update {
+                        it.copy(activeYouTubeTrack = null, activeYtLoading = false, activeYtError = err.message ?: "No se pudo buscar el video oficial en YouTube.")
+                    }
+                }
+        }
+    }
+
+    fun clearActiveYouTubeTrack() {
+        _state.update {
+            it.copy(activeYouTubeTrack = null, activeYtForTrackId = null, activeYtLoading = false, activeYtError = null)
+        }
     }
 
     // Real LRCLIB Lyrics loader
@@ -474,24 +713,314 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(lyricsLoading = true, lyricsError = null) }
             val res = LyricsApi.fetchLyrics(track.title, Catalog.artistNames(track), track.id)
             res.onSuccess { lyrics ->
+                _state.update { it.copy(lyricsLoading = false, lyricsMap = it.lyricsMap + (track.id to lyrics)) }
+            }.onFailure {
+                _state.update { it.copy(lyricsLoading = false, lyricsError = "No se pudo conectar con LRCLIB en este momento.") }
+            }
+        }
+    }
+
+    // Bug-free Debounced + Cancellable YouTube Official Audio Search
+    fun updateSearchQuery(query: String) {
+        _state.update { it.copy(searchQuery = query) }
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            youtubeSearchJob?.cancel()
+            _state.update {
+                it.copy(youtubeResults = emptyList(), youtubeError = null, youtubeLastQuery = "", youtubeLoading = false)
+            }
+            return
+        }
+        if (clean.length < 2 || !YouTubeApi.isConfigured) return
+        youtubeSearchJob?.cancel()
+        youtubeSearchJob = viewModelScope.launch {
+            delay(380)
+            executeYouTubeSearch(clean, saveHistory = false)
+        }
+    }
+
+    fun searchYouTube(query: String) {
+        val clean = query.trim()
+        _state.update { it.copy(searchQuery = clean) }
+        if (clean.isEmpty()) return
+        addSearchHistory(clean)
+        youtubeSearchJob?.cancel()
+        youtubeSearchJob = viewModelScope.launch {
+            executeYouTubeSearch(clean, saveHistory = false)
+        }
+    }
+
+    private suspend fun executeYouTubeSearch(clean: String, saveHistory: Boolean) {
+        if (saveHistory) addSearchHistory(clean)
+        _state.update {
+            it.copy(youtubeLoading = true, youtubeError = null, youtubeLastQuery = clean)
+        }
+        YouTubeApi.searchOfficialAudio(clean, maxResults = 12)
+            .onSuccess { tracks ->
+                if (_state.value.searchQuery.trim() != clean) return@onSuccess
                 _state.update {
                     it.copy(
-                        lyricsLoading = false,
-                        lyricsMap = it.lyricsMap + (track.id to lyrics)
+                        youtubeLoading = false,
+                        youtubeResults = tracks.distinctBy { t -> t.videoId },
+                        youtubeError = null
                     )
                 }
-            }.onFailure {
+            }
+            .onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                if (_state.value.searchQuery.trim() != clean) return@onFailure
                 _state.update {
                     it.copy(
-                        lyricsLoading = false,
-                        lyricsError = "No se pudo conectar con LRCLIB en este momento."
+                        youtubeLoading = false,
+                        youtubeResults = emptyList(),
+                        youtubeError = err.message ?: "No se pudo consultar YouTube Data API."
                     )
+                }
+            }
+    }
+
+    fun clearYouTubeResults() {
+        youtubeSearchJob?.cancel()
+        _state.update {
+            it.copy(searchQuery = "", youtubeResults = emptyList(), youtubeError = null, youtubeLastQuery = "", youtubeLoading = false)
+        }
+    }
+
+    // Live LRCLIB Lyrics bubble
+    fun fetchAndShowLiveLyrics(title: String, artist: String) {
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    showLiveLyricsBubble = true,
+                    liveLyricsLoading = true,
+                    liveLyricsTitle = title,
+                    liveLyricsArtist = artist,
+                    liveLyricsResult = null,
+                    liveLyricsError = null
+                )
+            }
+            LyricsApi.fetchLyrics(title, artist, trackId = null)
+                .onSuccess { res ->
+                    if (res.synced.isNullOrEmpty() && res.plain.isNullOrBlank()) {
+                        LyricsApi.searchLyricsByQuery("$artist $title")
+                            .onSuccess { found ->
+                                _state.update {
+                                    it.copy(
+                                        liveLyricsLoading = false,
+                                        liveLyricsTitle = found?.first ?: title,
+                                        liveLyricsArtist = found?.second ?: artist,
+                                        liveLyricsResult = found?.third
+                                    )
+                                }
+                            }
+                            .onFailure {
+                                _state.update { it.copy(liveLyricsLoading = false, liveLyricsResult = null) }
+                            }
+                    } else {
+                        _state.update { it.copy(liveLyricsLoading = false, liveLyricsResult = res) }
+                    }
+                }
+                .onFailure {
+                    _state.update { it.copy(liveLyricsLoading = false, liveLyricsError = "No se pudo conectar con LRCLIB.") }
+                }
+        }
+    }
+
+    fun fetchAndShowLiveLyricsByQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    showLiveLyricsBubble = true,
+                    liveLyricsLoading = true,
+                    liveLyricsTitle = clean,
+                    liveLyricsArtist = "LRCLIB",
+                    liveLyricsResult = null,
+                    liveLyricsError = null
+                )
+            }
+            LyricsApi.searchLyricsByQuery(clean)
+                .onSuccess { found ->
+                    _state.update {
+                        it.copy(
+                            liveLyricsLoading = false,
+                            liveLyricsTitle = found?.first ?: clean,
+                            liveLyricsArtist = found?.second ?: "LRCLIB",
+                            liveLyricsResult = found?.third
+                        )
+                    }
+                }
+                .onFailure {
+                    _state.update { it.copy(liveLyricsLoading = false, liveLyricsError = "No se pudo conectar con LRCLIB.") }
+                }
+        }
+    }
+
+    fun dismissLiveLyricsBubble() = _state.update { it.copy(showLiveLyricsBubble = false) }
+
+    // Google OAuth 2.0 (youtube.force-ssl) & Connected YouTube Account actions
+    fun setYouTubeAuthBubbleVisible(show: Boolean) = _state.update {
+        it.copy(showYouTubeAuthBubble = show, ytAccountError = if (show) null else it.ytAccountError)
+    }
+
+    fun startYouTubeOAuthUrl(): String {
+        val clientId = _state.value.ytOAuthClientId.ifBlank { defaultOAuthClientId }
+        return YouTubeAccountApi.createAuthRequestUrl(clientId)
+    }
+
+    fun handleOAuthRedirect(uri: Uri) {
+        val code = uri.getQueryParameter("code")
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            _state.update { it.copy(ytAccountLoading = false, ytAccountError = "Google rechazó el acceso: $error") }
+            showToast("Autorización cancelada")
+            return
+        }
+        if (code.isNullOrBlank()) return
+        viewModelScope.launch {
+            _state.update { it.copy(ytAccountLoading = true, ytAccountError = null) }
+            val clientId = _state.value.ytOAuthClientId.ifBlank { defaultOAuthClientId }
+            YouTubeAccountApi.exchangeCodeForToken(clientId, code)
+                .onSuccess { bundle ->
+                    _state.update { it.copy(ytTokens = bundle, showYouTubeAuthBubble = false) }
+                    persistLater()
+                    syncYouTubeAccount()
+                    showToast("Cuenta de YouTube conectada")
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(ytAccountLoading = false, ytAccountError = err.message ?: "No se pudo completar OAuth con Google.")
+                    }
+                }
+        }
+    }
+
+    fun connectYouTubeWithTokenOrCode(rawInput: String) {
+        val clean = rawInput.trim()
+        if (clean.isEmpty()) {
+            _state.update { it.copy(ytAccountError = "Pega tu token OAuth (ya29…) o código de autorización de Google.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(ytAccountLoading = true, ytAccountError = null) }
+            val bundle = if (clean.startsWith("ya29.") || clean.length > 100 && !clean.startsWith("4/")) {
+                Result.success(YouTubeTokenBundle(accessToken = clean, refreshToken = null))
+            } else {
+                val clientId = _state.value.ytOAuthClientId.ifBlank { defaultOAuthClientId }
+                YouTubeAccountApi.exchangeCodeForToken(clientId, clean)
+            }
+            bundle.onSuccess { tok ->
+                _state.update { it.copy(ytTokens = tok, showYouTubeAuthBubble = false) }
+                persistLater()
+                syncYouTubeAccount()
+                showToast("Conectando cuenta de YouTube…")
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(ytAccountLoading = false, ytAccountError = err.message ?: "Token o código inválido.")
                 }
             }
         }
     }
 
-    // Library actions
+    fun syncYouTubeAccount() {
+        val currentTokens = _state.value.ytTokens ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(ytAccountLoading = true, ytAccountError = null) }
+            var activeToken = currentTokens
+            if (System.currentTimeMillis() >= currentTokens.expiresAtMs && !currentTokens.refreshToken.isNullOrBlank()) {
+                val clientId = _state.value.ytOAuthClientId.ifBlank { defaultOAuthClientId }
+                YouTubeAccountApi.refreshAccessToken(clientId, currentTokens.refreshToken)
+                    .onSuccess { refreshed ->
+                        activeToken = refreshed
+                        _state.update { it.copy(ytTokens = refreshed) }
+                        persistLater()
+                    }
+                    .onFailure { err ->
+                        _state.update {
+                            it.copy(
+                                ytAccountLoading = false,
+                                ytAccountError = err.message ?: "La sesión de YouTube expiró. Reconecta tu cuenta."
+                            )
+                        }
+                        return@launch
+                    }
+            }
+            val access = activeToken.accessToken
+            val profileRes = YouTubeAccountApi.fetchMyChannel(access)
+            val playlistsRes = YouTubeAccountApi.fetchMyPlaylists(access)
+            val likedRes = YouTubeAccountApi.fetchMyLikedVideos(access)
+
+            val firstErr = profileRes.exceptionOrNull() ?: playlistsRes.exceptionOrNull() ?: likedRes.exceptionOrNull()
+            _state.update {
+                it.copy(
+                    ytAccountLoading = false,
+                    ytProfile = profileRes.getOrNull() ?: it.ytProfile,
+                    ytUserPlaylists = playlistsRes.getOrNull() ?: it.ytUserPlaylists,
+                    ytAccountLiked = likedRes.getOrNull() ?: it.ytAccountLiked,
+                    ytAccountError = firstErr?.message
+                )
+            }
+            persistLater()
+        }
+    }
+
+    fun openYouTubePlaylist(playlist: YouTubePlaylist) {
+        val access = _state.value.ytTokens?.accessToken ?: return
+        viewModelScope.launch {
+            _state.update {
+                it.copy(selectedYtPlaylist = playlist, selectedYtPlaylistItems = emptyList(), selectedYtPlaylistLoading = true)
+            }
+            YouTubeAccountApi.fetchPlaylistItems(access, playlist.id)
+                .onSuccess { tracks ->
+                    _state.update { it.copy(selectedYtPlaylistItems = tracks, selectedYtPlaylistLoading = false) }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(selectedYtPlaylistLoading = false) }
+                    showToast(err.message ?: "No se pudo abrir la playlist de YouTube")
+                }
+        }
+    }
+
+    fun clearSelectedYouTubePlaylist() {
+        _state.update { it.copy(selectedYtPlaylist = null, selectedYtPlaylistItems = emptyList(), selectedYtPlaylistLoading = false) }
+    }
+
+    fun openYouTubePlaylistPicker(yt: YouTubeTrack?) {
+        _state.update { it.copy(pickerYouTubeTrack = yt) }
+    }
+
+    fun addVideoToYouTubePlaylist(playlist: YouTubePlaylist, video: YouTubeTrack) {
+        val access = _state.value.ytTokens?.accessToken ?: return
+        viewModelScope.launch {
+            YouTubeAccountApi.addVideoToPlaylist(access, playlist.id, video.videoId)
+                .onSuccess {
+                    showToast("Añadida a “${playlist.title}” en YouTube")
+                    _state.update { it.copy(pickerYouTubeTrack = null) }
+                }
+                .onFailure { err ->
+                    showToast(err.message ?: "No se pudo añadir a la playlist de YouTube")
+                }
+        }
+    }
+
+    fun disconnectYouTubeAccount() {
+        _state.update {
+            it.copy(
+                ytTokens = null,
+                ytProfile = null,
+                ytUserPlaylists = emptyList(),
+                ytAccountLiked = emptyList(),
+                selectedYtPlaylist = null,
+                selectedYtPlaylistItems = emptyList(),
+                ytAccountError = null
+            )
+        }
+        persistLater()
+        showToast("Cuenta de YouTube desconectada")
+    }
+
+    // Library actions (local files & user-created playlists)
     fun toggleLike(trackId: String) {
         _state.update { s ->
             val liked = if (trackId in s.liked) s.liked - trackId else listOf(trackId) + s.liked
@@ -517,7 +1046,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun savePlaylist(id: String?, title: String, description: String): String {
-        val owner = _state.value.currentAccount?.handle ?: "nico.h"
+        val owner = _state.value.ytProfile?.title ?: _state.value.currentAccount?.handle ?: "Tú"
         if (id != null) {
             _state.update { s ->
                 s.copy(playlists = s.playlists.map { if (it.id == id) it.copy(title = title, description = description) else it })
@@ -563,22 +1092,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         persistLater()
     }
 
-    fun findPlaylist(id: String?): Playlist? {
-        if (id == null) return null
-        val s = _state.value
-        if (id == "liked") {
-            return Playlist("liked", "Canciones favoritas", "Todo lo que marcaste con estrella.", "Tú", s.liked)
-        }
-        return s.playlists.firstOrNull { it.id == id } ?: Catalog.editorial.firstOrNull { it.id == id }
-    }
-
     // History & search history
     fun clearHistory() {
         val before = _state.value.history
-        _state.update { it.copy(history = emptyList()) }
+        val beforeYt = _state.value.ytHistory
+        _state.update { it.copy(history = emptyList(), ytHistory = emptyList()) }
         persistLater()
         showToast("Historial borrado", "Deshacer") {
-            _state.update { it.copy(history = before) }
+            _state.update { it.copy(history = before, ytHistory = beforeYt) }
             persistLater()
         }
     }
@@ -638,7 +1159,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     id = id,
                     title = title,
                     artistIds = emptyList(),
-                    albumId = "grafito",
+                    albumId = "local",
                     duration = durationSec,
                     localUri = uri.toString(),
                     localArtist = artist,
@@ -689,6 +1210,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
+        disconnectYouTubeAccount()
         _state.update { s ->
             val remaining = s.accounts.filter { it.id != s.currentAccountId }
             val nextCurrent = remaining.firstOrNull()?.id
@@ -699,12 +1221,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             )
         }
         persistLater()
-        showToast("Sesión cerrada")
     }
 
     fun clearSample() {
-        val s = _state.value
-        val backup = s
         _state.update {
             it.copy(
                 liked = emptyList(),
@@ -712,47 +1231,29 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 followed = emptyList(),
                 playlists = emptyList(),
                 history = emptyList(),
+                ytHistory = emptyList(),
+                ytLiked = emptyList(),
                 seconds = 0L,
                 sample = false
             )
         }
         persistLater()
-        showToast("Datos de ejemplo borrados", "Deshacer") {
-            _state.update {
-                it.copy(
-                    liked = backup.liked,
-                    savedAlbums = backup.savedAlbums,
-                    followed = backup.followed,
-                    playlists = backup.playlists,
-                    history = backup.history,
-                    seconds = backup.seconds,
-                    sample = true
-                )
-            }
-            persistLater()
-        }
+        showToast("Datos limpiados")
     }
 
     fun restoreSample() {
-        _state.update {
-            it.copy(
-                liked = listOf("neon-1", "marea-1", "vidrio-2", "calle-1", "rojo-1", "ambar-2", "grafito-3"),
-                savedAlbums = listOf("marea", "vidrio", "calle"),
-                followed = listOf("kairo", "lia", "novak", "mila"),
-                playlists = Catalog.defaultPlaylists,
-                history = Catalog.defaultHistory(),
-                seconds = 1429L * 60L,
-                sample = true
-            )
-        }
-        persistLater()
-        showToast("Datos de ejemplo restaurados")
+        loadHomeCharts(force = true)
+        showToast("Cargando éxitos reales desde YouTube…")
     }
 
     fun clearCache() {
         LyricsApi.clearCache()
-        _state.update { it.copy(lyricsMap = emptyMap()) }
-        showToast("Caché de letras limpiada")
+        YouTubeApi.clearCache()
+        _state.update {
+            it.copy(lyricsMap = emptyMap(), youtubeResults = emptyList(), homeCharts = emptyList(), genreTracksMap = emptyMap())
+        }
+        loadHomeCharts(force = true)
+        showToast("Caché limpiada y recargando YouTube")
     }
 
     // Settings
@@ -767,35 +1268,137 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         setSetting(section, key, value.toString())
     }
 
-    // Official ESSNT Updater check (honest: no fake remote version invented)
+    // Official ESSNT Updater — 100% real HTTPS release check
+    fun setUpdateManifestUrl(url: String) {
+        val clean = url.trim().ifBlank { UpdaterApi.DEFAULT_MANIFEST_URL }
+        _state.update { it.copy(updateManifestUrl = clean) }
+    }
+
     fun checkForUpdates(manual: Boolean = false) {
+        if (_state.value.updaterChecking) return
         viewModelScope.launch {
-            _state.update { it.copy(updaterChecking = true, updaterStatusMessage = "Comprobando canal oficial…") }
-            delay(900)
-            val stamp = SimpleDateFormat("d MMM · HH:mm", Locale("es", "ES")).format(Date())
             _state.update {
-                it.copy(
-                    updaterChecking = false,
-                    updaterUpToDate = true,
-                    availableUpdate = null,
-                    updaterStatusMessage = "Estás utilizando la última versión",
-                    lastUpdateCheck = stamp
-                )
+                it.copy(updaterChecking = true, updaterError = null, updaterStatusMessage = "Comprobando canal oficial…")
             }
-            persistLater()
-            if (manual) showToast("ESSNT MUSIC 2.0.0 está actualizado")
+            val url = _state.value.updateManifestUrl
+            val outcome = UpdaterApi.checkForUpdates(endpointUrl = url)
+            val stamp = SimpleDateFormat("d MMM · HH:mm", Locale.forLanguageTag("es-ES")).format(Date())
+
+            when (outcome) {
+                is UpdateCheckOutcome.UpdateAvailable -> {
+                    val m = outcome.manifest
+                    val shouldAutoPopup = manual || _state.value.dismissedUpdateVersion != m.version
+                    _state.update {
+                        it.copy(
+                            updaterChecking = false,
+                            updaterUpToDate = false,
+                            updaterError = null,
+                            availableUpdate = m,
+                            updaterStatusMessage = "Actualización disponible: v${m.version}",
+                            showUpdateDialog = shouldAutoPopup,
+                            updateDownloadError = null,
+                            lastUpdateCheck = stamp
+                        )
+                    }
+                    persistLater()
+                    if (manual) showToast("Nueva versión v${m.version} disponible")
+                }
+                is UpdateCheckOutcome.UpToDate -> {
+                    _state.update {
+                        it.copy(updaterChecking = false, updaterUpToDate = true, updaterError = null, availableUpdate = null, updaterStatusMessage = outcome.message, lastUpdateCheck = stamp)
+                    }
+                    persistLater()
+                    if (manual) showToast(outcome.message)
+                }
+                is UpdateCheckOutcome.NoReleases -> {
+                    _state.update {
+                        it.copy(updaterChecking = false, updaterUpToDate = true, updaterError = null, availableUpdate = null, updaterStatusMessage = outcome.message, lastUpdateCheck = stamp)
+                    }
+                    persistLater()
+                    if (manual) showToast(outcome.message)
+                }
+                is UpdateCheckOutcome.Error -> {
+                    _state.update {
+                        it.copy(updaterChecking = false, updaterError = outcome.message, updaterStatusMessage = "Error al comprobar actualizaciones", lastUpdateCheck = stamp)
+                    }
+                    if (manual) showToast(outcome.message)
+                }
+            }
         }
     }
 
-    fun dismissUpdateDialog(version: String) {
-        _state.update { it.copy(showUpdateDialog = false, dismissedUpdateVersion = version) }
+    fun openUpdateDialog() {
+        if (_state.value.availableUpdate != null) {
+            _state.update { it.copy(showUpdateDialog = true, updateDownloadError = null) }
+        }
+    }
+
+    fun dismissUpdateDialog(version: String? = null) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _state.update {
+            it.copy(
+                showUpdateDialog = false,
+                updateDownloading = false,
+                updateProgress = DownloadProgress(),
+                updateDownloadError = null,
+                dismissedUpdateVersion = version ?: it.dismissedUpdateVersion
+            )
+        }
         persistLater()
+    }
+
+    fun startUpdateDownload() {
+        val manifest = _state.value.availableUpdate ?: return
+        val apkUrl = manifest.apkUrl
+        if (apkUrl.isNullOrBlank()) {
+            _state.update { it.copy(updateDownloadError = "Esta versión no incluye un archivo .apk descargable.") }
+            return
+        }
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _state.update { it.copy(updateDownloading = true, updateDownloadError = null, updateProgress = DownloadProgress()) }
+            val result = UpdaterApi.downloadApk(
+                context = getApplication(),
+                apkUrl = apkUrl,
+                onProgress = { progress -> _state.update { it.copy(updateProgress = progress) } }
+            )
+            result.onSuccess { file ->
+                _state.update { it.copy(updateDownloading = false) }
+                when (val launch = UpdaterApi.launchApkInstaller(getApplication(), file)) {
+                    InstallLaunchResult.Launched -> {
+                        _state.update { it.copy(showUpdateDialog = false) }
+                        showToast("Abriendo instalador oficial de Android…")
+                    }
+                    InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                        _state.update { it.copy(updateDownloadError = "Permite instalar apps de este origen en Ajustes y vuelve a pulsar Instalar ahora.") }
+                    }
+                    is InstallLaunchResult.Error -> {
+                        _state.update { it.copy(updateDownloadError = launch.message) }
+                    }
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) return@onFailure
+                _state.update { it.copy(updateDownloading = false, updateDownloadError = err.message ?: "Error durante la descarga del APK.") }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _state.update {
+            it.copy(updateDownloading = false, updateProgress = DownloadProgress(), updateDownloadError = null, showUpdateDialog = false)
+        }
+        showToast("Descarga cancelada")
     }
 
     // Global sheets & toast
     fun openTrackMenu(trackId: String?) = _state.update { it.copy(menuTrackId = trackId) }
     fun openPlaylistPicker(trackId: String?) = _state.update { it.copy(pickerTrackId = trackId) }
     fun setAccountSwitcherVisible(show: Boolean) = _state.update { it.copy(showAccountSwitcher = show) }
+    fun setProfileSheetVisible(show: Boolean) = _state.update { it.copy(showProfileSheet = show) }
+    fun setIntegrationsSheetVisible(show: Boolean) = _state.update { it.copy(showIntegrationsSheet = show) }
 
     fun showToast(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         toastJob?.cancel()

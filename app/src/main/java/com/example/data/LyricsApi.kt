@@ -99,6 +99,52 @@ object LyricsApi {
             }
         }
 
+    suspend fun searchLyricsByQuery(query: String): Result<Triple<String, String, LyricsResult>?> =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.isEmpty()) return@withContext Result.success(null)
+            try {
+                val encQ = URLEncoder.encode(clean, "UTF-8")
+                val searchUrl = "https://lrclib.net/api/search?q=$encQ"
+                val (code, body) = httpGet(searchUrl)
+                if (code == 200) {
+                    val arr = JSONArray(body)
+                    var best: JSONObject? = null
+                    var fallback: JSONObject? = null
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val hasSynced = !item.optString("syncedLyrics", "").isNullOrBlank() && item.optString("syncedLyrics") != "null"
+                        val hasPlain = !item.optString("plainLyrics", "").isNullOrBlank() && item.optString("plainLyrics") != "null"
+                        if (hasSynced) {
+                            best = item
+                            break
+                        }
+                        if (hasPlain && fallback == null) fallback = item
+                    }
+                    val chosen = best ?: fallback
+                    if (chosen != null) {
+                        val trackName = chosen.optString("trackName", clean)
+                        val artistName = chosen.optString("artistName", "LRCLIB")
+                        val rawSynced = chosen.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+                        val rawPlain = chosen.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+                        val synced = rawSynced?.let { parseLrc(it) }?.takeIf { it.isNotEmpty() }
+                        if (synced != null || rawPlain != null) {
+                            return@withContext Result.success(
+                                Triple(
+                                    trackName,
+                                    artistName,
+                                    LyricsResult(synced = synced, plain = rawPlain?.trim(), source = "LRCLIB")
+                                )
+                            )
+                        }
+                    }
+                }
+                Result.success(null)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
     fun clearCache() {
         synchronized(cache) { cache.clear() }
     }

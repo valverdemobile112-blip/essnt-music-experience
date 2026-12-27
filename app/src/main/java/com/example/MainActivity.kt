@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -8,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.EssntStore
@@ -15,12 +18,23 @@ import com.example.ui.navigation.EssntApp
 import com.example.ui.theme.EssntTheme
 
 class MainActivity : ComponentActivity() {
+    private val pendingOAuthUri = mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
             val store: EssntStore = viewModel()
             val state by store.state.collectAsStateWithLifecycle()
+            val incomingUri by pendingOAuthUri
+
+            LaunchedEffect(incomingUri) {
+                incomingUri?.let { uri ->
+                    store.handleOAuthRedirect(uri)
+                    pendingOAuthUri.value = null
+                }
+            }
 
             val themeMode = state.getSettingString("apariencia", "tema")
             val isDark = when (themeMode) {
@@ -56,6 +70,19 @@ class MainActivity : ComponentActivity() {
             ) {
                 EssntApp(state = state, store = store)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "com.aistudio.essntmusic.xqkwmr") {
+            pendingOAuthUri.value = data
         }
     }
 }

@@ -109,10 +109,14 @@ object SettingsSchema {
                 ),
                 SettingGroup(
                     title = "Integraciones externas",
-                    footer = "La búsqueda de letras está conectada en vivo con LRCLIB. La API de catálogo YouTube requiere configurar las credenciales del servidor.",
+                    footer = "Las letras se consultan en vivo desde LRCLIB. La búsqueda official audio de YouTube Data API v3 usa la variable YOUTUBE_API_KEY configurada en Secrets.",
                     items = listOf(
                         SettingItem.Info("lrclib", "Letras LRCLIB", "Conectado"),
-                        SettingItem.Pending("youtube", "YouTube Data API", "Requiere credenciales de servidor para streaming/búsqueda remota")
+                        SettingItem.Info(
+                            "youtube",
+                            "YouTube Data API v3",
+                            if (YouTubeApi.isConfigured) "Conectado" else "Configura YOUTUBE_API_KEY en Secrets"
+                        )
                     )
                 ),
                 SettingGroup(
@@ -534,8 +538,8 @@ object SettingsSchema {
             groups = listOf(
                 SettingGroup(
                     items = listOf(
-                        SettingItem.Info("version", "Versión instalada", "2.0.0"),
-                        SettingItem.Info("build", "Compilación", "2"),
+                        SettingItem.Info("version", "Versión instalada", "2.1.0"),
+                        SettingItem.Info("build", "Compilación", "3"),
                         SettingItem.Info("licencias", "Fuentes y licencias", "Geist · LRCLIB · Material Icons"),
                         SettingItem.Info("privacidadDoc", "Privacidad", "Tus datos permanecen en este teléfono"),
                         SettingItem.Info("soporte", "Contacto y soporte", "ESSNT MUSIC Official")

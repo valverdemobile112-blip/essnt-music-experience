@@ -38,12 +38,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.content.Intent
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.YouTubeApi
+import com.example.data.YouTubeTrack
 import com.example.ui.components.EmptyState
 import com.example.ui.components.GlassIconButton
+import com.example.ui.components.SectionTitle
 import com.example.ui.components.TrackRow
+import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
 fun HistoryScreen(
@@ -53,11 +59,16 @@ fun HistoryScreen(
     onClearHistory: () -> Unit,
     onExplore: () -> Unit,
     onPlayTracks: (List<String>, Int, String) -> Unit,
+    onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
+    onFetchLyricsForYouTube: (String, String) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
     onOpenTrackMenu: (String) -> Unit
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
+    val context = LocalContext.current
     val ids = state.history.map { it.id }
+    val isEmpty = state.ytHistory.isEmpty() && state.history.isEmpty()
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = bottomPadding),
@@ -71,7 +82,7 @@ fun HistoryScreen(
                 GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
                 Spacer(modifier = Modifier.width(12.dp))
                 Text("Historial", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground, modifier = Modifier.weight(1f))
-                if (state.history.isNotEmpty()) {
+                if (!isEmpty) {
                     Text(
                         "Borrar",
                         style = MaterialTheme.typography.labelLarge,
@@ -81,7 +92,7 @@ fun HistoryScreen(
                 }
             }
         }
-        if (state.history.isEmpty()) {
+        if (isEmpty) {
             item {
                 EmptyState(
                     icon = Icons.Rounded.History,
@@ -92,16 +103,37 @@ fun HistoryScreen(
                 )
             }
         } else {
-            itemsIndexed(state.history, key = { i, h -> "${h.id}-$i" }) { i, entry ->
-                val track = Catalog.getTrack(entry.id, state.localTracks)
-                if (track != null) {
-                    TrackRow(
-                        track = track,
-                        isCurrent = state.currentTrackId == track.id,
-                        trailingText = Catalog.timeAgo(entry.at),
-                        onClick = { onPlayTracks(ids, i, "Historial") },
-                        onMore = { onOpenTrackMenu(track.id) }
+            if (state.ytHistory.isNotEmpty()) {
+                item { SectionTitle(title = "YouTube reciente") }
+                itemsIndexed(state.ytHistory, key = { _, y -> "hyt-${y.videoId}" }) { i, yt ->
+                    YouTubeTrackRow(
+                        track = yt,
+                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                        onClick = { onPlayYouTubeQueue(state.ytHistory, i, "Historial") },
+                        onLyrics = {
+                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                            onFetchLyricsForYouTube(title, artist)
+                        },
+                        onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
+                        onOpenExternal = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                        }
                     )
+                }
+            }
+            if (state.history.isNotEmpty()) {
+                item { SectionTitle(title = "Archivos locales") }
+                itemsIndexed(state.history, key = { i, h -> "${h.id}-$i" }) { i, entry ->
+                    val track = Catalog.getTrack(entry.id, state.localTracks)
+                    if (track != null) {
+                        TrackRow(
+                            track = track,
+                            isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
+                            trailingText = Catalog.timeAgo(entry.at),
+                            onClick = { onPlayTracks(ids, i, "Historial") },
+                            onMore = { onOpenTrackMenu(track.id) }
+                        )
+                    }
                 }
             }
         }

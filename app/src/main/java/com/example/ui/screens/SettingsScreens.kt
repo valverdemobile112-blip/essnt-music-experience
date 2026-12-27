@@ -82,7 +82,7 @@ fun SettingsIndexScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text("Configuración", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
-                    Text("ESSNT MUSIC 2.0 · 14 bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    Text("ESSNT MUSIC 2.1 · 14 bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                 }
             }
         }
@@ -175,7 +175,7 @@ fun SettingsIndexScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("ACTUALIZADOR", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = OnArt.fg)
                         Text(
-                            text = if (state.updaterUpToDate) "Versión 2.0.0 · Actualizada" else "Actualización disponible",
+                            text = if (state.updaterUpToDate) "Versión 2.1.0 · Actualizada" else "Actualización disponible",
                             style = MaterialTheme.typography.bodySmall,
                             color = OnArt.dim
                         )
@@ -190,7 +190,7 @@ fun SettingsIndexScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 30.dp)
             ) {
                 EssntLogo(size = 28.dp, color = visuals.mutedForeground)
-                Text("ESSNT MUSIC · versión 2.0.0 (build 2)", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                Text("ESSNT MUSIC · versión 2.1.0 (build 3)", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
             }
         }
     }

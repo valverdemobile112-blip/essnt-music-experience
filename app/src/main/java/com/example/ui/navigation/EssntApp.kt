@@ -1,10 +1,15 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +73,6 @@ import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.PlaylistEditScreen
 import com.example.ui.screens.PlaylistScreen
-import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RadioScreen
 import com.example.ui.screens.ReplayScreen
 import com.example.ui.screens.SearchScreen
@@ -76,6 +80,7 @@ import com.example.ui.screens.SettingsChoiceScreen
 import com.example.ui.screens.SettingsIndexScreen
 import com.example.ui.screens.SettingsSectionScreen
 import com.example.ui.screens.UpdaterScreen
+import com.example.ui.screens.YouTubePlaylistScreen
 import com.example.ui.theme.LocalEssntVisuals
 
 enum class MainTab(
@@ -95,7 +100,6 @@ sealed class Route {
     data object Player : Route()
     data object Replay : Route()
     data object Login : Route()
-    data object Profile : Route()
     data object History : Route()
     data object Downloads : Route()
     data object LocalMusic : Route()
@@ -105,6 +109,7 @@ sealed class Route {
     data class Playlist(val id: String) : Route()
     data class Artist(val id: String) : Route()
     data class Genre(val id: String) : Route()
+    data class YouTubePlaylist(val id: String) : Route()
     data class PlaylistEdit(val id: String? = null, val addTrackId: String? = null) : Route()
     data class SettingsSection(val sectionId: String) : Route()
     data class SettingsChoice(val sectionId: String, val itemKey: String) : Route()
@@ -119,17 +124,27 @@ fun EssntApp(
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     val backStack = remember { mutableStateListOf<Route>(Route.Tabs) }
     val currentRoute = backStack.lastOrNull() ?: Route.Tabs
+    var showPlayer by remember { mutableStateOf(false) }
 
     fun push(route: Route) {
-        if (backStack.lastOrNull() != route) backStack.add(route)
+        if (route is Route.Player) {
+            showPlayer = true
+        } else if (backStack.lastOrNull() != route) {
+            backStack.add(route)
+        }
     }
 
     fun pop() {
-        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+        if (showPlayer) {
+            showPlayer = false
+        } else if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+        }
     }
 
     val showBottomBar = currentRoute is Route.Tabs
-    val showMiniPlayer = state.currentTrack != null && currentRoute !is Route.Player &&
+    val showMiniPlayer = (state.currentTrack != null || state.activeYouTubeTrack != null) &&
+        !showPlayer &&
         currentRoute !is Route.Replay && currentRoute !is Route.Login &&
         currentRoute !is Route.PlaylistEdit && currentRoute !is Route.SettingsIndex &&
         currentRoute !is Route.SettingsSection && currentRoute !is Route.SettingsChoice &&
@@ -148,93 +163,125 @@ fun EssntApp(
             .fillMaxSize()
             .background(visuals.background)
     ) {
-        // Active Screen Content
-        when (val r = currentRoute) {
-            is Route.Tabs -> {
-                when (currentTab) {
-                    MainTab.HOME -> HomeScreen(
-                        state = state,
-                        bottomPadding = listBottomPadding,
-                        onOpenAlbum = { push(Route.Album(it)) },
-                        onOpenPlaylist = { push(Route.Playlist(it)) },
-                        onOpenArtist = { push(Route.Artist(it)) },
-                        onOpenHistory = { push(Route.History) },
-                        onOpenReplay = { push(Route.Replay) },
-                        onOpenProfile = { push(Route.Profile) },
-                        onOpenExplore = { currentTab = MainTab.EXPLORE },
-                        onOpenPlayer = { push(Route.Player) },
-                        onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
-                        onStartRadio = { store.startRadio(it) },
-                        onOpenTrackMenu = { store.openTrackMenu(it) }
-                    )
-                    MainTab.EXPLORE -> ExploreScreen(
-                        state = state,
-                        bottomPadding = listBottomPadding,
-                        onOpenGenre = { push(Route.Genre(it)) },
-                        onOpenAlbum = { push(Route.Album(it)) },
-                        onOpenArtist = { push(Route.Artist(it)) },
-                        onOpenPlaylist = { push(Route.Playlist(it)) },
-                        onOpenSearch = { currentTab = MainTab.SEARCH },
-                        onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
-                        onOpenTrackMenu = { store.openTrackMenu(it) }
-                    )
-                    MainTab.RADIO -> RadioScreen(
-                        state = state,
-                        bottomPadding = listBottomPadding,
-                        onPlayStation = { store.playStation(it) },
-                        onOpenArtist = { push(Route.Artist(it)) }
-                    )
-                    MainTab.LIBRARY -> LibraryScreen(
-                        state = state,
-                        bottomPadding = listBottomPadding,
-                        onOpenHistory = { push(Route.History) },
-                        onOpenProfile = { push(Route.Profile) },
-                        onOpenReplay = { push(Route.Replay) },
-                        onOpenPlaylist = { push(Route.Playlist(it)) },
-                        onOpenAlbum = { push(Route.Album(it)) },
-                        onOpenArtist = { push(Route.Artist(it)) },
-                        onOpenDownloads = { push(Route.Downloads) },
-                        onOpenLocalMusic = { push(Route.LocalMusic) },
-                        onCreatePlaylist = { push(Route.PlaylistEdit()) }
-                    )
-                    MainTab.SEARCH -> SearchScreen(
-                        state = state,
-                        bottomPadding = listBottomPadding,
-                        onAddHistory = { store.addSearchHistory(it) },
-                        onRemoveHistory = { store.removeSearchHistory(it) },
-                        onClearHistory = { store.clearSearchHistory() },
-                        onOpenAlbum = { push(Route.Album(it)) },
-                        onOpenArtist = { push(Route.Artist(it)) },
-                        onOpenPlaylist = { push(Route.Playlist(it)) },
-                        onOpenGenre = { push(Route.Genre(it)) },
-                        onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
-                        onOpenTrackMenu = { store.openTrackMenu(it) }
-                    )
+        // Active Screen Content with fluid transitions (stays visible underneath PlayerScreen swipe-down)
+        AnimatedContent(
+            targetState = currentRoute,
+            transitionSpec = {
+                fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(150))
+            },
+            label = "routeTransition"
+        ) { r ->
+            when (r) {
+                is Route.Tabs -> {
+                    AnimatedContent(
+                        targetState = currentTab,
+                        transitionSpec = {
+                            fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(150))
+                        },
+                        label = "tabTransition"
+                    ) { tab ->
+                        when (tab) {
+                            MainTab.HOME -> HomeScreen(
+                                state = state,
+                                bottomPadding = listBottomPadding,
+                                onOpenHistory = { push(Route.History) },
+                                onOpenReplay = { push(Route.Replay) },
+                                onOpenProfile = { store.setProfileSheetVisible(true) },
+                                onOpenExplore = { currentTab = MainTab.EXPLORE },
+                                onOpenPlayer = { push(Route.Player) },
+                                onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
+                                onPlayYouTubeQueue = { list, i, src ->
+                                    store.playYouTubeQueue(list, i, src)
+                                    showPlayer = true
+                                },
+                                onOpenYouTubePlaylist = { pl ->
+                                    store.openYouTubePlaylist(pl)
+                                    push(Route.YouTubePlaylist(pl.id))
+                                },
+                                onConnectYouTube = { store.setYouTubeAuthBubbleVisible(true) },
+                                onRetryHomeCharts = { store.loadHomeCharts(force = true) },
+                                onOpenTrackMenu = { store.openTrackMenu(it) },
+                                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
+                            )
+                            MainTab.EXPLORE -> ExploreScreen(
+                                state = state,
+                                bottomPadding = listBottomPadding,
+                                onOpenGenre = { push(Route.Genre(it)) },
+                                onOpenSearch = { currentTab = MainTab.SEARCH },
+                                onPlayYouTubeQueue = { list, i, src ->
+                                    store.playYouTubeQueue(list, i, src)
+                                    showPlayer = true
+                                },
+                                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onRetryHomeCharts = { store.loadHomeCharts(force = true) }
+                            )
+                            MainTab.RADIO -> RadioScreen(
+                                state = state,
+                                bottomPadding = listBottomPadding,
+                                onPlayYouTubeQueue = { list, i, src ->
+                                    store.playYouTubeQueue(list, i, src)
+                                    showPlayer = true
+                                },
+                                onOpenGenre = { push(Route.Genre(it)) },
+                                onOpenYouTubePlaylist = { pl ->
+                                    store.openYouTubePlaylist(pl)
+                                    push(Route.YouTubePlaylist(pl.id))
+                                },
+                                onRetryHomeCharts = { store.loadHomeCharts(force = true) }
+                            )
+                            MainTab.LIBRARY -> LibraryScreen(
+                                state = state,
+                                bottomPadding = listBottomPadding,
+                                onOpenHistory = { push(Route.History) },
+                                onOpenProfile = { store.setProfileSheetVisible(true) },
+                                onOpenReplay = { push(Route.Replay) },
+                                onOpenPlaylist = { push(Route.Playlist(it)) },
+                                onOpenYouTubePlaylist = { pl ->
+                                    store.openYouTubePlaylist(pl)
+                                    push(Route.YouTubePlaylist(pl.id))
+                                },
+                                onConnectYouTube = { store.setYouTubeAuthBubbleVisible(true) },
+                                onSyncYouTube = { store.syncYouTubeAccount() },
+                                onDisconnectYouTube = { store.disconnectYouTubeAccount() },
+                                onPlayYouTubeQueue = { list, i, src ->
+                                    store.playYouTubeQueue(list, i, src)
+                                    showPlayer = true
+                                },
+                                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onOpenDownloads = { push(Route.Downloads) },
+                                onOpenLocalMusic = { push(Route.LocalMusic) },
+                                onCreatePlaylist = { push(Route.PlaylistEdit()) }
+                            )
+                            MainTab.SEARCH -> SearchScreen(
+                                state = state,
+                                bottomPadding = listBottomPadding,
+                                onQueryChange = { store.updateSearchQuery(it) },
+                                onClearResults = { store.clearYouTubeResults() },
+                                onAddHistory = { store.addSearchHistory(it) },
+                                onRemoveHistory = { store.removeSearchHistory(it) },
+                                onClearHistory = { store.clearSearchHistory() },
+                                onOpenPlaylist = { push(Route.Playlist(it)) },
+                                onOpenGenre = { push(Route.Genre(it)) },
+                                onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
+                                onOpenTrackMenu = { store.openTrackMenu(it) },
+                                onSearchYouTube = { store.searchYouTube(it) },
+                                onPlayYouTubeQueue = { list, i, src ->
+                                    store.playYouTubeQueue(list, i, src)
+                                    showPlayer = true
+                                },
+                                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onFetchLyricsByQuery = { store.fetchAndShowLiveLyricsByQuery(it) },
+                                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) }
+                            )
+                        }
+                    }
                 }
-            }
-            is Route.Player -> PlayerScreen(
-                state = state,
-                onClose = { pop() },
-                onTogglePlay = { store.togglePlay() },
-                onNext = { store.next() },
-                onPrevious = { store.previous() },
-                onSeek = { store.seek(it) },
-                onVolumeChange = { store.setVolume(it) },
-                onToggleShuffle = { store.toggleShuffle() },
-                onCycleRepeat = { store.cycleRepeat() },
-                onToggleAutoplay = { store.toggleAutoplay() },
-                onToggleLike = { store.toggleLike(it) },
-                onJumpTo = { store.jumpTo(it) },
-                onRemoveFromQueue = { store.removeFromQueue(it) },
-                onMoveQueueItem = { f, t -> store.moveQueueItem(f, t) },
-                onSetSpeed = { store.setPlaybackSpeed(it) },
-                onSetSleep = { store.setSleep(it) },
-                onOpenMenu = { store.openTrackMenu(it) },
-                onOpenArtist = { pop(); push(Route.Artist(it)) },
-                onOpenAlbum = { pop(); push(Route.Album(it)) },
-                onOpenQualitySettings = { pop(); push(Route.SettingsSection("calidad")) },
-                onLoadLyrics = { store.loadLyricsFor(it) }
-            )
+            is Route.Player -> Unit
             is Route.Replay -> ReplayScreen(state = state, onClose = { pop() })
             is Route.Login -> LoginScreen(
                 onClose = { pop() },
@@ -242,23 +289,6 @@ fun EssntApp(
                     store.signIn(name, email)
                     store.showToast("Sesión iniciada como $name")
                 }
-            )
-            is Route.Profile -> ProfileScreen(
-                state = state,
-                bottomPadding = listBottomPadding,
-                onBack = { pop() },
-                onOpenSettings = { push(Route.SettingsIndex) },
-                onOpenLogin = { push(Route.Login) },
-                onOpenAccountSwitcher = { store.setAccountSwitcherVisible(true) },
-                onOpenReplay = { push(Route.Replay) },
-                onOpenHistory = { push(Route.History) },
-                onOpenPlaylist = { push(Route.Playlist(it)) },
-                onOpenArtist = { push(Route.Artist(it)) },
-                onCreatePlaylist = { push(Route.PlaylistEdit()) },
-                onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
-                onOpenTrackMenu = { store.openTrackMenu(it) },
-                onSignOut = { store.signOut() },
-                onClearSample = { store.clearSample() }
             )
             is Route.Album -> AlbumScreen(
                 albumId = r.id,
@@ -310,9 +340,27 @@ fun EssntApp(
                 state = state,
                 bottomPadding = listBottomPadding,
                 onBack = { pop() },
-                onOpenArtist = { push(Route.Artist(it)) },
-                onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
-                onOpenTrackMenu = { store.openTrackMenu(it) }
+                onLoadGenre = { id, name -> store.loadGenreTracks(id, name) },
+                onPlayYouTubeQueue = { list, i, src ->
+                    store.playYouTubeQueue(list, i, src)
+                    showPlayer = true
+                },
+                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
+            )
+            is Route.YouTubePlaylist -> YouTubePlaylistScreen(
+                state = state,
+                bottomPadding = listBottomPadding,
+                onBack = {
+                    store.clearSelectedYouTubePlaylist()
+                    pop()
+                },
+                onPlayYouTubeQueue = { list, i, src ->
+                    store.playYouTubeQueue(list, i, src)
+                    showPlayer = true
+                },
+                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
             )
             is Route.PlaylistEdit -> PlaylistEditScreen(
                 playlistId = r.id,
@@ -338,6 +386,12 @@ fun EssntApp(
                     currentTab = MainTab.EXPLORE
                 },
                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
+                onPlayYouTubeQueue = { list, i, src ->
+                    store.playYouTubeQueue(list, i, src)
+                    showPlayer = true
+                },
+                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
                 onOpenTrackMenu = { store.openTrackMenu(it) }
             )
             is Route.Downloads -> DownloadsScreen(
@@ -398,8 +452,11 @@ fun EssntApp(
             is Route.Updater -> UpdaterScreen(
                 state = state,
                 onBack = { pop() },
-                onCheckUpdates = { store.checkForUpdates(manual = true) }
+                onCheckUpdates = { store.checkForUpdates(manual = true) },
+                onOpenUpdateBubble = { store.openUpdateDialog() },
+                onSetManifestUrl = { store.setUpdateManifestUrl(it) }
             )
+            }
         }
 
         // Bottom Floating Chrome (MiniPlayer + 5-Tab Liquid Glass Bar)
@@ -430,6 +487,48 @@ fun EssntApp(
                     onSelect = { currentTab = it }
                 )
             }
+        }
+
+        // Player Overlay (renders above the active tab & chrome so swipe-down reveals the app behind it)
+        AnimatedVisibility(
+            visible = showPlayer,
+            enter = slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220)),
+            exit = fadeOut(tween(140))
+        ) {
+            PlayerScreen(
+                state = state,
+                onClose = { showPlayer = false },
+                onTogglePlay = { store.togglePlay() },
+                onNext = { store.next() },
+                onPrevious = { store.previous() },
+                onSeek = { store.seek(it) },
+                onVolumeChange = { store.setVolume(it) },
+                onToggleShuffle = { store.toggleShuffle() },
+                onCycleRepeat = { store.cycleRepeat() },
+                onToggleAutoplay = { store.toggleAutoplay() },
+                onToggleLike = { store.toggleLike(it) },
+                onToggleYtLike = { store.toggleYtLike(it) },
+                onAddYouTubeToPlaylist = { store.openYouTubePlaylistPicker(it) },
+                onJumpTo = { store.jumpTo(it) },
+                onPlayYouTubeQueue = { list, i, src -> store.playYouTubeQueue(list, i, src) },
+                onRemoveFromQueue = { store.removeFromQueue(it) },
+                onMoveQueueItem = { f, t -> store.moveQueueItem(f, t) },
+                onSetSpeed = { store.setPlaybackSpeed(it) },
+                onSetSleep = { store.setSleep(it) },
+                onOpenMenu = { store.openTrackMenu(it) },
+                onOpenArtist = { showPlayer = false; push(Route.Artist(it)) },
+                onOpenAlbum = { showPlayer = false; push(Route.Album(it)) },
+                onOpenQualitySettings = { showPlayer = false; push(Route.SettingsSection("calidad")) },
+                onLoadLyrics = { store.loadLyricsFor(it) },
+                onLoadYouTubeLyrics = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onFindYouTubeVideo = { store.findYouTubeVideoForTrack(it) },
+                onOpenSearch = {
+                    showPlayer = false
+                    backStack.clear()
+                    backStack.add(Route.Tabs)
+                    currentTab = MainTab.SEARCH
+                }
+            )
         }
 
         // Floating Toast / Undo Snackbar
@@ -470,6 +569,11 @@ fun EssntApp(
             onCloseMenu = { store.openTrackMenu(null) },
             onClosePicker = { store.openPlaylistPicker(null) },
             onCloseAccountSwitcher = { store.setAccountSwitcherVisible(false) },
+            onCloseProfileSheet = { store.setProfileSheetVisible(false) },
+            onCloseIntegrationsSheet = { store.setIntegrationsSheetVisible(false) },
+            onOpenAccountSwitcher = { store.setAccountSwitcherVisible(true) },
+            onOpenIntegrationsSheet = { store.setIntegrationsSheetVisible(true) },
+            onOpenLocalMusic = { push(Route.LocalMusic) },
             onToggleLike = { store.toggleLike(it) },
             onDislike = { if (state.currentTrackId == it) store.next() },
             onOpenPicker = { store.openPlaylistPicker(it) },
@@ -484,6 +588,18 @@ fun EssntApp(
             onSwitchAccount = { store.switchAccount(it) },
             onAddAccount = { push(Route.Login) },
             onOpenSettings = { push(Route.SettingsIndex) },
+            onOpenAccountSettings = { push(Route.SettingsSection("cuenta")) },
+            onCloseLiveLyricsBubble = { store.dismissLiveLyricsBubble() },
+            onInstallUpdate = { store.startUpdateDownload() },
+            onCancelUpdateDownload = { store.cancelUpdateDownload() },
+            onDismissUpdateLater = { store.dismissUpdateDialog(it) },
+            onCloseYouTubeAuthBubble = { store.setYouTubeAuthBubbleVisible(false) },
+            onOpenYouTubeAuthBubble = { store.setYouTubeAuthBubbleVisible(true) },
+            onGetYouTubeOAuthUrl = { store.startYouTubeOAuthUrl() },
+            onConnectYouTubeWithInput = { store.connectYouTubeWithTokenOrCode(it) },
+            onDisconnectYouTube = { store.disconnectYouTubeAccount() },
+            onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },
+            onAddVideoToYouTubePlaylist = { pl, yt -> store.addVideoToYouTubePlaylist(pl, yt) },
             onToast = { store.showToast(it) }
         )
     }
@@ -513,6 +629,18 @@ private fun FloatingLiquidGlassNavBar(
         ) {
             MainTab.entries.forEach { tab ->
                 val isSelected = tab == selected
+                val pillColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        if (visuals.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+                    } else Color.Transparent,
+                    animationSpec = tween(220),
+                    label = "navPill"
+                )
+                val itemTint by animateColorAsState(
+                    targetValue = if (isSelected) visuals.foreground else visuals.mutedForeground,
+                    animationSpec = tween(200),
+                    label = "navTint"
+                )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -520,18 +648,14 @@ private fun FloatingLiquidGlassNavBar(
                         .weight(1f)
                         .height(56.dp)
                         .clip(RoundedCornerShape(28.dp))
-                        .background(
-                            if (isSelected) {
-                                if (visuals.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
-                            } else Color.Transparent
-                        )
+                        .background(pillColor)
                         .clickable { onSelect(tab) }
                         .testTag("nav_tab_${tab.name.lowercase()}")
                 ) {
                     Icon(
                         imageVector = if (isSelected) tab.selectedIcon else tab.icon,
                         contentDescription = tab.label,
-                        tint = if (isSelected) visuals.foreground else visuals.mutedForeground,
+                        tint = itemTint,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -540,7 +664,7 @@ private fun FloatingLiquidGlassNavBar(
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = if (isSelected) visuals.foreground else visuals.mutedForeground,
+                        color = itemTint,
                         maxLines = 1
                     )
                 }

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
@@ -31,18 +34,26 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.EssntUiState
 import com.example.ui.components.EssntLogo
 import com.example.ui.components.GlassIconButton
@@ -50,17 +61,22 @@ import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
 
 /**
- * Official ESSNT UPDATER Center — Honest version readout, update channel info,
- * and manifest check flow (never installs APKs silently or fakes updates).
+ * 100% real Official ESSNT UPDATER Center:
+ * Queries the real HTTPS GitHub Releases API (or a custom HTTPS manifest JSON),
+ * displays real status/errors honestly, opens the Update Available push bubble,
+ * downloads the APK with real progress, and launches the Android package installer.
  */
 @Composable
 fun UpdaterScreen(
     state: EssntUiState,
     onBack: () -> Unit,
-    onCheckUpdates: () -> Unit
+    onCheckUpdates: () -> Unit,
+    onOpenUpdateBubble: () -> Unit,
+    onSetManifestUrl: (String) -> Unit
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
+    var urlInput by remember(state.updateManifestUrl) { mutableStateOf(state.updateManifestUrl) }
 
     Column(
         modifier = Modifier
@@ -89,50 +105,96 @@ fun UpdaterScreen(
                 .clip(RoundedCornerShape(28.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF28282F), Color(0xFF121216), Color(0xFF050506))))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
-                .padding(28.dp)
         ) {
-            EssntLogo(size = 48.dp, pearlescent = true)
-            Spacer(modifier = Modifier.height(14.dp))
-            Text("ESSNT MUSIC", style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 3.sp), color = OnArt.fg)
-            Text("Versión ${BuildConfig.VERSION_NAME} · Compilación ${BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall, color = OnArt.dim)
-            Spacer(modifier = Modifier.height(18.dp))
-            if (state.updaterChecking) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator(color = OnArt.fg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    Text("Comprobando actualizaciones…", style = MaterialTheme.typography.bodyMedium, color = OnArt.fg)
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (state.updaterUpToDate) Icons.Rounded.CheckCircle else Icons.Rounded.SystemUpdate,
-                        contentDescription = null,
-                        tint = OnArt.fg,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(state.updaterStatusMessage, style = MaterialTheme.typography.labelLarge, color = OnArt.fg)
+            Image(
+                painter = painterResource(id = R.drawable.img_update_banner),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(124.dp)
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
+            ) {
+                EssntLogo(size = 40.dp, pearlescent = true)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("ESSNT MUSIC", style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 3.sp), color = OnArt.fg)
+                Text("Versión ${BuildConfig.VERSION_NAME} · Compilación ${BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall, color = OnArt.dim)
+                Spacer(modifier = Modifier.height(14.dp))
+                if (state.updaterChecking) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(color = OnArt.fg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        Text("Comprobando servidor oficial…", style = MaterialTheme.typography.bodyMedium, color = OnArt.fg)
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                state.updaterError != null -> Icons.Rounded.ErrorOutline
+                                state.updaterUpToDate -> Icons.Rounded.CheckCircle
+                                else -> Icons.Rounded.SystemUpdate
+                            },
+                            contentDescription = null,
+                            tint = OnArt.fg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(state.updaterStatusMessage, style = MaterialTheme.typography.labelLarge, color = OnArt.fg)
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (state.availableUpdate != null) {
+            Button(
+                onClick = onOpenUpdateBubble,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(54.dp)
+            ) {
+                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Ver actualización v${state.availableUpdate.version}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
         Button(
-            onClick = onCheckUpdates,
+            onClick = {
+                onSetManifestUrl(urlInput)
+                onCheckUpdates()
+            },
             enabled = !state.updaterChecking,
             shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (state.availableUpdate != null) visuals.surfaceElevated else visuals.foreground,
+                contentColor = if (state.availableUpdate != null) visuals.foreground else visuals.background
+            ),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(54.dp)
         ) {
             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Buscar actualizaciones", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+        }
+
+        state.updaterError?.let { err ->
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = err,
+                style = MaterialTheme.typography.bodySmall,
+                color = visuals.destructive,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
         }
 
         Spacer(modifier = Modifier.height(22.dp))
@@ -150,23 +212,38 @@ fun UpdaterScreen(
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
             UpdaterMetaRow("Número de compilación", BuildConfig.VERSION_CODE.toString())
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
-            UpdaterMetaRow("Canal de actualización", "Estable (Oficial)")
-            HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
-            UpdaterMetaRow("Última actualización", state.lastUpdatedDate)
+            UpdaterMetaRow("Canal de actualización", state.availableUpdate?.releaseChannel ?: "GitHub Releases (Oficial)")
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
             UpdaterMetaRow("Última comprobación", state.lastUpdateCheck)
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
-            UpdaterMetaRow("Estado", if (state.updaterUpToDate) "Actualizada" else "Actualización lista")
+            UpdaterMetaRow("Estado", if (state.availableUpdate != null) "v${state.availableUpdate.version} disponible" else if (state.updaterError != null) "Error de red" else "Actualizada")
         }
 
         Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            text = "Las actualizaciones nativas de Android requieren un APK firmado con la misma clave oficial y confirmación manual del usuario a través del instalador del sistema. Cuando se conecte el manifiesto HTTPS oficial, las nuevas versiones se mostrarán automáticamente aquí y en una ventana emergente al abrir la app.",
-            style = MaterialTheme.typography.bodySmall,
-            color = visuals.mutedForeground,
-            textAlign = TextAlign.Start,
-            modifier = Modifier.padding(horizontal = 24.dp)
-        )
+
+        // Official HTTPS Manifest URL
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        ) {
+            Text("Canal HTTPS (GitHub Releases o manifest JSON)", style = MaterialTheme.typography.labelLarge, color = visuals.mutedForeground)
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = visuals.foreground),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(
+                text = "Al publicar un Release en GitHub con un archivo .apk adjunto (con etiqueta mayor a v${BuildConfig.VERSION_NAME}), el actualizador lo detecta al abrir la app, muestra la burbuja con progreso real de descarga y abre el instalador oficial de Android.",
+                style = MaterialTheme.typography.bodySmall,
+                color = visuals.mutedForeground,
+                textAlign = TextAlign.Start
+            )
+        }
     }
 }
 

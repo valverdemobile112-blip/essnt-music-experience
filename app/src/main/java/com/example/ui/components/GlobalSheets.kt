@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
@@ -23,22 +27,28 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,20 +59,33 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.UpdaterApi
+import com.example.data.YouTubeApi
+import com.example.data.YouTubePlaylist
+import com.example.data.YouTubeTrack
 import com.example.ui.theme.LocalEssntVisuals
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlobalSheetsHost(
     state: EssntUiState,
     onCloseMenu: () -> Unit,
     onClosePicker: () -> Unit,
     onCloseAccountSwitcher: () -> Unit,
+    onCloseProfileSheet: () -> Unit,
+    onCloseIntegrationsSheet: () -> Unit,
+    onOpenAccountSwitcher: () -> Unit,
+    onOpenIntegrationsSheet: () -> Unit,
+    onOpenLocalMusic: () -> Unit,
     onToggleLike: (String) -> Unit,
     onDislike: (String) -> Unit,
     onOpenPicker: (String) -> Unit,
@@ -77,6 +100,18 @@ fun GlobalSheetsHost(
     onSwitchAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAccountSettings: () -> Unit,
+    onCloseLiveLyricsBubble: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onCancelUpdateDownload: () -> Unit,
+    onDismissUpdateLater: (String) -> Unit,
+    onCloseYouTubeAuthBubble: () -> Unit,
+    onOpenYouTubeAuthBubble: () -> Unit,
+    onGetYouTubeOAuthUrl: () -> String,
+    onConnectYouTubeWithInput: (String) -> Unit,
+    onDisconnectYouTube: () -> Unit,
+    onCloseYouTubePlaylistPicker: () -> Unit,
+    onAddVideoToYouTubePlaylist: (YouTubePlaylist, YouTubeTrack) -> Unit,
     onToast: (String) -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
@@ -91,12 +126,8 @@ fun GlobalSheetsHost(
         var sleepStep by remember { mutableIntStateOf(0) }
         val sleepSteps = listOf(null, 15, 30, 60)
 
-        ModalBottomSheet(
-            onDismissRequest = onCloseMenu,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = visuals.surface
-        ) {
-            Column(modifier = Modifier.padding(bottom = 26.dp)) {
+        GlassBubbleDialog(onDismissRequest = onCloseMenu) {
+            Column(modifier = Modifier.padding(top = 14.dp, bottom = 14.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
@@ -204,12 +235,8 @@ fun GlobalSheetsHost(
     // Playlist picker sheet
     val pickerTrack = Catalog.getTrack(state.pickerTrackId, state.localTracks)
     if (pickerTrack != null) {
-        ModalBottomSheet(
-            onDismissRequest = onClosePicker,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = visuals.surface
-        ) {
-            Column(modifier = Modifier.padding(bottom = 28.dp)) {
+        GlassBubbleDialog(onDismissRequest = onClosePicker) {
+            Column(modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)) {
                 Text(
                     "Añadir a una lista",
                     style = MaterialTheme.typography.titleLarge,
@@ -269,14 +296,10 @@ fun GlobalSheetsHost(
 
     // Account Switcher Liquid Glass Sheet
     if (state.showAccountSwitcher) {
-        ModalBottomSheet(
-            onDismissRequest = onCloseAccountSwitcher,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = visuals.surface
-        ) {
+        GlassBubbleDialog(onDismissRequest = onCloseAccountSwitcher) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)
+                modifier = Modifier.padding(20.dp)
             ) {
                 Text("Cuentas de ESSNT", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
                 if (state.accounts.isEmpty()) {
@@ -332,6 +355,754 @@ fun GlobalSheetsHost(
                         .padding(12.dp)
                 )
             }
+        }
+    }
+
+    // Profile Push Sheet: Profile header on top, Configuraciones below, Integraciones below that
+    if (state.showProfileSheet) {
+        val account = state.currentAccount
+        val displayName = account?.name ?: "Tu perfil"
+        val displaySubtitle = account?.let { "${it.handle} · ${it.email}" } ?: "Sin sesión iniciada · Toca para entrar"
+
+        GlassBubbleDialog(onDismissRequest = onCloseProfileSheet) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+                    .testTag("profile_push_sheet")
+            ) {
+                // Top: Profile card
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(visuals.surfaceElevated)
+                        .border(0.7.dp, visuals.border, RoundedCornerShape(22.dp))
+                        .clickable {
+                            onCloseProfileSheet()
+                            if (account == null) onAddAccount() else onOpenAccountSwitcher()
+                        }
+                        .padding(16.dp)
+                        .testTag("profile_sheet_header")
+                ) {
+                    CoverImage(
+                        resId = Catalog.avatarRes,
+                        size = 54.dp,
+                        radius = 27.dp,
+                        contentDescription = "Foto de perfil"
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = visuals.foreground
+                        )
+                        Text(
+                            text = displaySubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = visuals.mutedForeground
+                    )
+                }
+
+                // Menu items: Configuraciones -> Integraciones
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(visuals.surfaceElevated)
+                        .border(0.7.dp, visuals.border, RoundedCornerShape(22.dp))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onCloseProfileSheet()
+                                onOpenSettings()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                            .testTag("profile_sheet_settings")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(visuals.background)
+                        ) {
+                            Icon(Icons.Rounded.Settings, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Configuraciones",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = "Apariencia, audio, descargas y más",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
+                    }
+
+                    HorizontalDivider(
+                        color = visuals.border,
+                        thickness = 0.6.dp,
+                        modifier = Modifier.padding(start = 70.dp, end = 16.dp)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onCloseProfileSheet()
+                                onOpenIntegrationsSheet()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                            .testTag("profile_sheet_integrations")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(visuals.background)
+                        ) {
+                            Icon(Icons.Rounded.Hub, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Integraciones",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = "LRCLIB, música local y servicios externos",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
+                    }
+                }
+            }
+        }
+    }
+
+    // Integrations Sheet
+    if (state.showIntegrationsSheet) {
+        GlassBubbleDialog(onDismissRequest = onCloseIntegrationsSheet) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+                    .testTag("integrations_sheet")
+            ) {
+                Text(
+                    text = "Integraciones",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = visuals.foreground
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(visuals.surfaceElevated)
+                        .border(0.7.dp, visuals.border, RoundedCornerShape(22.dp))
+                ) {
+                    IntegrationRow(
+                        icon = Icons.Rounded.Lyrics,
+                        title = "LRCLIB · Letras sincronizadas",
+                        detail = "API HTTPS pública conectada en vivo",
+                        status = "Conectado",
+                        active = true
+                    )
+                    HorizontalDivider(color = visuals.border, thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                    IntegrationRow(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = "Música local (Android)",
+                        detail = "Importa y reproduce tus archivos de audio",
+                        status = "Activa",
+                        active = true,
+                        onClick = {
+                            onCloseIntegrationsSheet()
+                            onOpenLocalMusic()
+                        }
+                    )
+                    HorizontalDivider(color = visuals.border, thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                    val ytReady = YouTubeApi.isConfigured
+                    IntegrationRow(
+                        icon = Icons.Rounded.VideoLibrary,
+                        title = "YouTube Data API v3",
+                        detail = if (ytReady) "Éxitos y búsqueda official audio activos" else "Añade YOUTUBE_API_KEY en Secrets",
+                        status = if (ytReady) "Conectado" else "Configurar",
+                        active = ytReady
+                    )
+                    HorizontalDivider(color = visuals.border, thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                    IntegrationRow(
+                        icon = Icons.Rounded.Person,
+                        title = "Cuenta de YouTube (OAuth)",
+                        detail = if (state.isYouTubeConnected) {
+                            "${state.ytProfile?.title ?: "Conectada"} · ${state.ytUserPlaylists.size} playlists"
+                        } else {
+                            "Conecta tu cuenta para cargar y guardar playlists"
+                        },
+                        status = if (state.isYouTubeConnected) "Activa" else "Conectar",
+                        active = state.isYouTubeConnected,
+                        onClick = {
+                            onCloseIntegrationsSheet()
+                            onOpenYouTubeAuthBubble()
+                        }
+                    )
+                    HorizontalDivider(color = visuals.border, thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                    IntegrationRow(
+                        icon = Icons.Rounded.Tv,
+                        title = "Google Cast / AirPlay / Auto",
+                        detail = "Disponible al integrar SDK externo",
+                        status = "Pendiente",
+                        active = false
+                    )
+                }
+                Button(
+                    onClick = {
+                        onCloseIntegrationsSheet()
+                        onOpenAccountSettings()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Text("Ver ajustes de cuenta e integraciones", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+
+    // Live LRCLIB Lyrics Push Bubble (for Search & YouTube results)
+    if (state.showLiveLyricsBubble) {
+        GlassBubbleDialog(onDismissRequest = onCloseLiveLyricsBubble) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .testTag("live_lyrics_bubble")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Lyrics, contentDescription = null, tint = visuals.accent, modifier = Modifier.size(22.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.liveLyricsTitle.ifBlank { "Letra" },
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = visuals.foreground
+                        )
+                        Text(
+                            text = state.liveLyricsArtist.ifBlank { "LRCLIB" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                }
+                HorizontalDivider(color = visuals.border, thickness = 0.6.dp)
+                when {
+                    state.liveLyricsLoading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(vertical = 18.dp)
+                        ) {
+                            CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            Text("Consultando LRCLIB…", style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
+                        }
+                    }
+                    state.liveLyricsError != null -> {
+                        Text(
+                            text = state.liveLyricsError,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = visuals.destructive,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    }
+                    !state.liveLyricsResult?.synced.isNullOrEmpty() -> {
+                        val lines = state.liveLyricsResult?.synced.orEmpty()
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Letras sincronizadas · LRCLIB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = visuals.accent
+                            )
+                            lines.forEach { line ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = Catalog.formatTime(line.at.toInt()),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = visuals.mutedForeground
+                                    )
+                                    Text(
+                                        text = line.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = visuals.foreground
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    !state.liveLyricsResult?.plain.isNullOrBlank() -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Letra disponible (sin sincronización) · LRCLIB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = visuals.mutedForeground
+                            )
+                            Text(
+                                text = state.liveLyricsResult?.plain.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = visuals.foreground
+                            )
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = "No se encontraron letras para esta canción en LRCLIB.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = visuals.mutedForeground,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    }
+                }
+                Button(
+                    onClick = onCloseLiveLyricsBubble,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("Cerrar")
+                }
+            }
+        }
+    }
+
+    // Official Update Available Push Bubble (Illustration + Info + Instalar ahora / Más tarde + real download bar + Cancelar)
+    val updateManifest = state.availableUpdate
+    if (state.showUpdateDialog && updateManifest != null) {
+        GlassBubbleDialog(
+            onDismissRequest = {
+                if (state.updateDownloading) onCancelUpdateDownload()
+                else onDismissUpdateLater(updateManifest.version)
+            }
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp)
+                    .testTag("update_available_bubble")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(visuals.surfaceElevated)
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ACTUALIZACIÓN DISPONIBLE",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            ),
+                            color = visuals.foreground
+                        )
+                        Text(
+                            text = "v${updateManifest.version} · ${updateManifest.sizeLabel}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                }
+
+                // What's New Liquid Glass illustration
+                Image(
+                    painter = painterResource(id = R.drawable.img_update_banner),
+                    contentDescription = "Novedades de ESSNT MUSIC",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(0.7.dp, visuals.border, RoundedCornerShape(20.dp))
+                )
+
+                // Release Info / Changelog
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(visuals.surfaceElevated)
+                        .padding(14.dp)
+                ) {
+                    Text(
+                        text = updateManifest.summary,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = visuals.foreground
+                    )
+                    updateManifest.changelog.forEach { note ->
+                        Text(
+                            text = "• $note",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                }
+
+                // Real download progress bar OR Error banner
+                if (state.updateDownloading) {
+                    val prog = state.updateProgress
+                    val pct = (prog.fraction * 100f).toInt().coerceIn(0, 100)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (prog.totalBytes > 0L) "Descargando… $pct%" else "Descargando paquete…",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = buildString {
+                                    append(UpdaterApi.formatBytes(prog.downloadedBytes))
+                                    if (prog.totalBytes > 0L) {
+                                        append(" / ")
+                                        append(UpdaterApi.formatBytes(prog.totalBytes))
+                                    }
+                                    if (prog.speedBytesPerSec > 0L) {
+                                        append(" · ")
+                                        append(UpdaterApi.formatBytes(prog.speedBytesPerSec))
+                                        append("/s")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                        // Thumb-less capsule progress bar matching Apple Music style
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(visuals.border)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(prog.fraction.coerceIn(0.03f, 1f))
+                                    .height(8.dp)
+                                    .clip(CircleShape)
+                                    .background(visuals.foreground)
+                            )
+                        }
+                        Button(
+                            onClick = onCancelUpdateDownload,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = visuals.surfaceElevated,
+                                contentColor = visuals.foreground
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("update_cancel_button")
+                        ) {
+                            Text("Cancelar", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        }
+                    }
+                } else {
+                    state.updateDownloadError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.destructive,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = { onDismissUpdateLater(updateManifest.version) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = visuals.surfaceElevated,
+                                contentColor = visuals.foreground
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("update_later_button")
+                        ) {
+                            Text("Más tarde", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Button(
+                            onClick = onInstallUpdate,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = visuals.foreground,
+                                contentColor = visuals.background
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("update_install_button")
+                        ) {
+                            Text("Instalar ahora", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Google OAuth 2.0 YouTube Account Connect Push Bubble
+    if (state.showYouTubeAuthBubble) {
+        var tokenOrCode by remember { mutableStateOf("") }
+        GlassBubbleDialog(onDismissRequest = onCloseYouTubeAuthBubble) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .testTag("youtube_oauth_bubble")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(visuals.surfaceElevated)
+                    ) {
+                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(22.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.isYouTubeConnected) "Cuenta de YouTube conectada" else "Conectar cuenta de YouTube",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = visuals.foreground
+                        )
+                        Text(
+                            text = "Google OAuth · permiso youtube.force-ssl",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                }
+
+                if (state.isYouTubeConnected) {
+                    Text(
+                        text = "Sesión activa como ${state.ytProfile?.title ?: "tu cuenta de Google"}. Tus playlists reales (${state.ytUserPlaylists.size}) están sincronizadas en Inicio y Biblioteca.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = visuals.mutedForeground
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                onDisconnectYouTube()
+                                onCloseYouTubeAuthBubble()
+                            },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.surfaceElevated, contentColor = visuals.foreground),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Desconectar") }
+                        Button(
+                            onClick = onCloseYouTubeAuthBubble,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Listo") }
+                    }
+                } else {
+                    Text(
+                        text = "Inicia sesión con Google para ver tus playlists de YouTube, tus videos con Me gusta y guardar canciones directamente en tus listas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = visuals.mutedForeground
+                    )
+
+                    Button(
+                        onClick = {
+                            val url = onGetYouTubeOAuthUrl()
+                            val launched = runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }.isSuccess
+                            if (!launched) {
+                                onToast("No se pudo abrir el navegador")
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("youtube_oauth_open_browser")
+                    ) {
+                        Text("Abrir Google OAuth", style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    HorizontalDivider(color = visuals.border, thickness = 0.6.dp)
+                    Text(
+                        text = "¿Prefieres pegar un token o código de autorización?",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = visuals.mutedForeground
+                    )
+                    OutlinedTextField(
+                        value = tokenOrCode,
+                        onValueChange = { tokenOrCode = it },
+                        placeholder = { Text("ya29… o código 4/0A…") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("youtube_oauth_input")
+                    )
+
+                    state.ytAccountError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
+                    }
+
+                    if (state.ytAccountLoading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            Text("Verificando con Google…", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onCloseYouTubeAuthBubble,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.surfaceElevated, contentColor = visuals.foreground),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) { Text("Cerrar") }
+                        Button(
+                            onClick = { onConnectYouTubeWithInput(tokenOrCode) },
+                            enabled = !state.ytAccountLoading && tokenOrCode.isNotBlank(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("youtube_oauth_submit")
+                        ) { Text("Conectar") }
+                    }
+                }
+            }
+        }
+    }
+
+    // Add YouTube Video to User's Connected YouTube Playlist Push Bubble
+    val ytPickerTrack = state.pickerYouTubeTrack
+    if (ytPickerTrack != null) {
+        GlassBubbleDialog(onDismissRequest = onCloseYouTubePlaylistPicker) {
+            Column(modifier = Modifier.padding(vertical = 16.dp)) {
+                Text(
+                    text = "Guardar en playlist de YouTube",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = visuals.foreground,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = ytPickerTrack.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = visuals.mutedForeground,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                if (state.ytUserPlaylists.isEmpty()) {
+                    Text(
+                        text = if (state.isYouTubeConnected) "No encontramos playlists en tu cuenta." else "Conecta tu cuenta de YouTube primero.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = visuals.mutedForeground,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                    )
+                } else {
+                    state.ytUserPlaylists.forEach { pl ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onAddVideoToYouTubePlaylist(pl, ytPickerTrack) }
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            RemoteCoverImage(url = pl.thumbnailUrl, size = 46.dp, radius = 10.dp, contentDescription = pl.title)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pl.title, style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
+                                Text("${pl.itemCount} videos", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                            }
+                            Icon(Icons.Rounded.Add, contentDescription = "Añadir", tint = visuals.foreground)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IntegrationRow(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    status: String,
+    active: Boolean,
+    onClick: (() -> Unit)? = null
+) {
+    val visuals = LocalEssntVisuals.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = if (active) visuals.foreground else visuals.mutedForeground, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = visuals.foreground)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (active) visuals.foreground else visuals.background)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (active) visuals.background else visuals.mutedForeground
+            )
         }
     }
 }

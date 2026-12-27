@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Image
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,11 +21,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,9 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -43,69 +50,45 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Catalog
 import com.example.data.EssntUiState
-import com.example.data.Track
-import com.example.ui.components.AlbumTile
+import com.example.data.YouTubeApi
+import com.example.data.YouTubePlaylist
+import com.example.data.YouTubeTrack
 import com.example.ui.components.CoverImage
 import com.example.ui.components.EmptyState
 import com.example.ui.components.EssntLogo
-import com.example.ui.components.MosaicCover
-import com.example.ui.components.PlaylistTile
+import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
 import com.example.ui.components.TrackRow
+import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
-
-private data class HeroPick(
-    val key: String,
-    val eyebrow: String,
-    val title: String,
-    val meta: String,
-    val coverRes: Int?,
-    val mosaicTracks: List<Track>?,
-    val onClick: () -> Unit
-)
 
 @Composable
 fun HomeScreen(
     state: EssntUiState,
     bottomPadding: Dp,
-    onOpenAlbum: (String) -> Unit,
-    onOpenPlaylist: (String) -> Unit,
-    onOpenArtist: (String) -> Unit,
     onOpenHistory: () -> Unit,
     onOpenReplay: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenExplore: () -> Unit,
     onOpenPlayer: () -> Unit,
     onPlayTracks: (List<String>, Int, String) -> Unit,
-    onStartRadio: (String) -> Unit,
-    onOpenTrackMenu: (String) -> Unit
+    onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
+    onOpenYouTubePlaylist: (YouTubePlaylist) -> Unit,
+    onConnectYouTube: () -> Unit,
+    onRetryHomeCharts: () -> Unit,
+    onOpenTrackMenu: (String) -> Unit,
+    onFetchLyricsForYouTube: (String, String) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
-    val recent = state.history.take(4).mapNotNull { Catalog.getTrack(it.id, state.localTracks) }
-    val heard = state.history.map { it.id }.toSet()
-    val discover = Catalog.tracks.filter { it.id !in heard }.take(8).ifEmpty { Catalog.tracks.take(8) }
-    val releases = Catalog.albums.filter { it.year == 2026 }
-    val becauseArtist = Catalog.getArtist(state.followed.firstOrNull())
-    val firstPlaylist = state.playlists.firstOrNull()
+    val context = LocalContext.current
     val showReplayChip = state.getSettingBool("apariencia", "mostrarReplay")
-
-    val picks = buildList {
-        Catalog.getAlbum("neon")?.let { a ->
-            add(HeroPick("neon", "Nuevo de KAIRO", a.title, "Sencillo · 2026", a.coverRes, null) { onOpenAlbum(a.id) })
-        }
-        firstPlaylist?.let { pl ->
-            val plTracks = pl.trackIds.mapNotNull { Catalog.getTrack(it, state.localTracks) }
-            add(HeroPick(pl.id, "Hecho para ti", pl.title, "${pl.trackIds.size} pistas", null, plTracks) { onOpenPlaylist(pl.id) })
-        }
-        Catalog.getAlbum("vidrio")?.let { a ->
-            add(HeroPick("vidrio", "Sigues a NOVA K", a.title, "Álbum · 2026", a.coverRes, null) { onOpenAlbum(a.id) })
-        }
-        Catalog.getAlbum("rojo")?.let { a ->
-            add(HeroPick("rojo", "Para esta noche", a.title, "EP · 2026", a.coverRes, null) { onOpenAlbum(a.id) })
-        }
-    }
+    val heroCharts = state.homeCharts.take(6)
+    val discoverCharts = state.homeCharts.drop(6).ifEmpty { state.homeCharts }
+    val recentYt = state.ytHistory.take(5)
+    val recentLocal = state.history.take(3).mapNotNull { Catalog.getTrack(it.id, state.localTracks) }
 
     LazyColumn(
         modifier = Modifier
@@ -161,84 +144,163 @@ fun HomeScreen(
                         .testTag("home_profile_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    CoverImage(resId = Catalog.avatarRes, size = 40.dp, radius = 20.dp, contentDescription = "Tu perfil")
+                    if (state.ytProfile?.avatarUrl != null) {
+                        RemoteCoverImage(
+                            url = state.ytProfile.avatarUrl,
+                            size = 40.dp,
+                            radius = 20.dp,
+                            contentDescription = "Tu perfil"
+                        )
+                    } else {
+                        CoverImage(resId = Catalog.avatarRes, size = 40.dp, radius = 20.dp, contentDescription = "Tu perfil")
+                    }
                 }
             }
         }
 
-        // Top Picks for You Carousel
+        // Top Picks Hero Carousel — 100% Real Licensed Music from YouTube Music Charts
         item {
-            SectionTitle(title = "Top Picks para ti")
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                items(picks, key = { it.key }) { pick ->
+            SectionTitle(
+                title = "Top Picks para ti",
+                action = if (state.homeCharts.isNotEmpty()) "Actualizar" else null,
+                onAction = onRetryHomeCharts
+            )
+            when {
+                state.homeChartsLoading && heroCharts.isEmpty() -> {
                     Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .width(248.dp)
-                            .height(324.dp)
-                            .clip(RoundedCornerShape(visuals.cardRadius.dp))
-                            .background(OnArt.deep)
-                            .clickable(onClick = pick.onClick)
-                            .testTag("home_pick_${pick.key}")
+                            .fillMaxWidth()
+                            .height(220.dp)
                     ) {
-                        if (pick.coverRes != null) {
-                            Image(
-                                painter = painterResource(id = pick.coverRes),
-                                contentDescription = pick.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else if (pick.mosaicTracks != null) {
-                            MosaicCover(
-                                tracks = pick.mosaicTracks,
-                                modifier = Modifier.fillMaxSize(),
-                                radius = 0.dp
-                            )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                            Text("Cargando éxitos licenciados de YouTube…", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                         }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(170.dp)
-                                .align(Alignment.BottomCenter)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, Color(0xEC060607))
-                                    )
+                    }
+                }
+                heroCharts.isNotEmpty() -> {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        itemsIndexed(heroCharts, key = { _, t -> t.videoId }) { idx, yt ->
+                            Box(
+                                modifier = Modifier
+                                    .width(248.dp)
+                                    .height(324.dp)
+                                    .clip(RoundedCornerShape(visuals.cardRadius.dp))
+                                    .background(OnArt.deep)
+                                    .clickable {
+                                        onPlayYouTubeQueue(state.homeCharts, idx, "Top Picks · YouTube")
+                                    }
+                                    .testTag("home_pick_${yt.videoId}")
+                            ) {
+                                RemoteCoverImage(
+                                    url = yt.thumbnailUrl,
+                                    highResVideoId = yt.videoId,
+                                    radius = 0.dp,
+                                    contentDescription = yt.title,
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(176.dp)
+                                        .align(Alignment.BottomCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, Color(0xEC060607))
+                                            )
+                                        )
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(14.dp)
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.42f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Reproducir ${yt.title}",
+                                        tint = OnArt.fg,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "YOUTUBE · ÉXITO #${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
+                                        color = OnArt.dim
+                                    )
+                                    Text(
+                                        text = yt.title,
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = OnArt.fg,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = yt.channelTitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = OnArt.dim,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .clip(RoundedCornerShape(visuals.cardRadius.dp))
+                            .background(visuals.surface)
+                            .border(0.7.dp, visuals.border, RoundedCornerShape(visuals.cardRadius.dp))
+                            .padding(18.dp)
+                    ) {
+                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(28.dp))
+                        Text(
+                            text = if (YouTubeApi.isConfigured) "No se pudieron cargar los éxitos" else "Configura YOUTUBE_API_KEY en Secrets",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = visuals.foreground
                         )
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Text(
+                            text = state.homeChartsError ?: "Conecta YouTube Data API v3 para llenar el inicio con música real y licenciada.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                        Button(
+                            onClick = onRetryHomeCharts,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                            modifier = Modifier.height(48.dp)
                         ) {
-                            Text(
-                                text = pick.eyebrow.uppercase(),
-                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
-                                color = OnArt.dim
-                            )
-                            Text(
-                                text = pick.title,
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = OnArt.fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = pick.meta,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OnArt.dim
-                            )
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Reintentar")
                         }
                     }
                 }
             }
         }
 
-        // Continuar escuchando card (if active session exists)
-        state.currentTrack?.let { current ->
+        // Continuar escuchando (Active YouTube or Local session)
+        val activeYt = state.activeYouTubeTrack
+        val activeLocal = if (state.isPureYouTubeSession) null else state.currentTrack
+        if (activeYt != null && state.isPureYouTubeSession) {
             item {
                 SectionTitle(title = "Continuar escuchando")
                 Row(
@@ -251,75 +313,137 @@ fun HomeScreen(
                         .clickable(onClick = onOpenPlayer)
                         .padding(14.dp)
                 ) {
-                    CoverImage(resId = Catalog.coverResOf(current), size = 58.dp, radius = 12.dp)
+                    RemoteCoverImage(url = activeYt.thumbnailUrl, highResVideoId = activeYt.videoId, size = 58.dp, radius = 12.dp, contentDescription = activeYt.title)
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = current.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = visuals.foreground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${Catalog.artistNames(current)} · ${Catalog.formatTime(state.position)} / ${Catalog.formatTime(current.duration)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = visuals.mutedForeground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(visuals.border)
-                        ) {
-                            val ratio = if (current.duration > 0) (state.position.toFloat() / current.duration).coerceIn(0f, 1f) else 0f
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(ratio)
-                                    .height(3.dp)
-                                    .clip(CircleShape)
-                                    .background(visuals.accent)
-                            )
-                        }
+                        Text(activeYt.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${activeYt.channelTitle} · YouTube Oficial", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(visuals.foreground)
+                        modifier = Modifier.size(44.dp).clip(CircleShape).background(visuals.foreground)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Continuar",
-                            tint = visuals.background,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Abrir reproductor", tint = visuals.background, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+        } else if (activeLocal != null) {
+            item {
+                SectionTitle(title = "Continuar escuchando")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clip(RoundedCornerShape(visuals.cardRadius.dp))
+                        .background(visuals.surface)
+                        .clickable(onClick = onOpenPlayer)
+                        .padding(14.dp)
+                ) {
+                    CoverImage(resId = Catalog.coverResOf(activeLocal), size = 58.dp, radius = 12.dp)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(activeLocal.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${Catalog.artistNames(activeLocal)} · ${Catalog.formatTime(state.position)} / ${Catalog.formatTime(activeLocal.duration)}", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(44.dp).clip(CircleShape).background(visuals.foreground)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Continuar", tint = visuals.background, modifier = Modifier.size(22.dp))
                     }
                 }
             }
         }
 
-        // Recientes
+        // User's real YouTube playlists shelf (or Connect YouTube CTA card)
+        if (state.isYouTubeConnected && state.ytUserPlaylists.isNotEmpty()) {
+            item {
+                SectionTitle(title = "Tus playlists de YouTube")
+                ShelfRow(items = state.ytUserPlaylists) { pl ->
+                    Column(
+                        modifier = Modifier
+                            .width(154.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onOpenYouTubePlaylist(pl) }
+                    ) {
+                        RemoteCoverImage(url = pl.thumbnailUrl, size = 154.dp, radius = 16.dp, contentDescription = pl.title)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(pl.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${pl.itemCount} videos", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground, maxLines = 1)
+                    }
+                }
+            }
+        } else if (!state.isYouTubeConnected) {
+            item {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clip(RoundedCornerShape(visuals.cardRadius.dp))
+                        .background(visuals.surface)
+                        .border(0.7.dp, visuals.border, RoundedCornerShape(visuals.cardRadius.dp))
+                        .clickable(onClick = onConnectYouTube)
+                        .padding(16.dp)
+                        .testTag("home_connect_youtube_card")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(44.dp).clip(CircleShape).background(visuals.surfaceElevated)
+                    ) {
+                        Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Conecta tu cuenta de YouTube", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = visuals.foreground)
+                        Text("Importa tus playlists y favoritos con Google OAuth.", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(visuals.foreground)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text("Conectar", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.background)
+                    }
+                }
+            }
+        }
+
+        // Recientes (real YouTube history + local files)
         item {
             SectionTitle(
                 title = "Recientes",
-                action = if (recent.isNotEmpty()) "Historial" else null,
+                action = if (recentYt.isNotEmpty() || recentLocal.isNotEmpty()) "Historial" else null,
                 onAction = onOpenHistory
             )
         }
-        if (recent.isNotEmpty()) {
-            items(recent.size) { i ->
-                val track = recent[i]
+        if (recentYt.isNotEmpty() || recentLocal.isNotEmpty()) {
+            itemsIndexed(recentYt, key = { _, t -> "hist-yt-${t.videoId}" }) { i, yt ->
+                YouTubeTrackRow(
+                    track = yt,
+                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                    onClick = { onPlayYouTubeQueue(recentYt, i, "Recientes") },
+                    onLyrics = {
+                        val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                        onFetchLyricsForYouTube(title, artist)
+                    },
+                    onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
+                    onOpenExternal = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                    }
+                )
+            }
+            itemsIndexed(recentLocal, key = { _, t -> "hist-local-${t.id}" }) { i, track ->
                 TrackRow(
                     track = track,
-                    isCurrent = state.currentTrackId == track.id,
-                    onClick = { onPlayTracks(recent.map { it.id }, i, "Recientes") },
+                    isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
+                    onClick = { onPlayTracks(recentLocal.map { it.id }, i, "Recientes") },
                     onMore = { onOpenTrackMenu(track.id) }
                 )
             }
@@ -328,86 +452,40 @@ fun HomeScreen(
                 EmptyState(
                     icon = Icons.Rounded.AccessTime,
                     title = "Aún no escuchaste nada",
-                    body = "Lo que reproduzcas aparecerá aquí para volver rápido.",
+                    body = "Toca cualquier éxito de arriba o busca una canción para reproducirla en vivo.",
                     actionLabel = "Explorar música",
                     onAction = onOpenExplore
                 )
             }
         }
 
-        // Descubrimiento diario
-        item {
-            SectionTitle(title = "Descubrimiento diario")
-            ShelfRow(items = discover) { track ->
-                Column(
-                    modifier = Modifier
-                        .width(154.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onStartRadio(track.id) }
-                ) {
-                    CoverImage(resId = Catalog.coverResOf(track), size = 154.dp, radius = 16.dp)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = visuals.foreground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = Catalog.artistNames(track),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = visuals.mutedForeground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Lanzamientos recientes
-        item {
-            SectionTitle(title = "Lanzamientos recientes")
-            ShelfRow(items = releases) { album ->
-                AlbumTile(album = album, onClick = { onOpenAlbum(album.id) })
-            }
-        }
-
-        // Playlists destacadas
-        item {
-            SectionTitle(title = "Playlists destacadas")
-            ShelfRow(items = Catalog.editorial) { pl ->
-                PlaylistTile(playlist = pl, localTracks = state.localTracks, onClick = { onOpenPlaylist(pl.id) })
-            }
-        }
-
-        // Porque sigues a...
-        if (becauseArtist != null) {
-            val artistSongs = Catalog.artistTracks(becauseArtist.id).take(3)
+        // Tendencias y descubrimientos reales de YouTube
+        if (discoverCharts.isNotEmpty()) {
             item {
-                SectionTitle(
-                    title = "Porque sigues a ${becauseArtist.name}",
-                    action = "Ver artista",
-                    onAction = { onOpenArtist(becauseArtist.id) }
-                )
-            }
-            items(artistSongs.size) { i ->
-                val track = artistSongs[i]
-                TrackRow(
-                    track = track,
-                    isCurrent = state.currentTrackId == track.id,
-                    onClick = { onPlayTracks(artistSongs.map { it.id }, i, becauseArtist.name) },
-                    onMore = { onOpenTrackMenu(track.id) }
-                )
+                SectionTitle(title = "Descubrimiento diario")
+                ShelfRow(items = discoverCharts) { yt ->
+                    val idx = state.homeCharts.indexOfFirst { it.videoId == yt.videoId }.coerceAtLeast(0)
+                    Column(
+                        modifier = Modifier
+                            .width(154.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onPlayYouTubeQueue(state.homeCharts, idx, "Descubrimiento diario") }
+                    ) {
+                        RemoteCoverImage(url = yt.thumbnailUrl, highResVideoId = yt.videoId, size = 154.dp, radius = 16.dp, contentDescription = yt.title)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(yt.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(yt.channelTitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
 
         item {
             Text(
-                text = "Catálogo de muestra sin audio licenciado. Puedes importar tu propia música en Biblioteca → Música local y consultar letras reales vía LRCLIB.",
+                text = "Reproducción real mediante el reproductor oficial embebido de YouTube y letras sincronizadas vía LRCLIB. No se incluyen canciones de prueba.",
                 style = MaterialTheme.typography.bodySmall,
                 color = visuals.mutedForeground,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp)
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp)
             )
         }
     }
