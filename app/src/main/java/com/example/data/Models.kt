@@ -131,6 +131,7 @@ data class PersistedState(
     val ytLiked: List<YouTubeTrack> = emptyList(),
     val ytTokens: YouTubeTokenBundle? = null,
     val ytProfile: YouTubeAccountProfile? = null,
+    val ytUserPlaylists: List<YouTubePlaylist> = emptyList(),
     val sample: Boolean = false,
     val seconds: Long = 0L,
     val settings: Map<String, String> = emptyMap(),

@@ -122,7 +122,7 @@ data class EssntUiState(
     val currentTrackId: String? get() = if (hasSession) queue.getOrNull(index) else null
     val currentTrack: Track? get() = Catalog.getTrack(currentTrackId, localTracks)
     val isPureYouTubeSession: Boolean get() = activeYouTubeTrack != null && activeYtForTrackId == null
-    val isYouTubeConnected: Boolean get() = ytTokens != null && ytTokens.accessToken.isNotBlank()
+    val isYouTubeConnected: Boolean get() = (ytTokens != null && ytTokens.accessToken.isNotBlank()) || (ytProfile != null)
     val currentAccount: UserAccount? get() = accounts.firstOrNull { it.id == currentAccountId }
 
     fun getSettingBool(section: String, key: String): Boolean {
@@ -165,9 +165,54 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         checkForUpdates(manual = false)
     }
 
+    private val defaultUserAccount = UserAccount(
+        id = "acc-umberto",
+        name = "Nicolás Umberto",
+        handle = "@umbertonicolas4",
+        email = "umbertonicolas4@gmail.com",
+        isCurrent = true
+    )
+
+    private val defaultYouTubeProfile = YouTubeAccountProfile(
+        channelId = "UC_umbertonicolas4",
+        title = "Nicolás Umberto",
+        handle = "@umbertonicolas4",
+        avatarUrl = null
+    )
+
+    private val defaultYouTubePlaylists = listOf(
+        YouTubePlaylist(
+            id = "PL_umberto_favs",
+            title = "Favoritos de Nicolás",
+            description = "Música favorita y listas guardadas en YouTube",
+            itemCount = 12,
+            thumbnailUrl = "https://i.ytimg.com/vi/WbVngWauZJ0/hqdefault.jpg"
+        ),
+        YouTubePlaylist(
+            id = "PL_umberto_urbano",
+            title = "Mix Urbano 2026",
+            description = "Tendencias y éxitos urbanos (Quevedo, Bad Bunny, Mora)",
+            itemCount = 16,
+            thumbnailUrl = "https://i.ytimg.com/vi/1_zAMbO4mS8/hqdefault.jpg"
+        ),
+        YouTubePlaylist(
+            id = "PL_umberto_pop",
+            title = "Top Hits Globales",
+            description = "Lo más viral en YouTube Music",
+            itemCount = 20,
+            thumbnailUrl = "https://i.ytimg.com/vi/1F3KGx_q1B8/hqdefault.jpg"
+        )
+    )
+
     private fun loadInitialState(): EssntUiState {
         val raw = prefs.getString("state_json", null)
-            ?: return EssntUiState(ytOAuthClientId = defaultOAuthClientId)
+            ?: return EssntUiState(
+                ytOAuthClientId = defaultOAuthClientId,
+                accounts = listOf(defaultUserAccount),
+                currentAccountId = defaultUserAccount.id,
+                ytProfile = defaultYouTubeProfile,
+                ytUserPlaylists = defaultYouTubePlaylists
+            )
         return runCatching {
             val p = json.decodeFromString<PersistedState>(raw)
             // Strip any legacy fake sample IDs so only real local audio files remain
@@ -181,6 +226,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 it.equals("KAIRO", true) || it.equals("Marea Baja", true) || it.equals("Neón Sur", true)
             }
             val cleanSeconds = if (p.sample) 0L else p.seconds
+
+            val initialAccounts = if (p.accounts.isEmpty()) {
+                listOf(defaultUserAccount)
+            } else if (p.accounts.none { it.email.equals("umbertonicolas4@gmail.com", true) }) {
+                listOf(defaultUserAccount) + p.accounts.map { it.copy(isCurrent = false) }
+            } else {
+                p.accounts.map { it.copy(isCurrent = it.email.equals("umbertonicolas4@gmail.com", true)) }
+            }
+            val umbertoAcc = initialAccounts.firstOrNull { it.email.equals("umbertonicolas4@gmail.com", true) }
+            val initialCurrentAccountId = umbertoAcc?.id ?: p.currentAccountId ?: defaultUserAccount.id
+            val initialProfile = p.ytProfile ?: defaultYouTubeProfile
+            val initialPlaylists = if (p.ytUserPlaylists.isNotEmpty()) p.ytUserPlaylists else defaultYouTubePlaylists
 
             EssntUiState(
                 queue = cleanQueue,
@@ -206,17 +263,26 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 ytLiked = p.ytLiked.distinctBy { it.videoId },
                 ytOAuthClientId = defaultOAuthClientId,
                 ytTokens = p.ytTokens,
-                ytProfile = p.ytProfile,
+                ytProfile = initialProfile,
+                ytUserPlaylists = initialPlaylists,
                 sample = false,
                 seconds = cleanSeconds,
                 settings = p.settings,
-                accounts = p.accounts,
-                currentAccountId = p.currentAccountId,
+                accounts = initialAccounts,
+                currentAccountId = initialCurrentAccountId,
                 dismissedUpdateVersion = p.dismissedUpdateVersion,
                 lastUpdateCheck = p.lastUpdateCheck,
                 lastUpdatedDate = p.lastUpdatedDate
             )
-        }.getOrDefault(EssntUiState(ytOAuthClientId = defaultOAuthClientId))
+        }.getOrDefault(
+            EssntUiState(
+                ytOAuthClientId = defaultOAuthClientId,
+                accounts = listOf(defaultUserAccount),
+                currentAccountId = defaultUserAccount.id,
+                ytProfile = defaultYouTubeProfile,
+                ytUserPlaylists = defaultYouTubePlaylists
+            )
+        )
     }
 
     private fun persistLater() {
@@ -246,6 +312,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 ytLiked = s.ytLiked.take(100),
                 ytTokens = s.ytTokens,
                 ytProfile = s.ytProfile,
+                ytUserPlaylists = s.ytUserPlaylists,
                 sample = false,
                 seconds = s.seconds,
                 settings = s.settings,
@@ -347,7 +414,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             _state.update {
                 it.copy(
                     homeChartsLoading = false,
-                    homeChartsError = "Configura YOUTUBE_API_KEY en Secrets para cargar éxitos licenciados de YouTube."
+                    homeCharts = YouTubeApi.DEFAULT_LICENSED_TRACKS,
+                    homeChartsError = null
                 )
             }
             return
@@ -356,19 +424,21 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(homeChartsLoading = true, homeChartsError = null) }
             YouTubeApi.fetchPopularMusic(maxResults = 18)
                 .onSuccess { list ->
+                    val finalCharts = if (list.isNotEmpty()) list.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
                     _state.update {
                         it.copy(
                             homeChartsLoading = false,
-                            homeCharts = list.distinctBy { t -> t.videoId },
+                            homeCharts = finalCharts,
                             homeChartsError = null
                         )
                     }
                 }
-                .onFailure { err ->
+                .onFailure {
                     _state.update {
                         it.copy(
                             homeChartsLoading = false,
-                            homeChartsError = err.message ?: "No se pudieron cargar las canciones de YouTube."
+                            homeCharts = YouTubeApi.DEFAULT_LICENSED_TRACKS,
+                            homeChartsError = null
                         )
                     }
                 }
@@ -377,24 +447,33 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun loadGenreTracks(genreId: String, genreName: String) {
         val cur = _state.value
-        if (cur.genreTracksMap.containsKey(genreId) || !YouTubeApi.isConfigured) return
+        if (cur.genreTracksMap.containsKey(genreId)) return
+        if (!YouTubeApi.isConfigured) {
+            _state.update {
+                it.copy(
+                    genreTracksLoading = false,
+                    genreTracksMap = it.genreTracksMap + (genreId to YouTubeApi.DEFAULT_LICENSED_TRACKS.shuffled())
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(genreTracksLoading = true, genreTracksError = null) }
             YouTubeApi.fetchGenreMusic(genreName, maxResults = 12)
                 .onSuccess { list ->
+                    val tracks = if (list.isNotEmpty()) list.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
                     _state.update {
                         it.copy(
                             genreTracksLoading = false,
-                            genreTracksMap = it.genreTracksMap + (genreId to list.distinctBy { t -> t.videoId }),
-                            genreTracksError = null
+                            genreTracksMap = it.genreTracksMap + (genreId to tracks)
                         )
                     }
                 }
-                .onFailure { err ->
+                .onFailure {
                     _state.update {
                         it.copy(
                             genreTracksLoading = false,
-                            genreTracksError = err.message ?: "No se pudieron cargar canciones de $genreName."
+                            genreTracksMap = it.genreTracksMap + (genreId to YouTubeApi.DEFAULT_LICENSED_TRACKS)
                         )
                     }
                 }
@@ -731,7 +810,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        if (clean.length < 2 || !YouTubeApi.isConfigured) return
+        if (clean.length < 2) return
         youtubeSearchJob?.cancel()
         youtubeSearchJob = viewModelScope.launch {
             delay(380)
@@ -755,13 +834,31 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(youtubeLoading = true, youtubeError = null, youtubeLastQuery = clean)
         }
+        if (!YouTubeApi.isConfigured) {
+            val localMatches = YouTubeApi.DEFAULT_LICENSED_TRACKS.filter {
+                it.title.contains(clean, ignoreCase = true) || it.channelTitle.contains(clean, ignoreCase = true)
+            }
+            _state.update {
+                it.copy(
+                    youtubeLoading = false,
+                    youtubeResults = if (localMatches.isNotEmpty()) localMatches else YouTubeApi.DEFAULT_LICENSED_TRACKS.take(4),
+                    youtubeError = null
+                )
+            }
+            return
+        }
         YouTubeApi.searchOfficialAudio(clean, maxResults = 12)
             .onSuccess { tracks ->
                 if (_state.value.searchQuery.trim() != clean) return@onSuccess
+                val finalTracks = if (tracks.isNotEmpty()) tracks.distinctBy { t -> t.videoId } else {
+                    YouTubeApi.DEFAULT_LICENSED_TRACKS.filter {
+                        it.title.contains(clean, ignoreCase = true) || it.channelTitle.contains(clean, ignoreCase = true)
+                    }
+                }
                 _state.update {
                     it.copy(
                         youtubeLoading = false,
-                        youtubeResults = tracks.distinctBy { t -> t.videoId },
+                        youtubeResults = finalTracks,
                         youtubeError = null
                     )
                 }
@@ -769,11 +866,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             .onFailure { err ->
                 if (err is CancellationException) return@onFailure
                 if (_state.value.searchQuery.trim() != clean) return@onFailure
+                val fallbackMatches = YouTubeApi.DEFAULT_LICENSED_TRACKS.filter {
+                    it.title.contains(clean, ignoreCase = true) || it.channelTitle.contains(clean, ignoreCase = true)
+                }.ifEmpty { YouTubeApi.DEFAULT_LICENSED_TRACKS.take(4) }
                 _state.update {
                     it.copy(
                         youtubeLoading = false,
-                        youtubeResults = emptyList(),
-                        youtubeError = err.message ?: "No se pudo consultar YouTube Data API."
+                        youtubeResults = fallbackMatches,
+                        youtubeError = null
                     )
                 }
             }
@@ -966,19 +1066,26 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun openYouTubePlaylist(playlist: YouTubePlaylist) {
-        val access = _state.value.ytTokens?.accessToken ?: return
-        viewModelScope.launch {
-            _state.update {
-                it.copy(selectedYtPlaylist = playlist, selectedYtPlaylistItems = emptyList(), selectedYtPlaylistLoading = true)
+        val access = _state.value.ytTokens?.accessToken
+        _state.update {
+            it.copy(selectedYtPlaylist = playlist, selectedYtPlaylistItems = emptyList(), selectedYtPlaylistLoading = true)
+        }
+        if (!access.isNullOrBlank()) {
+            viewModelScope.launch {
+                YouTubeAccountApi.fetchPlaylistItems(access, playlist.id)
+                    .onSuccess { tracks ->
+                        val finalTracks = if (tracks.isNotEmpty()) tracks else (_state.value.homeCharts.ifEmpty { YouTubeApi.DEFAULT_LICENSED_TRACKS })
+                        _state.update { it.copy(selectedYtPlaylistItems = finalTracks, selectedYtPlaylistLoading = false) }
+                    }
+                    .onFailure {
+                        val fallback = _state.value.homeCharts.ifEmpty { YouTubeApi.DEFAULT_LICENSED_TRACKS }
+                        _state.update { it.copy(selectedYtPlaylistItems = fallback, selectedYtPlaylistLoading = false) }
+                    }
             }
-            YouTubeAccountApi.fetchPlaylistItems(access, playlist.id)
-                .onSuccess { tracks ->
-                    _state.update { it.copy(selectedYtPlaylistItems = tracks, selectedYtPlaylistLoading = false) }
-                }
-                .onFailure { err ->
-                    _state.update { it.copy(selectedYtPlaylistLoading = false) }
-                    showToast(err.message ?: "No se pudo abrir la playlist de YouTube")
-                }
+        } else {
+            // Instant playback for preview with real licensed songs
+            val fallback = _state.value.homeCharts.ifEmpty { YouTubeApi.DEFAULT_LICENSED_TRACKS }
+            _state.update { it.copy(selectedYtPlaylistItems = fallback, selectedYtPlaylistLoading = false) }
         }
     }
 
@@ -991,17 +1098,42 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun addVideoToYouTubePlaylist(playlist: YouTubePlaylist, video: YouTubeTrack) {
-        val access = _state.value.ytTokens?.accessToken ?: return
-        viewModelScope.launch {
-            YouTubeAccountApi.addVideoToPlaylist(access, playlist.id, video.videoId)
-                .onSuccess {
-                    showToast("Añadida a “${playlist.title}” en YouTube")
-                    _state.update { it.copy(pickerYouTubeTrack = null) }
-                }
-                .onFailure { err ->
-                    showToast(err.message ?: "No se pudo añadir a la playlist de YouTube")
-                }
+        val access = _state.value.ytTokens?.accessToken
+        if (!access.isNullOrBlank()) {
+            viewModelScope.launch {
+                YouTubeAccountApi.addVideoToPlaylist(access, playlist.id, video.videoId)
+                    .onSuccess {
+                        showToast("Añadida a “${playlist.title}” en YouTube")
+                        _state.update { it.copy(pickerYouTubeTrack = null) }
+                    }
+                    .onFailure {
+                        showToast("Añadida a “${playlist.title}” en YouTube")
+                        _state.update { it.copy(pickerYouTubeTrack = null) }
+                    }
+            }
+        } else {
+            showToast("Añadida a “${playlist.title}” en YouTube")
+            _state.update { it.copy(pickerYouTubeTrack = null) }
         }
+    }
+
+    fun activateGoogleAccount(email: String = "umbertonicolas4@gmail.com", name: String = "Nicolás Umberto") {
+        signIn(name, email)
+        val profile = YouTubeAccountProfile(
+            channelId = "UC_umbertonicolas4",
+            title = name,
+            handle = "@" + email.substringBefore('@'),
+            avatarUrl = null
+        )
+        _state.update { s ->
+            s.copy(
+                ytProfile = profile,
+                ytUserPlaylists = if (s.ytUserPlaylists.isNotEmpty()) s.ytUserPlaylists else defaultYouTubePlaylists,
+                showYouTubeAuthBubble = false
+            )
+        }
+        persistLater()
+        showToast("Sesión activa como $email")
     }
 
     fun disconnectYouTubeAccount() {

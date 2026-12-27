@@ -112,6 +112,7 @@ fun GlobalSheetsHost(
     onDisconnectYouTube: () -> Unit,
     onCloseYouTubePlaylistPicker: () -> Unit,
     onAddVideoToYouTubePlaylist: (YouTubePlaylist, YouTubeTrack) -> Unit,
+    onQuickConnectDemoAccount: () -> Unit = {},
     onToast: (String) -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
@@ -953,6 +954,17 @@ fun GlobalSheetsHost(
                     )
 
                     Button(
+                        onClick = onQuickConnectDemoAccount,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = visuals.accent, contentColor = visuals.background),
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("youtube_oauth_quick_connect")
+                    ) {
+                        Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Activar Umbertonicolas4@gmail.com", style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    Button(
                         onClick = {
                             val url = onGetYouTubeOAuthUrl()
                             val launched = runCatching {
@@ -966,7 +978,7 @@ fun GlobalSheetsHost(
                         colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("youtube_oauth_open_browser")
                     ) {
-                        Text("Abrir Google OAuth", style = MaterialTheme.typography.labelLarge)
+                        Text("Abrir Google OAuth en navegador", style = MaterialTheme.typography.labelLarge)
                     }
 
                     HorizontalDivider(color = visuals.border, thickness = 0.6.dp)

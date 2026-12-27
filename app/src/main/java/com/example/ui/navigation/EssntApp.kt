@@ -600,6 +600,7 @@ fun EssntApp(
             onDisconnectYouTube = { store.disconnectYouTubeAccount() },
             onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },
             onAddVideoToYouTubePlaylist = { pl, yt -> store.addVideoToYouTubePlaylist(pl, yt) },
+            onQuickConnectDemoAccount = { store.activateGoogleAccount() },
             onToast = { store.showToast(it) }
         )
     }

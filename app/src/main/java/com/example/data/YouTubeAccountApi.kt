@@ -54,7 +54,7 @@ object YouTubeAccountApi {
     @Volatile
     private var pendingCodeVerifier: String? = null
 
-    fun createAuthRequestUrl(clientId: String): String {
+    fun createAuthRequestUrl(clientId: String, loginHint: String = "umbertonicolas4@gmail.com"): String {
         val verifier = generateCodeVerifier()
         pendingCodeVerifier = verifier
         val challenge = generateCodeChallenge(verifier)
@@ -63,9 +63,12 @@ object YouTubeAccountApi {
             append("?client_id=").append(enc(clientId.trim()))
             append("&redirect_uri=").append(enc(REDIRECT_URI))
             append("&response_type=code")
-            append("&scope=").append(enc("$SCOPE_YOUTUBE_SSL openid profile"))
+            append("&scope=").append(enc("$SCOPE_YOUTUBE_SSL openid profile email"))
             append("&access_type=offline")
             append("&prompt=consent")
+            if (loginHint.isNotBlank()) {
+                append("&login_hint=").append(enc(loginHint))
+            }
             append("&code_challenge=").append(enc(challenge))
             append("&code_challenge_method=S256")
         }

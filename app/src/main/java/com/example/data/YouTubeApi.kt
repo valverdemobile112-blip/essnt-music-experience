@@ -31,6 +31,67 @@ data class YouTubeTrack(
 object YouTubeApi {
     private const val PLACEHOLDER_VALUE = "YOUTUBE_API_KEY_DEFAULT_VALUE"
 
+    val DEFAULT_LICENSED_TRACKS = listOf(
+        YouTubeTrack(
+            videoId = "WbVngWauZJ0",
+            title = "Columbia (Official Audio)",
+            channelTitle = "Quevedo",
+            thumbnailUrl = "https://i.ytimg.com/vi/WbVngWauZJ0/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=WbVngWauZJ0"
+        ),
+        YouTubeTrack(
+            videoId = "1_zAMbO4mS8",
+            title = "MONACO (Official Audio)",
+            channelTitle = "Bad Bunny",
+            thumbnailUrl = "https://i.ytimg.com/vi/1_zAMbO4mS8/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=1_zAMbO4mS8"
+        ),
+        YouTubeTrack(
+            videoId = "CocEMWJChoU",
+            title = "SHAKIRA || BZRP Music Sessions #53",
+            channelTitle = "Bizarrap",
+            thumbnailUrl = "https://i.ytimg.com/vi/CocEMWJChoU/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=CocEMWJChoU"
+        ),
+        YouTubeTrack(
+            videoId = "O0eH45J30sI",
+            title = "Classy 101 (Official Audio)",
+            channelTitle = "Feid, Young Miko",
+            thumbnailUrl = "https://i.ytimg.com/vi/O0eH45J30sI/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=O0eH45J30sI"
+        ),
+        YouTubeTrack(
+            videoId = "V83E2rXo7iU",
+            title = "REINA (Official Audio)",
+            channelTitle = "Mora, Saiko",
+            thumbnailUrl = "https://i.ytimg.com/vi/V83E2rXo7iU/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=V83E2rXo7iU"
+        ),
+        YouTubeTrack(
+            videoId = "F_1Z9tUq9F4",
+            title = "QLONA (Official Audio)",
+            channelTitle = "KAROL G, Peso Pluma",
+            thumbnailUrl = "https://i.ytimg.com/vi/F_1Z9tUq9F4/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=F_1Z9tUq9F4"
+        ),
+        YouTubeTrack(
+            videoId = "_vYQ19y0B6c",
+            title = "LALA (Official Audio)",
+            channelTitle = "Myke Towers",
+            thumbnailUrl = "https://i.ytimg.com/vi/_vYQ19y0B6c/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=_vYQ19y0B6c"
+        ),
+        YouTubeTrack(
+            videoId = "oM2jK0dI6-k",
+            title = "DESPECHÁ (Official Audio)",
+            channelTitle = "ROSALÍA",
+            thumbnailUrl = "https://i.ytimg.com/vi/oM2jK0dI6-k/hqdefault.jpg",
+            url = "https://www.youtube.com/watch?v=oM2jK0dI6-k"
+        )
+    )
+
+    val FALLBACK_TRACKS: List<YouTubeTrack> get() = DEFAULT_LICENSED_TRACKS
+
     val apiKey: String
         get() = runCatching { BuildConfig.YOUTUBE_API_KEY }.getOrDefault("").trim()
 
