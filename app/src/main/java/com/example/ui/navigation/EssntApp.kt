@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -565,12 +567,22 @@ fun EssntApp(
                     .padding(bottom = if (showBottomBar && showMiniPlayer) 168.dp else if (showBottomBar || showMiniPlayer) 96.dp else 28.dp)
                     .padding(horizontal = 20.dp)
             ) {
-                LiquidGlassSurface(shape = CircleShape, strong = true, elevation = 18.dp) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = visuals.surfaceElevated.copy(alpha = 0.97f),
+                    border = BorderStroke(1.dp, visuals.border),
+                    shadowElevation = 18.dp
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
                     ) {
-                        Text(toast.message, style = MaterialTheme.typography.bodyMedium, color = visuals.foreground)
+                        Text(
+                            text = toast.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = visuals.foreground,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                         if (toast.actionLabel != null && toast.onAction != null) {
                             Spacer(modifier = Modifier.width(14.dp))
                             Text(

@@ -25,6 +25,93 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Prepare signing keystore & Firebase config
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+              echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            elif [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storetype PKCS12 \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            elif [ -f firebase-applet-config.json ]; then
+              python3 - <<'PY'
+          import json, re
+
+          with open("firebase-applet-config.json", "r", encoding="utf-8") as f:
+              fb = json.load(f)
+          with open("app/build.gradle.kts", "r", encoding="utf-8") as f:
+              gradle_txt = f.read()
+
+          m = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle_txt)
+          pkg = m.group(1) if m else "com.aistudio.essntmusic.xqkwmr"
+          sender = fb.get("messagingSenderId", "")
+          project_id = fb.get("projectId", "")
+          storage_bucket = fb.get("storageBucket", "")
+          api_key = fb.get("apiKey", "")
+          oauth_client_id = fb.get("oAuthClientId", "")
+          app_id_raw = fb.get("appId", "")
+          suffix = app_id_raw.split(":")[-1] if ":" in app_id_raw else "aa0ce4101f826ce517379c"
+          android_app_id = f"1:{sender}:android:{suffix}"
+
+          oauth_clients = []
+          if oauth_client_id:
+              oauth_clients.append({"client_id": oauth_client_id, "client_type": 3})
+
+          out = {
+              "project_info": {
+                  "project_number": sender,
+                  "project_id": project_id,
+                  "storage_bucket": storage_bucket,
+              },
+              "client": [
+                  {
+                      "client_info": {
+                          "mobilesdk_app_id": android_app_id,
+                          "android_client_info": {"package_name": pkg},
+                      },
+                      "oauth_client": oauth_clients,
+                      "api_key": [{"current_key": api_key}],
+                      "services": {
+                          "appinvite_service": {
+                              "other_platform_oauth_client": oauth_clients
+                          }
+                      },
+                  }
+              ],
+              "configuration_version": "1",
+          }
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              json.dump(out, f, indent=2)
+          print("Synthesized app/google-services.json for", pkg)
+          PY
+            fi
+          fi
+
       - name: Extract app version from Gradle
         id: meta
         run: |
