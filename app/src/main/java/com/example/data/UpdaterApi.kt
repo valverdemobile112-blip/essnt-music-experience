@@ -50,7 +50,7 @@ sealed class InstallLaunchResult {
  */
 object UpdaterApi {
     const val DEFAULT_MANIFEST_URL =
-        "https://api.github.com/repos/valverdemobile112-blip/essnt-music-experience/releases/latest"
+        "https://raw.githubusercontent.com/valverdemobile112-blip/essnt-music-experience/main/releases/manifest.json"
 
     suspend fun checkForUpdates(
         endpointUrl: String = DEFAULT_MANIFEST_URL,
