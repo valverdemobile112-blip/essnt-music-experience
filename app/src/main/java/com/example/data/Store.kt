@@ -152,6 +152,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var tickerJob: Job? = null
     private var saveJob: Job? = null
     private var toastJob: Job? = null
+    private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var youtubeSearchJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
@@ -1420,8 +1421,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates(manual: Boolean = false) {
-        if (_state.value.updaterChecking) return
-        viewModelScope.launch {
+        if (_state.value.updaterChecking && !manual) return
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
             _state.update {
                 it.copy(updaterChecking = true, updaterError = null, updaterStatusMessage = "Comprobando GitHub Releases…")
             }
@@ -1468,11 +1470,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(
                             updaterChecking = false,
-                            updaterUpToDate = true,
-                            updaterError = null,
+                            updaterUpToDate = false,
+                            updaterError = outcome.message,
                             availableUpdate = null,
                             showUpdateDialog = false,
-                            updaterStatusMessage = outcome.message,
+                            updaterStatusMessage = "Sin lanzamientos públicos visibles",
                             lastUpdateCheck = stamp
                         )
                     }
@@ -1483,6 +1485,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(
                             updaterChecking = false,
+                            updaterUpToDate = false,
                             updaterError = outcome.message,
                             updaterStatusMessage = "Error al comprobar actualizaciones",
                             lastUpdateCheck = stamp

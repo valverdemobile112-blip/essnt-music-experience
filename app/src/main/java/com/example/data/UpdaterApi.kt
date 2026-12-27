@@ -11,12 +11,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
@@ -52,12 +61,15 @@ data class GitHubRepoRef(
  *
  * Queries the official GitHub Releases section (with User-Agent + GitHub API headers
  * and automatic web releases fallback to avoid HTTP 403 rate limits), compares versions
- * accurately against the installed APK, streams APK downloads with byte-level progress,
+ * accurately against the installed APK, streams APK downloads with byte-level progress
+ * (supporting both public browser_download_url and authenticated private API assets),
  * and launches the Android system package installer via FileProvider.
  */
 object UpdaterApi {
     const val DEFAULT_MANIFEST_URL =
         "https://api.github.com/repos/valverdemobile112-blip/essnt-music-experience/releases/latest"
+
+    private val jsonParser = Json { ignoreUnknownKeys = true }
 
     private val APP_USER_AGENT: String
         get() = "ESSNT-MUSIC/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE}; +https://github.com/valverdemobile112-blip/essnt-music-experience)"
@@ -133,39 +145,45 @@ object UpdaterApi {
     private class NoReleasesException(message: String) : Exception(message)
 
     private fun fetchFromGitHubReleases(repo: GitHubRepoRef, token: String?): Result<UpdateManifest?> {
+        val hasToken = !token.isNullOrBlank()
+        val listUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=10"
+        val (listCode, listBody) = httpGet(listUrl, isGitHubApi = true, token = token)
+        if (listCode in 200..299) {
+            val arr = runCatching { jsonParser.parseToJsonElement(listBody).jsonArray }.getOrNull()
+            if (arr != null) {
+                val bestFromList = parseHighestGitHubRelease(arr, hasAuthToken = hasToken)
+                if (bestFromList != null) return Result.success(bestFromList)
+            }
+        }
+
         val latestApiUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases/latest"
         val (code, body) = httpGet(latestApiUrl, isGitHubApi = true, token = token)
 
         when (code) {
             in 200..299 -> {
-                val manifest = parseGitHubRelease(JSONObject(body))
+                val obj = runCatching { jsonParser.parseToJsonElement(body).jsonObject }.getOrNull()
+                val manifest = obj?.let { parseGitHubRelease(it, hasAuthToken = hasToken) }
                 return if (manifest != null) Result.success(manifest)
-                else Result.failure(IllegalStateException("El lanzamiento de GitHub no tiene un formato válido."))
+                else Result.failure(IllegalStateException("El lanzamiento de GitHub no tiene un formato de versión válido."))
             }
             404 -> {
-                // Also inspect /releases?per_page=5 in case the release is marked pre-release or lacks 'latest' flag
-                val listUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=5"
-                val (listCode, listBody) = httpGet(listUrl, isGitHubApi = true, token = token)
                 if (listCode in 200..299) {
-                    val arr = JSONArray(listBody)
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        if (obj.optBoolean("draft", false)) continue
-                        parseGitHubRelease(obj)?.let { return Result.success(it) }
-                    }
                     return Result.failure(NoReleasesException("Aún no hay lanzamientos publicados en GitHub Releases."))
                 }
-                // Fall through to web releases fallback before reporting 404
                 val webFallback = fetchGitHubReleaseFromWeb(repo)
                 if (webFallback != null) return Result.success(webFallback)
                 return Result.failure(
                     NoReleasesException(
-                        "No se encontró ningún Release público en github.com/${repo.owner}/${repo.repo}/releases. Si el repositorio es privado, añade tu token de GitHub."
+                        "No se encontró ningún Release público en github.com/${repo.owner}/${repo.repo}/releases. Verifica que el repo sea público o añade tu token de GitHub."
                     )
                 )
             }
+            401 -> {
+                return Result.failure(
+                    IllegalStateException("El token de GitHub fue rechazado (HTTP 401). Verifica el token o déjalo vacío si el repositorio es público.")
+                )
+            }
             403, 429 -> {
-                // Bypass GitHub API unauthenticated rate-limit HTTP 403 via official GitHub Web Releases
                 val webFallback = fetchGitHubReleaseFromWeb(repo)
                 if (webFallback != null) return Result.success(webFallback)
                 return Result.failure(
@@ -180,8 +198,26 @@ object UpdaterApi {
         }
     }
 
+    internal fun parseHighestGitHubReleaseFromJson(rawJson: String, hasAuthToken: Boolean = false): UpdateManifest? {
+        val arr = runCatching { jsonParser.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return null
+        return parseHighestGitHubRelease(arr, hasAuthToken)
+    }
+
+    internal fun parseHighestGitHubRelease(arr: JsonArray, hasAuthToken: Boolean = false): UpdateManifest? {
+        var best: UpdateManifest? = null
+        for (element in arr) {
+            val obj = element as? JsonObject ?: continue
+            val isDraft = obj["draft"]?.jsonPrimitive?.booleanOrNull == true
+            if (isDraft) continue
+            val candidate = parseGitHubRelease(obj, hasAuthToken) ?: continue
+            if (best == null || isNewerVersion(candidate.version, best.version)) {
+                best = candidate
+            }
+        }
+        return best
+    }
+
     private fun fetchGitHubReleaseFromWeb(repo: GitHubRepoRef): UpdateManifest? {
-        // 1. Check /releases/latest redirect to resolve the exact latest tag without hitting api.github.com
         val latestWebUrl = "https://github.com/${repo.owner}/${repo.repo}/releases/latest"
         var resolvedTag: String? = null
         var conn: HttpURLConnection? = null
@@ -205,7 +241,6 @@ object UpdaterApi {
             runCatching { conn?.disconnect() }
         }
 
-        // 2. Parse releases.atom for summary/notes and fallback tag discovery
         var atomTitle: String? = null
         var atomDate: String? = null
         val atomUrl = "https://github.com/${repo.owner}/${repo.repo}/releases.atom"
@@ -220,17 +255,33 @@ object UpdaterApi {
             atomDate = Regex("""<updated>([^<T]+)""").find(firstEntry)?.groupValues?.getOrNull(1)?.trim()
         }
 
+        if (resolvedTag.isNullOrBlank()) {
+            val (releasesCode, releasesHtml) = httpGet("https://github.com/${repo.owner}/${repo.repo}/releases", isGitHubApi = false, token = null)
+            if (releasesCode in 200..299) {
+                resolvedTag = Regex("""/${Regex.escape(repo.owner)}/${Regex.escape(repo.repo)}/releases/tag/([^"'?#\s]+)""")
+                    .find(releasesHtml)?.groupValues?.getOrNull(1)
+            }
+        }
+
         val tag = resolvedTag?.takeIf { it.isNotBlank() } ?: return null
         val version = extractSemverVersion(tag, atomTitle) ?: return null
+        val encodedTag = URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
 
-        // 3. Fetch expanded_assets to obtain the exact uploaded .apk asset URL
-        val assetsUrl = "https://github.com/${repo.owner}/${repo.repo}/releases/expanded_assets/$tag"
-        val (assetsCode, assetsHtml) = httpGet(assetsUrl, isGitHubApi = false, token = null)
         var apkUrl: String? = null
-        if (assetsCode in 200..299) {
-            val apkMatch = Regex("""href="(/[^"]+/releases/download/[^"]+\.apk)"""").find(assetsHtml)
-            if (apkMatch != null) {
-                apkUrl = "https://github.com" + apkMatch.groupValues[1]
+        val candidatePages = listOf(
+            "https://github.com/${repo.owner}/${repo.repo}/releases/expanded_assets/$encodedTag",
+            "https://github.com/${repo.owner}/${repo.repo}/releases/tag/$encodedTag"
+        )
+        for (pageUrl in candidatePages) {
+            val (assetsCode, assetsHtml) = httpGet(pageUrl, isGitHubApi = false, token = null)
+            if (assetsCode in 200..299) {
+                val match = Regex("""href=["']((?:https://github\.com)?/[^"']+/releases/download/[^"']+\.apk)["']""", RegexOption.IGNORE_CASE)
+                    .find(assetsHtml)
+                if (match != null) {
+                    val found = match.groupValues[1]
+                    apkUrl = if (found.startsWith("https://")) found else "https://github.com$found"
+                    break
+                }
             }
         }
 
@@ -252,41 +303,44 @@ object UpdaterApi {
     }
 
     private fun fetchFromDirectUrl(cleanUrl: String, token: String?): Result<UpdateManifest?> {
+        val hasToken = !token.isNullOrBlank()
         val (code, body) = httpGet(cleanUrl, isGitHubApi = cleanUrl.contains("api.github.com"), token = token)
         return when {
             code == 404 -> Result.failure(NoReleasesException("No hay lanzamientos publicados todavía en el canal oficial."))
             code !in 200..299 -> Result.failure(IllegalStateException("El servidor respondió con código HTTP $code."))
             else -> {
                 val trimmed = body.trim()
-                val manifest = if (trimmed.startsWith("[")) {
-                    val arr = JSONArray(trimmed)
-                    if (arr.length() > 0) parseGitHubRelease(arr.getJSONObject(0)) else null
+                val element = jsonParser.parseToJsonElement(trimmed)
+                val manifest = if (element is JsonArray) {
+                    parseHighestGitHubRelease(element, hasAuthToken = hasToken)
                 } else {
-                    val root = JSONObject(trimmed)
-                    if (root.has("tag_name")) parseGitHubRelease(root) else parseCustomManifest(root)
+                    val root = element.jsonObject
+                    if (root.containsKey("tag_name")) parseGitHubRelease(root, hasAuthToken = hasToken) else parseCustomManifest(root)
                 }
                 Result.success(manifest)
             }
         }
     }
 
-    internal fun parseGitHubRelease(json: JSONObject): UpdateManifest? {
-        val rawTag = json.optString("tag_name", "").trim()
-        val releaseName = json.optString("name", "").trim()
+    internal fun parseGitHubRelease(json: JsonObject, hasAuthToken: Boolean = false): UpdateManifest? {
+        val rawTag = json.str("tag_name")
+        val releaseName = json.str("name")
         val version = extractSemverVersion(rawTag, releaseName) ?: return null
-        val bodyText = json.optString("body", "").trim()
-        val published = json.optString("published_at", "").take(10).ifBlank { "Reciente" }
-        val assets = json.optJSONArray("assets")
+        val bodyText = json.str("body")
+        val published = json.str("published_at").take(10).ifBlank { "Reciente" }
+        val assets = json["assets"] as? JsonArray
 
         var apkUrl: String? = null
         var sizeBytes = 0L
         if (assets != null) {
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val name = asset.optString("name", "")
+            for (assetEl in assets) {
+                val asset = assetEl as? JsonObject ?: continue
+                val name = asset.str("name")
                 if (name.endsWith(".apk", ignoreCase = true)) {
-                    apkUrl = asset.optString("browser_download_url", "").takeIf { it.startsWith("https://") }
-                    sizeBytes = asset.optLong("size", 0L)
+                    val apiAssetUrl = asset.str("url").takeIf { it.startsWith("https://") }
+                    val browserUrl = asset.str("browser_download_url").takeIf { it.startsWith("https://") }
+                    apkUrl = if (hasAuthToken && apiAssetUrl != null) apiAssetUrl else (browserUrl ?: apiAssetUrl)
+                    sizeBytes = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L
                     break
                 }
             }
@@ -314,31 +368,30 @@ object UpdaterApi {
         )
     }
 
-    internal fun parseCustomManifest(json: JSONObject): UpdateManifest? {
-        val version = json.optString("version", "").trim().removePrefix("v").removePrefix("V")
+    internal fun parseCustomManifest(json: JsonObject): UpdateManifest? {
+        val version = json.str("version").removePrefix("v").removePrefix("V")
         if (version.isEmpty()) return null
-        val changelogArr = json.optJSONArray("changelog")
-        val notes = mutableListOf<String>()
-        if (changelogArr != null) {
-            for (i in 0 until changelogArr.length()) {
-                changelogArr.optString(i).takeIf { it.isNotBlank() }?.let { notes.add(it) }
-            }
-        }
-        val apkUrl = json.optString("apkUrl", "").takeIf { it.startsWith("https://") }
+        val notes = (json["changelog"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { s -> s.isNotBlank() } }
+            .orEmpty()
+        val apkUrl = json.str("apkUrl").takeIf { it.startsWith("https://") }
         return UpdateManifest(
             version = version,
-            versionCode = json.optInt("versionCode", 0),
-            runtimeVersion = json.optString("runtimeVersion", version),
-            releaseChannel = json.optString("releaseChannel", "Estable (Oficial)"),
-            releaseDate = json.optString("releaseDate", "Reciente"),
-            sizeLabel = json.optString("sizeLabel", "Paquete APK"),
-            summary = json.optString("summary", "Nueva versión disponible de ESSNT MUSIC"),
+            versionCode = json["versionCode"]?.jsonPrimitive?.intOrNull ?: 0,
+            runtimeVersion = json.str("runtimeVersion").ifBlank { version },
+            releaseChannel = json.str("releaseChannel").ifBlank { "Estable (Oficial)" },
+            releaseDate = json.str("releaseDate").ifBlank { "Reciente" },
+            sizeLabel = json.str("sizeLabel").ifBlank { "Paquete APK" },
+            summary = json.str("summary").ifBlank { "Nueva versión disponible de ESSNT MUSIC" },
             changelog = notes.ifEmpty { listOf("Actualización oficial de ESSNT MUSIC.") },
             apkUrl = apkUrl,
-            sha256 = json.optString("sha256", "").takeIf { it.isNotBlank() },
-            mandatory = json.optBoolean("mandatory", false)
+            sha256 = json.str("sha256").takeIf { it.isNotBlank() },
+            mandatory = json["mandatory"]?.jsonPrimitive?.booleanOrNull ?: false
         )
     }
+
+    private fun JsonObject.str(key: String): String =
+        this[key]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
 
     internal fun extractSemverVersion(rawTag: String, fallbackName: String? = null): String? {
         val cleaned = rawTag.trim().removePrefix("v").removePrefix("V").trim()
@@ -347,7 +400,7 @@ object UpdaterApi {
         if (!fallbackName.isNullOrBlank()) {
             versionRegex.find(fallbackName)?.value?.let { return it }
         }
-        return cleaned.takeIf { it.isNotEmpty() }
+        return null
     }
 
     fun isNewerVersion(remote: String, local: String): Boolean {
@@ -382,16 +435,24 @@ object UpdaterApi {
         try {
             var currentUrl = apkUrl
             var redirects = 0
-            while (redirects < 6) {
+            while (redirects < 8) {
                 coroutineContext.ensureActive()
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                val parsed = URL(currentUrl)
+                val host = parsed.host.lowercase(Locale.US)
+                val isGitHubHost = host == "github.com" || host == "api.github.com"
+                conn = (parsed.openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     requestMethod = "GET"
                     connectTimeout = 12_000
                     readTimeout = 25_000
                     setRequestProperty("User-Agent", APP_USER_AGENT)
-                    setRequestProperty("Accept", "application/octet-stream, application/vnd.android.package-archive, */*")
-                    if (cleanToken != null && currentUrl.contains("github.com")) {
+                    if (host == "api.github.com") {
+                        setRequestProperty("Accept", "application/octet-stream")
+                        setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                    } else {
+                        setRequestProperty("Accept", "application/octet-stream, application/vnd.android.package-archive, */*")
+                    }
+                    if (cleanToken != null && isGitHubHost) {
                         setRequestProperty("Authorization", "Bearer $cleanToken")
                     }
                 }
@@ -400,7 +461,7 @@ object UpdaterApi {
                     val location = conn.getHeaderField("Location")
                     conn.disconnect()
                     if (location.isNullOrBlank()) break
-                    currentUrl = location
+                    currentUrl = URL(parsed, location).toString()
                     redirects++
                     continue
                 }

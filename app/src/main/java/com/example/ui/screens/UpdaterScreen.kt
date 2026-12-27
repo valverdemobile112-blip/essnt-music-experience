@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,14 +27,18 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,14 +50,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.EssntUiState
+import com.example.data.UpdaterApi
 import com.example.ui.components.EssntLogo
 import com.example.ui.components.GlassIconButton
 import com.example.ui.theme.LocalEssntVisuals
@@ -79,6 +86,7 @@ fun UpdaterScreen(
     val visuals = LocalEssntVisuals.current
     var urlInput by remember(state.updateManifestUrl) { mutableStateOf(state.updateManifestUrl) }
     var tokenInput by remember(state.githubUpdateToken) { mutableStateOf(state.githubUpdateToken) }
+    var tokenVisible by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -128,7 +136,7 @@ fun UpdaterScreen(
                 if (state.updaterChecking) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         CircularProgressIndicator(color = OnArt.fg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                        Text("Comprobando servidor oficial…", style = MaterialTheme.typography.bodyMedium, color = OnArt.fg)
+                        Text("Comprobando GitHub Releases…", style = MaterialTheme.typography.bodyMedium, color = OnArt.fg)
                     }
                 } else {
                     Row(
@@ -162,7 +170,11 @@ fun UpdaterScreen(
                 onClick = onOpenUpdateBubble,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(54.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(54.dp)
+                    .testTag("open_update_bubble_button")
             ) {
                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
@@ -183,7 +195,11 @@ fun UpdaterScreen(
                 containerColor = if (state.availableUpdate != null) visuals.surfaceElevated else visuals.foreground,
                 contentColor = if (state.availableUpdate != null) visuals.foreground else visuals.background
             ),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(54.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .height(54.dp)
+                .testTag("check_updates_button")
         ) {
             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(8.dp))
@@ -219,7 +235,15 @@ fun UpdaterScreen(
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
             UpdaterMetaRow("Última comprobación", state.lastUpdateCheck)
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
-            UpdaterMetaRow("Estado", if (state.availableUpdate != null) "v${state.availableUpdate.version} disponible" else if (state.updaterError != null) "Error de red" else "Actualizada")
+            UpdaterMetaRow(
+                label = "Estado",
+                value = when {
+                    state.availableUpdate != null -> "v${state.availableUpdate.version} disponible"
+                    state.updaterError != null -> "Sin acceso / Error"
+                    state.updaterUpToDate -> "Actualizada"
+                    else -> "Pendiente"
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(18.dp))
@@ -231,14 +255,28 @@ fun UpdaterScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
         ) {
-            Text("Canal HTTPS (GitHub Releases o URL del repositorio)", style = MaterialTheme.typography.labelLarge, color = visuals.mutedForeground)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Canal HTTPS (GitHub Releases o repo)", style = MaterialTheme.typography.labelLarge, color = visuals.mutedForeground)
+                if (urlInput.trim() != UpdaterApi.DEFAULT_MANIFEST_URL) {
+                    TextButton(onClick = {
+                        urlInput = UpdaterApi.DEFAULT_MANIFEST_URL
+                        onSetManifestUrl(UpdaterApi.DEFAULT_MANIFEST_URL)
+                    }) {
+                        Text("Restablecer", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
             OutlinedTextField(
                 value = urlInput,
                 onValueChange = { urlInput = it },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall.copy(color = visuals.foreground),
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("manifest_url_input")
             )
             Text("Token de GitHub (opcional, solo si tu repositorio es privado)", style = MaterialTheme.typography.labelLarge, color = visuals.mutedForeground)
             OutlinedTextField(
@@ -246,9 +284,19 @@ fun UpdaterScreen(
                 onValueChange = { tokenInput = it },
                 placeholder = { Text("ghp_… (dejar vacío si el repo es público)") },
                 singleLine = true,
+                visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { tokenVisible = !tokenVisible }) {
+                        Icon(
+                            imageVector = if (tokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (tokenVisible) "Ocultar token" else "Mostrar token",
+                            tint = visuals.mutedForeground
+                        )
+                    }
+                },
                 textStyle = MaterialTheme.typography.bodySmall.copy(color = visuals.foreground),
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().testTag("github_token_input")
             )
             Text(
                 text = "Consulta la sección oficial de Releases en GitHub (con User-Agent seguro para evitar error HTTP 403). Si ya tienes instalada la última versión (v${BuildConfig.VERSION_NAME}) no mostrará el aviso de actualización.",

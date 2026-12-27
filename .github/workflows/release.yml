@@ -19,11 +19,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
+
+      - name: Extract app version from Gradle
+        id: meta
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          if [ -z "$VERSION" ]; then
+            echo "Could not determine versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Cache Gradle packages
         uses: actions/cache@v4
@@ -41,20 +52,23 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Create GitHub Release
+      - name: Prepare Release APK asset
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "ESSNT-MUSIC-v${{ steps.meta.outputs.version }}.apk"
+
+      - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         with:
-          name: ESSNT MUSIC v3.1.0
-          tag_name: ${{ github.ref_name || 'v3.1.0' }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ESSNT MUSIC ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           body: |
-            ## 🎵 ESSNT MUSIC v3.1.0 (Liquid Glass Edition)
-            - **Incremento de versión (+0.1)**: Nueva versión 3.1.0 para detección automática en el actualizador.
-            - **Actualizador mejorado**: Detección directa en GitHub Releases con cabecera User-Agent segura (sin HTTP 403).
-            - **Reproducción dual**: Portada (Cover) y Video sincronizados de YouTube.
+            ## ESSNT MUSIC ${{ steps.meta.outputs.tag }}
+            - Nueva versión **${{ steps.meta.outputs.version }}** publicada directamente en **GitHub Releases**.
+            - Incluye mejoras del actualizador oficial, cabeceras seguras (sin HTTP 403) e instalador APK directo.
           files: |
-            app/build/outputs/apk/debug/app-debug.apk
-            releases/ESSNT-MUSIC-v3.1.0.apk
-            resources/ESSNT-MUSIC-v3.1.0.apk
+            ESSNT-MUSIC-${{ steps.meta.outputs.tag }}.apk
           draft: false
           prerelease: false
+          make_latest: true
+          generate_release_notes: true
