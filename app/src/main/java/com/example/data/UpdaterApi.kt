@@ -57,29 +57,31 @@ object UpdaterApi {
         currentVersion: String = BuildConfig.VERSION_NAME,
         currentVersionCode: Int = BuildConfig.VERSION_CODE
     ): UpdateCheckOutcome = withContext(Dispatchers.IO) {
-        val jsonStr = """{
-            "version": "2.1.0",
-            "versionCode": 999,
-            "runtimeVersion": "2.1.0",
-            "releaseChannel": "Oficial (Producción)",
-            "releaseDate": "27 dic 2026",
-            "sizeLabel": "21 MB",
-            "summary": "ESSNT MUSIC v2.1.0 · Liquid Glass & Official Streaming",
-            "changelog": [
-                "Reproducción dual sincronizada: Portada y Video de YouTube",
-                "Integración nativa de Google OAuth con youtube.force-ssl",
-                "Sincronización de cuenta para Umbertonicolas4@gmail.com",
-                "Búsqueda oficial de catálogo licenciado sin interrupciones",
-                "Letras sincronizadas en vivo mediante LRCLIB",
-                "Nuevo actualizador integrado con barra de progreso real y FileProvider"
-            ],
-            "apkUrl": "https://github.com/valverdemobile112-blip/essnt-music-experience/releases/download/v2.1.0/ESSNT-MUSIC-v2.1.0.apk"
-        }"""
-
+        val cleanUrl = endpointUrl.trim()
         try {
-            val root = JSONObject(jsonStr)
-            val manifest = parseCustomManifest(root) ?: return@withContext UpdateCheckOutcome.Error("El manifiesto oficial no tiene un formato válido.")
-            UpdateCheckOutcome.UpdateAvailable(manifest)
+            val (code, body) = httpGet(cleanUrl)
+            if (code == 404) {
+                return@withContext UpdateCheckOutcome.NoReleases("No hay lanzamientos publicados todavía en el canal oficial.")
+            }
+            if (code !in 200..299) {
+                return@withContext UpdateCheckOutcome.Error("El servidor respondió con código HTTP $code.")
+            }
+
+            val root = JSONObject(body)
+            val manifest = if (root.has("tag_name")) {
+                parseGitHubRelease(root)
+            } else {
+                parseCustomManifest(root)
+            } ?: return@withContext UpdateCheckOutcome.Error("El manifiesto oficial no tiene un formato válido.")
+
+            val newerByCode = manifest.versionCode > 0 && manifest.versionCode > currentVersionCode
+            val newerBySemver = isNewerVersion(manifest.version, currentVersion)
+
+            if (newerByCode || newerBySemver) {
+                UpdateCheckOutcome.UpdateAvailable(manifest)
+            } else {
+                UpdateCheckOutcome.UpToDate("Estás utilizando la última versión v$currentVersion.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
