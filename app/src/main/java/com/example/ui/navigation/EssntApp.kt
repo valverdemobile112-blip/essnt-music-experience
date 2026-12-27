@@ -454,7 +454,8 @@ fun EssntApp(
                 onBack = { pop() },
                 onCheckUpdates = { store.checkForUpdates(manual = true) },
                 onOpenUpdateBubble = { store.openUpdateDialog() },
-                onSetManifestUrl = { store.setUpdateManifestUrl(it) }
+                onSetManifestUrl = { store.setUpdateManifestUrl(it) },
+                onSetGithubToken = { store.setGithubUpdateToken(it) }
             )
             }
         }

@@ -72,11 +72,13 @@ fun UpdaterScreen(
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit,
     onOpenUpdateBubble: () -> Unit,
-    onSetManifestUrl: (String) -> Unit
+    onSetManifestUrl: (String) -> Unit,
+    onSetGithubToken: (String) -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
     var urlInput by remember(state.updateManifestUrl) { mutableStateOf(state.updateManifestUrl) }
+    var tokenInput by remember(state.githubUpdateToken) { mutableStateOf(state.githubUpdateToken) }
 
     Column(
         modifier = Modifier
@@ -172,6 +174,7 @@ fun UpdaterScreen(
         Button(
             onClick = {
                 onSetManifestUrl(urlInput)
+                onSetGithubToken(tokenInput)
                 onCheckUpdates()
             },
             enabled = !state.updaterChecking,
@@ -228,7 +231,7 @@ fun UpdaterScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
         ) {
-            Text("Canal HTTPS (GitHub Releases o manifest JSON)", style = MaterialTheme.typography.labelLarge, color = visuals.mutedForeground)
+            Text("Canal HTTPS (GitHub Releases o URL del repositorio)", style = MaterialTheme.typography.labelLarge, color = visuals.mutedForeground)
             OutlinedTextField(
                 value = urlInput,
                 onValueChange = { urlInput = it },
@@ -237,8 +240,18 @@ fun UpdaterScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+            Text("Token de GitHub (opcional, solo si tu repositorio es privado)", style = MaterialTheme.typography.labelLarge, color = visuals.mutedForeground)
+            OutlinedTextField(
+                value = tokenInput,
+                onValueChange = { tokenInput = it },
+                placeholder = { Text("ghp_… (dejar vacío si el repo es público)") },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = visuals.foreground),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
             Text(
-                text = "Al publicar un Release en GitHub con un archivo .apk adjunto (con etiqueta mayor a v${BuildConfig.VERSION_NAME}), el actualizador lo detecta al abrir la app, muestra la burbuja con progreso real de descarga y abre el instalador oficial de Android.",
+                text = "Consulta la sección oficial de Releases en GitHub (con User-Agent seguro para evitar error HTTP 403). Si ya tienes instalada la última versión (v${BuildConfig.VERSION_NAME}) no mostrará el aviso de actualización.",
                 style = MaterialTheme.typography.bodySmall,
                 color = visuals.mutedForeground,
                 textAlign = TextAlign.Start

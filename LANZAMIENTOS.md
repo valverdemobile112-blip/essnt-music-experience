@@ -1,13 +1,9 @@
-# Lanzamientos Oficiales — ESSNT MUSIC v2.1.0 (Liquid Glass Edition)
+# Lanzamientos Oficiales — ESSNT MUSIC v3.1.0 (Liquid Glass Edition)
 
-## 🚀 Versión 2.1.0 (Compilación 999)
+## 🚀 Versión 3.1.0 (Compilación 310)
 - **Fecha de lanzamiento:** 27 de diciembre de 2026
-- **Archivo APK:** `ESSNT-MUSIC-v2.1.0.apk`
+- **Archivo APK:** `ESSNT-MUSIC-v3.1.0.apk`
 - **Novedades principales:**
-  1. **Reproducción dual inmersiva**: Cápsula de portadas (Cover) y reproductor de video de YouTube sincronizados.
-  2. **Google OAuth 2.0**: Conexión nativa con tu cuenta (`Umbertonicolas4@gmail.com`) y sincronización automática de playlists y favoritos.
-  3. **Búsqueda oficial**: Catálogo licenciado de YouTube Music sin restricciones ni errores.
-  4. **Actualizador 100% funcional**: Detección automática al iniciar la app, notificación con ilustración, barra de progreso real de descarga y autoinstalador mediante `FileProvider`.
-
----
-*Descarga directa y artefactos listos en la sección de Releases de GitHub y en la carpeta `resources/`.*
+  1. **Incremento de versión (+0.1)**: Actualizada a `3.1.0` (`versionCode = 310`) para que el actualizador identifique siempre cada modificación nueva frente a la versión anterior (`3.0.0`).
+  2. **Actualizador 100% funcional en GitHub Releases**: Consulta directamente la sección oficial de Releases de GitHub con cabecera `User-Agent` segura (sin HTTP 403).
+  3. **Detección inteligente de versión**: No muestra aviso de actualización si ya tienes instalada la versión más reciente.

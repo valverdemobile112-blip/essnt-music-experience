@@ -110,6 +110,7 @@ data class EssntUiState(
     val updaterUpToDate: Boolean = true,
     val updaterError: String? = null,
     val updateManifestUrl: String = UpdaterApi.DEFAULT_MANIFEST_URL,
+    val githubUpdateToken: String = "",
     val availableUpdate: UpdateManifest? = null,
     val dismissedUpdateVersion: String? = null,
     val showUpdateDialog: Boolean = false,
@@ -162,7 +163,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (_state.value.ytTokens != null) {
             syncYouTubeAccount()
         }
-        checkForUpdates(manual = true)
+        checkForUpdates(manual = false)
     }
 
     companion object {
@@ -273,6 +274,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 accounts = initialAccounts,
                 currentAccountId = initialCurrentAccountId,
                 dismissedUpdateVersion = p.dismissedUpdateVersion,
+                updateManifestUrl = p.customUpdateUrl?.takeIf { it.isNotBlank() } ?: UpdaterApi.DEFAULT_MANIFEST_URL,
+                githubUpdateToken = p.githubUpdateToken.orEmpty(),
                 lastUpdateCheck = p.lastUpdateCheck,
                 lastUpdatedDate = p.lastUpdatedDate
             )
@@ -321,6 +324,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 accounts = s.accounts,
                 currentAccountId = s.currentAccountId,
                 dismissedUpdateVersion = s.dismissedUpdateVersion,
+                customUpdateUrl = s.updateManifestUrl.takeIf { it != UpdaterApi.DEFAULT_MANIFEST_URL },
+                githubUpdateToken = s.githubUpdateToken.takeIf { it.isNotBlank() },
                 lastUpdateCheck = s.lastUpdateCheck,
                 lastUpdatedDate = s.lastUpdatedDate
             )
@@ -1402,20 +1407,27 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         setSetting(section, key, value.toString())
     }
 
-    // Official ESSNT Updater — 100% real HTTPS release check
+    // Official ESSNT Updater — 100% real HTTPS GitHub Releases check
     fun setUpdateManifestUrl(url: String) {
         val clean = url.trim().ifBlank { UpdaterApi.DEFAULT_MANIFEST_URL }
         _state.update { it.copy(updateManifestUrl = clean) }
+        persistLater()
+    }
+
+    fun setGithubUpdateToken(token: String) {
+        _state.update { it.copy(githubUpdateToken = token.trim()) }
+        persistLater()
     }
 
     fun checkForUpdates(manual: Boolean = false) {
         if (_state.value.updaterChecking) return
         viewModelScope.launch {
             _state.update {
-                it.copy(updaterChecking = true, updaterError = null, updaterStatusMessage = "Comprobando canal oficial…")
+                it.copy(updaterChecking = true, updaterError = null, updaterStatusMessage = "Comprobando GitHub Releases…")
             }
             val url = _state.value.updateManifestUrl
-            val outcome = UpdaterApi.checkForUpdates(endpointUrl = url)
+            val token = _state.value.githubUpdateToken
+            val outcome = UpdaterApi.checkForUpdates(endpointUrl = url, githubToken = token)
             val stamp = SimpleDateFormat("d MMM · HH:mm", Locale.forLanguageTag("es-ES")).format(Date())
 
             when (outcome) {
@@ -1439,21 +1451,42 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 }
                 is UpdateCheckOutcome.UpToDate -> {
                     _state.update {
-                        it.copy(updaterChecking = false, updaterUpToDate = true, updaterError = null, availableUpdate = null, updaterStatusMessage = outcome.message, lastUpdateCheck = stamp)
+                        it.copy(
+                            updaterChecking = false,
+                            updaterUpToDate = true,
+                            updaterError = null,
+                            availableUpdate = null,
+                            showUpdateDialog = false,
+                            updaterStatusMessage = outcome.message,
+                            lastUpdateCheck = stamp
+                        )
                     }
                     persistLater()
                     if (manual) showToast(outcome.message)
                 }
                 is UpdateCheckOutcome.NoReleases -> {
                     _state.update {
-                        it.copy(updaterChecking = false, updaterUpToDate = true, updaterError = null, availableUpdate = null, updaterStatusMessage = outcome.message, lastUpdateCheck = stamp)
+                        it.copy(
+                            updaterChecking = false,
+                            updaterUpToDate = true,
+                            updaterError = null,
+                            availableUpdate = null,
+                            showUpdateDialog = false,
+                            updaterStatusMessage = outcome.message,
+                            lastUpdateCheck = stamp
+                        )
                     }
                     persistLater()
                     if (manual) showToast(outcome.message)
                 }
                 is UpdateCheckOutcome.Error -> {
                     _state.update {
-                        it.copy(updaterChecking = false, updaterError = outcome.message, updaterStatusMessage = "Error al comprobar actualizaciones", lastUpdateCheck = stamp)
+                        it.copy(
+                            updaterChecking = false,
+                            updaterError = outcome.message,
+                            updaterStatusMessage = "Error al comprobar actualizaciones",
+                            lastUpdateCheck = stamp
+                        )
                     }
                     if (manual) showToast(outcome.message)
                 }
@@ -1486,15 +1519,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val manifest = _state.value.availableUpdate ?: return
         val apkUrl = manifest.apkUrl
         if (apkUrl.isNullOrBlank()) {
-            _state.update { it.copy(updateDownloadError = "Esta versión no incluye un archivo .apk descargable.") }
+            _state.update { it.copy(updateDownloadError = "Esta versión no incluye un archivo .apk adjunto en Releases.") }
             return
         }
+        val token = _state.value.githubUpdateToken
         updateDownloadJob?.cancel()
         updateDownloadJob = viewModelScope.launch {
             _state.update { it.copy(updateDownloading = true, updateDownloadError = null, updateProgress = DownloadProgress()) }
             val result = UpdaterApi.downloadApk(
                 context = getApplication(),
                 apkUrl = apkUrl,
+                githubToken = token,
                 onProgress = { progress -> _state.update { it.copy(updateProgress = progress) } }
             )
             result.onSuccess { file ->

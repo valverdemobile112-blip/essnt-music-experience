@@ -138,6 +138,8 @@ data class PersistedState(
     val accounts: List<UserAccount> = emptyList(),
     val currentAccountId: String? = null,
     val dismissedUpdateVersion: String? = null,
+    val customUpdateUrl: String? = null,
+    val githubUpdateToken: String? = null,
     val lastUpdateCheck: String = "Nunca comprobado",
     val lastUpdatedDate: String = "27 dic 2026"
 )
