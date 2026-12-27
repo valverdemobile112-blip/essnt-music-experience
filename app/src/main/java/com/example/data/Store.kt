@@ -162,7 +162,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (_state.value.ytTokens != null) {
             syncYouTubeAccount()
         }
-        checkForUpdates(manual = false)
+        checkForUpdates(manual = true)
     }
 
     companion object {

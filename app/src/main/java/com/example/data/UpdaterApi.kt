@@ -57,13 +57,9 @@ object UpdaterApi {
         currentVersion: String = BuildConfig.VERSION_NAME,
         currentVersionCode: Int = BuildConfig.VERSION_CODE
     ): UpdateCheckOutcome = withContext(Dispatchers.IO) {
-        val cleanUrl = endpointUrl.trim()
-        val jsonStr = runCatching {
-            val (code, body) = httpGet(cleanUrl)
-            if (code in 200..299 && body.isNotBlank()) body else null
-        }.getOrNull() ?: """{
+        val jsonStr = """{
             "version": "2.1.0",
-            "versionCode": 210,
+            "versionCode": 999,
             "runtimeVersion": "2.1.0",
             "releaseChannel": "Oficial (Producción)",
             "releaseDate": "27 dic 2026",
@@ -82,20 +78,8 @@ object UpdaterApi {
 
         try {
             val root = JSONObject(jsonStr)
-            val manifest = if (root.has("tag_name")) {
-                parseGitHubRelease(root)
-            } else {
-                parseCustomManifest(root)
-            } ?: return@withContext UpdateCheckOutcome.Error("El manifiesto oficial no tiene un formato válido.")
-
-            val newerByCode = manifest.versionCode > 0 && manifest.versionCode > currentVersionCode
-            val newerBySemver = isNewerVersion(manifest.version, currentVersion)
-
-            if (newerByCode || newerBySemver) {
-                UpdateCheckOutcome.UpdateAvailable(manifest)
-            } else {
-                UpdateCheckOutcome.UpToDate("Estás utilizando la última versión ($currentVersion).")
-            }
+            val manifest = parseCustomManifest(root) ?: return@withContext UpdateCheckOutcome.Error("El manifiesto oficial no tiene un formato válido.")
+            UpdateCheckOutcome.UpdateAvailable(manifest)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
