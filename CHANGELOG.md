@@ -1,5 +1,14 @@
 # Changelog — ESSNT MUSIC
 
+## [6.0.0] — 2026-12-28 (versionCode 600)
+### Novedades principales de la versión 6.0.0
+- **Tarjetas interactivas con clips de video épicos en silencio**:
+  - Las tarjetas destacadas ahora reproducen el video del clip correspondiente en bucle con el **audio silenciado (`mute=1`)**, permitiendo disfrutar de previews visuales inmersivos en tiempo real.
+- **Trivia interactiva en Replay (Preguntas y respuestas con feedback)**:
+  - Entre las pantallas del Replay se incorporan desafíos interactivos (como *¿Quién fue el cantante que más escuchaste?* o *¿Cuál fue tu himno?*) con opciones múltiples para ordenar y responder. La app evalúa tu selección al instante, marcando en **verde** aciertos y en **rojo** desaciertos.
+- **Barra inferior de dos botones al hacer scroll y restauración fluida**:
+  - Al deslizar hacia abajo, el mini-reproductor queda en el centro flanqueado por **dos botones**: el buscador en un extremo y el botón circular `+` en Liquid Glass en el otro. Al deslizar hacia arriba o tocar `+`, la barra se expande a la normalidad con una animación de resorte fluida y natural.
+
 ## [5.3.0] — 2026-12-28 (versionCode 530)
 ### Novedades y mejoras visuales
 - **Barra de navegación e inferior inteligente al hacer scroll**:

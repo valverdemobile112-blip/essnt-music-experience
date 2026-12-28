@@ -118,7 +118,7 @@ private val ReplayPalettes = listOf(
     ReplayThemeColors(Color(0xFF2E1259), Color(0xFF7D164E), Color(0xFF080710), Color(0xFFFF4D8D), Color(0xFF00E5FF))
 )
 
-private val SceneDurationsMs = listOf(5800, 6800, 6200, 6800, 6000, 6800, 6400, 6200, 9500)
+private val SceneDurationsMs = listOf(5800, 6800, 8000, 6200, 6800, 6000, 6800, 6400, 6200, 9500)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -138,6 +138,7 @@ fun ReplayScreen(
     val titles = listOf(
         "Tu año en música",
         "Lo que te define",
+        "Trivia: ¿Tu artista #1?",
         "Tu artista #1",
         "Top 5 artistas",
         "Tu himno #1",
@@ -478,6 +479,89 @@ fun ReplayScreen(
                         }
 
                         2 -> {
+                            val correctArtist = summary.artists.firstOrNull()?.name ?: "Bad Bunny"
+                            val decoys = listOf("Bad Bunny", "Quevedo", "Feid", "Karol G", "Rosalía", "Taylor Swift", "Drake", "Anuel AA")
+                                .filter { it.lowercase() != correctArtist.lowercase() }
+                                .shuffled()
+                                .take(4)
+                            val options = remember(correctArtist) { (decoys + correctArtist).shuffled() }
+                            var selectedChoice by remember(correctArtist) { mutableStateOf<String?>(null) }
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Star, null, tint = Color(0xFFFFD54F), modifier = Modifier.size(16.dp))
+                                    Text("TRIVIA REPLAY", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                }
+                                Text(
+                                    text = "¿Quién fue el cantante que más escuchaste este año?",
+                                    color = OnArt.fg,
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "Toca tu respuesta. Verde = Correcto, Rojo = Incorrecto.",
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                options.forEach { option ->
+                                    val isSelected = selectedChoice == option
+                                    val isCorrect = option.equals(correctArtist, ignoreCase = true)
+                                    val bgCol = when {
+                                        isSelected && isCorrect -> Color(0xFF2E7D32).copy(alpha = 0.88f)
+                                        isSelected && !isCorrect -> Color(0xFFC62828).copy(alpha = 0.88f)
+                                        selectedChoice != null && isCorrect -> Color(0xFF2E7D32).copy(alpha = 0.55f)
+                                        else -> Color.White.copy(alpha = 0.14f)
+                                    }
+                                    val borderCol = when {
+                                        isSelected && isCorrect -> Color(0xFF81C784)
+                                        isSelected && !isCorrect -> Color(0xFFEF9A9A)
+                                        else -> Color.White.copy(alpha = 0.24f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(bgCol)
+                                            .border(1.2.dp, borderCol, RoundedCornerShape(18.dp))
+                                            .clickable(enabled = selectedChoice == null) {
+                                                selectedChoice = option
+                                            }
+                                            .padding(16.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = option,
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                                            )
+                                            if (selectedChoice != null) {
+                                                if (isCorrect) {
+                                                    Text("¡Correcto! 🎉", color = Color(0xFF81C784), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                                } else if (isSelected) {
+                                                    Text("Incorrecto ❌", color = Color(0xFFEF9A9A), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        3 -> {
                             val topArtist = summary.artists.firstOrNull()
                             Text("TU ARTISTA #1", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp))
                             if (topArtist == null) {
@@ -540,7 +624,7 @@ fun ReplayScreen(
                             }
                         }
 
-                        3 -> {
+                        4 -> {
                             Text("TOP 5 ARTISTAS", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp))
                             Text("1 artista por puesto con su perfil real.", color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodySmall)
                             if (summary.artists.isEmpty()) {
@@ -596,7 +680,7 @@ fun ReplayScreen(
                             }
                         }
 
-                        4 -> {
+                        5 -> {
                             val topSong = summary.songs.firstOrNull()
                             Text("TU HIMNO #1", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp))
                             if (topSong == null) {
@@ -645,7 +729,7 @@ fun ReplayScreen(
                             }
                         }
 
-                        5 -> {
+                        6 -> {
                             Text("TOP 5 CANCIONES", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp))
                             Text("Cada posición muestra 1 canción individual.", color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodySmall)
                             if (summary.songs.isEmpty()) {
@@ -693,7 +777,7 @@ fun ReplayScreen(
                             }
                         }
 
-                        6 -> {
+                        7 -> {
                             Text("TOP 5 GÉNEROS", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp))
                             Text("1 género por puesto según tu historia.", color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodySmall)
                             if (summary.genres.isEmpty()) {
@@ -747,7 +831,7 @@ fun ReplayScreen(
                             }
                         }
 
-                        7 -> {
+                        8 -> {
                             Text("TOP 5 ÁLBUMES", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp))
                             Text("Discos y lanzamientos más sonados.", color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodySmall)
                             if (summary.albums.isEmpty()) {

@@ -833,9 +833,12 @@ fun EssntApp(
                 if (collapsed) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (showMiniPlayer) Arrangement.spacedBy(10.dp) else Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        CollapsedSearchNavButton(
+                            onSearch = { currentTab = MainTab.SEARCH }
+                        )
                         if (showMiniPlayer) {
                             MiniPlayerBar(
                                 state = state,
@@ -1129,6 +1132,35 @@ fun EssntApp(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CollapsedSearchNavButton(
+    onSearch: () -> Unit
+) {
+    val visuals = LocalEssntVisuals.current
+    LiquidGlassSurface(
+        shape = CircleShape,
+        navTranslucent = true,
+        elevation = 18.dp,
+        modifier = Modifier
+            .size(54.dp)
+            .semantics { contentDescription = "Buscar o explorar" }
+            .clickable(onClick = onSearch)
+            .testTag("collapsed_nav_search_button")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = "Buscar",
+                tint = visuals.foreground,
+                modifier = Modifier.size(24.dp)
+            )
         }
     }
 }
