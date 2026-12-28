@@ -145,6 +145,39 @@ object LyricsApi {
             }
         }
 
+    private val albumCache = HashMap<String, String>()
+
+    /**
+     * Album name for a song, read from the same LRCLIB record that holds its lyrics.
+     * Returns null when LRCLIB does not know the song; YouTube itself reports no album.
+     */
+    suspend fun fetchAlbumName(title: String, artist: String): String? =
+        withContext(Dispatchers.IO) {
+            val key = "${title.lowercase().trim()}::${artist.lowercase().trim()}"
+            synchronized(albumCache) {
+                albumCache[key]?.let { return@withContext it.takeIf { name -> name.isNotEmpty() } }
+            }
+            val found = runCatching {
+                val encTitle = URLEncoder.encode(title.trim(), "UTF-8")
+                val encArtist = URLEncoder.encode(artist.trim(), "UTF-8")
+                val (code, body) = httpGet("https://lrclib.net/api/search?track_name=$encTitle&artist_name=$encArtist")
+                if (code != 200) return@runCatching null
+                val arr = JSONArray(body)
+                var name: String? = null
+                for (i in 0 until arr.length()) {
+                    val candidate = arr.optJSONObject(i)?.optString("albumName", "")?.trim().orEmpty()
+                    if (candidate.isNotEmpty() && candidate != "null") {
+                        name = candidate
+                        break
+                    }
+                }
+                name
+            }.getOrNull()
+            // A failed request is not cached, so the next visit retries it.
+            if (found != null) synchronized(albumCache) { albumCache[key] = found }
+            found
+        }
+
     fun clearCache() {
         synchronized(cache) { cache.clear() }
     }

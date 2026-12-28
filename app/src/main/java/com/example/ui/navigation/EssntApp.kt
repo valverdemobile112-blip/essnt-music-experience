@@ -297,7 +297,14 @@ fun EssntApp(
                     }
                 }
             is Route.Player -> Unit
-            is Route.Replay -> ReplayScreen(state = state, onClose = { pop() })
+            is Route.Replay -> ReplayScreen(
+                state = state,
+                onClose = { pop() },
+                onPlayYouTube = { list, i ->
+                    store.playYouTubeQueue(list, i, "Replay 2026")
+                    showPlayer = true
+                }
+            )
             is Route.Login -> LoginScreen(
                 state = state,
                 onClose = { pop() },

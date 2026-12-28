@@ -84,6 +84,8 @@ data class EssntUiState(
     val ytQueueIndex: Int = 0,
     val ytHistory: List<YouTubeTrack> = emptyList(),
     val ytLiked: List<YouTubeTrack> = emptyList(),
+    // Play counts per YouTube song, kept for the Replay rankings (not capped like ytHistory)
+    val replayPlays: List<ReplayPlay> = emptyList(),
     // Google OAuth (youtube.force-ssl) & connected YouTube account playlists
     val ytOAuthClientId: String = "",
     val ytTokens: YouTubeTokenBundle? = null,
@@ -269,6 +271,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 localTracks = p.localTracks,
                 ytHistory = cleanYtHistory,
                 ytLiked = cleanYtLiked,
+                replayPlays = p.replayPlays.filter { it.track.videoId !in brokenIds },
                 ytOAuthClientId = defaultOAuthClientId,
                 ytTokens = p.ytTokens,
                 ytProfile = cleanYtProfile,
@@ -323,6 +326,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 localTracks = s.localTracks,
                 ytHistory = s.ytHistory.take(40),
                 ytLiked = s.ytLiked.take(100),
+                replayPlays = s.replayPlays.take(REPLAY_PLAYS_LIMIT),
                 ytTokens = s.ytTokens,
                 ytProfile = s.ytProfile,
                 ytUserPlaylists = s.ytUserPlaylists,
@@ -522,7 +526,22 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             } else {
                 (listOf(target) + s.ytHistory.filter { it.videoId != target.videoId }).take(40)
             }
+            val updatedPlays = if (!recordHistory) {
+                s.replayPlays
+            } else {
+                val previous = s.replayPlays.firstOrNull { it.track.videoId == target.videoId }
+                val genreId = previous?.genreId
+                    ?: s.genreTracksMap.entries.firstOrNull { entry -> entry.value.any { it.videoId == target.videoId } }?.key
+                val entry = ReplayPlay(
+                    track = target,
+                    count = (previous?.count ?: 0) + 1,
+                    lastAt = System.currentTimeMillis(),
+                    genreId = genreId
+                )
+                (listOf(entry) + s.replayPlays.filter { it.track.videoId != target.videoId }).take(REPLAY_PLAYS_LIMIT)
+            }
             s.copy(
+                replayPlays = updatedPlays,
                 activeYouTubeTrack = target,
                 activeYtForTrackId = null,
                 activeYtLoading = false,
@@ -1406,6 +1425,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                             history = emptyList(),
                             ytLiked = emptyList(),
                             ytHistory = emptyList(),
+                            replayPlays = emptyList(),
                             ytUserPlaylists = emptyList(),
                             seconds = 0L
                         )
@@ -1630,7 +1650,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun clearHistory() {
         val before = _state.value.history
         val beforeYt = _state.value.ytHistory
-        _state.update { it.copy(history = emptyList(), ytHistory = emptyList()) }
+        val beforePlays = _state.value.replayPlays
+        _state.update { it.copy(history = emptyList(), ytHistory = emptyList(), replayPlays = emptyList()) }
         persistLater()
         if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
             viewModelScope.launch {
@@ -1638,7 +1659,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
         }
         showToast("Historial borrado", "Deshacer") {
-            _state.update { it.copy(history = before, ytHistory = beforeYt) }
+            _state.update { it.copy(history = before, ytHistory = beforeYt, replayPlays = beforePlays) }
             persistLater()
         }
     }
@@ -1780,6 +1801,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 playlists = emptyList(),
                 history = emptyList(),
                 ytHistory = emptyList(),
+                replayPlays = emptyList(),
                 ytLiked = emptyList(),
                 seconds = 0L,
                 sample = false

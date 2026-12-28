@@ -102,6 +102,15 @@ data class UserAccount(
     val isCurrent: Boolean = false
 )
 
+/** One song the user played from YouTube, with how many times, for the yearly Replay rankings. */
+@Serializable
+data class ReplayPlay(
+    val track: YouTubeTrack,
+    val count: Int = 1,
+    val lastAt: Long = 0L,
+    val genreId: String? = null
+)
+
 enum class RepeatMode { OFF, ALL, ONE }
 
 @Serializable
@@ -146,6 +155,7 @@ data class PersistedState(
     val localTracks: List<Track> = emptyList(),
     val ytHistory: List<YouTubeTrack> = emptyList(),
     val ytLiked: List<YouTubeTrack> = emptyList(),
+    val replayPlays: List<ReplayPlay> = emptyList(),
     val ytTokens: YouTubeTokenBundle? = null,
     val ytProfile: YouTubeAccountProfile? = null,
     val ytUserPlaylists: List<YouTubePlaylist> = emptyList(),
