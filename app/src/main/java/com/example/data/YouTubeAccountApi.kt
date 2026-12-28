@@ -243,7 +243,7 @@ object YouTubeAccountApi {
                 val tracks = mutableListOf<YouTubeTrack>()
                 var pageToken: String? = null
                 var pages = 0
-                while (pages < 5) {
+                while (pages < 25) {
                     val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${enc(pageToken)}" else ""
                     val url = "$YT_API_BASE/playlistItems?part=snippet,contentDetails&playlistId=${enc(playlistId)}&maxResults=50$tokenParam"
                     val (code, body) = httpGetAuth(url, accessToken)
@@ -295,7 +295,7 @@ object YouTubeAccountApi {
             val tracks = mutableListOf<YouTubeTrack>()
             var pageToken: String? = null
             var pages = 0
-            while (pages < 4) {
+            while (pages < 20) {
                 val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${enc(pageToken)}" else ""
                 val (code, body) = httpGetAuth(
                     "$YT_API_BASE/videos?part=snippet&myRating=like&maxResults=50$tokenParam",

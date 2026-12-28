@@ -1,5 +1,18 @@
 # Changelog — ESSNT MUSIC
 
+## [6.2.0] — 2026-12-28 (versionCode 620)
+### Novedades principales de la versión 6.2.0
+- **Importación completa de playlists masivas de YouTube (hasta 1000+ canciones)**:
+  - Ampliado el límite de paginación de elementos de playlist de YouTube de 250 a 1,250 canciones, asegurando que tus listas grandes se importen íntegras.
+- **Botón `+` en Biblioteca (Crear, Importar enlace YouTube/Spotify y Listas Colab)**:
+  - Añadido un botón de acción rápido en la cabecera de la Biblioteca para crear playlists, importar listas mediante enlace externo de YouTube o Spotify, o crear **Colab Playlists** compartidas.
+- **Fundido cruzado exacto y transiciones de color mejoradas**:
+  - Ajuste preciso del temporizador restante para un fundido cruzado (crossfade) de doble pista más suave y natural, junto a transiciones cromáticas fluidas en el fondo del reproductor.
+- **Letras en vivo: persistencia de respiración y separación por vocalistas (Duet Split)**:
+  - La animación de respiración en las letras activas se mantiene constante hasta pasar al siguiente fragmento. En duetos o colaboraciones (con *feat.* o *&*), las líneas se distribuyen visualmente entre el cantante principal (original) y el invitado.
+- **Volumen ultra agresivo y gestión Bluetooth integrada**:
+  - Ganancia máxima amplificada en el motor de audio (`LoudnessEnhancer` y DSP) para un sonido extremadamente potente, y menú de dispositivos conectados mejorado para emparejar y cambiar de salida Bluetooth sin salir de la app.
+
 ## [6.1.1] — 2026-12-28 (versionCode 611)
 ### Corrección crítica y mejoras en segundo plano
 - **Controladores y auriculares inalámbricos en segundo plano**:
