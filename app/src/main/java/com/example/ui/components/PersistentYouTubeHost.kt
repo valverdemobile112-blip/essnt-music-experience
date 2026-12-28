@@ -104,6 +104,7 @@ fun PersistentYouTubePlayerCard(
     playbackSpeed: Float,
     keepAliveInBackground: Boolean,
     ultraAudioMode: Boolean = true,
+    isOutgoingDeck: Boolean = false,
     seekSerial: Long,
     seekTargetSec: Int,
     externalReloadSignal: Int,
@@ -138,6 +139,7 @@ fun PersistentYouTubePlayerCard(
     val latestBoost by rememberUpdatedState(volumeBoostFactor)
     val latestSpeed by rememberUpdatedState(playbackSpeed)
     val latestUltra by rememberUpdatedState(ultraAudioMode)
+    val latestIsOutgoing by rememberUpdatedState(isOutgoingDeck)
 
     val useNoCookie = embedAttempt >= 1
     val html = remember(video.videoId, reloadNonce, useNoCookie) {
@@ -256,7 +258,9 @@ fun PersistentYouTubePlayerCard(
                             fun onReady() {
                                 mainHandler.post {
                                     playerErrorCode = 0
-                                    latestOnPlaybackError(null)
+                                    if (!latestIsOutgoing) {
+                                        latestOnPlaybackError(null)
+                                    }
                                     val pct = (latestVolume * 100f).toInt().coerceIn(0, 100)
                                     evaluateJavascript(
                                         "window.essntInitState(${if (latestPlaying) "true" else "false"}, $pct, $latestSpeed, $latestBoost, ${if (latestUltra) "true" else "false"});",
@@ -268,6 +272,7 @@ fun PersistentYouTubePlayerCard(
                             @JavascriptInterface
                             fun onStateChange(ytState: Int) {
                                 mainHandler.post {
+                                    if (latestIsOutgoing) return@post
                                     when (ytState) {
                                         1 -> {
                                             playerErrorCode = 0
@@ -283,20 +288,25 @@ fun PersistentYouTubePlayerCard(
                             @JavascriptInterface
                             fun onTimeUpdate(curSec: Int, durSec: Int) {
                                 mainHandler.post {
-                                    latestOnProgress(curSec, durSec)
+                                    if (!latestIsOutgoing) {
+                                        latestOnProgress(curSec, durSec)
+                                    }
                                 }
                             }
 
                             @JavascriptInterface
                             fun onTimeUpdateFloat(curSec: Double, durSec: Double) {
                                 mainHandler.post {
-                                    latestOnProgressFloat(curSec.toFloat(), durSec.toFloat())
+                                    if (!latestIsOutgoing) {
+                                        latestOnProgressFloat(curSec.toFloat(), durSec.toFloat())
+                                    }
                                 }
                             }
 
                             @JavascriptInterface
                             fun onPlayerError(code: Int) {
                                 mainHandler.post {
+                                    if (latestIsOutgoing) return@post
                                     val canFallbackNoCookie = embedAttempt == 0 &&
                                         (code == 153 || code == 152 || code == 150 || code == 101 || code == 5)
                                     if (canFallbackNoCookie) {
@@ -713,7 +723,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                       } else {
                         window.EssntYtBridge.onTimeUpdate(Math.floor(c), Math.floor(d));
                       }
-                      if (d > 3 && c >= d - 0.45 && st === 1) {
+                      if (d > 3 && c >= d - 0.55 && (st === 1 || st === 2 || st === 0)) {
                         emitEndedOnce();
                       }
                     }

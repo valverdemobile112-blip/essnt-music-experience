@@ -224,13 +224,17 @@ object SettingsSchema {
                         SettingItem.Toggle("normalizar", "Normalizar volumen", "Equilibra el nivel entre canciones", true),
                         SettingItem.Choice(
                             "refuerzoVolumen",
-                            "Refuerzo de potencia",
-                            default = "ultra",
+                            "Nivel de volumen",
+                            default = "alto",
                             options = listOf(
-                                ChoiceOption("off", "Estándar (100%)"),
-                                ChoiceOption("alto", "Potente (+10 dB)"),
-                                ChoiceOption("max", "Turbo (+18 dB)"),
-                                ChoiceOption("ultra", "Ultra (+24 dB)")
+                                ChoiceOption("indigencia", "Indigencia"),
+                                ChoiceOption("aburrido", "Aburrido"),
+                                ChoiceOption("bajo", "Bajo"),
+                                ChoiceOption("medio", "Medio"),
+                                ChoiceOption("alto", "Alto"),
+                                ChoiceOption("agresivo", "Agresivo"),
+                                ChoiceOption("rompe_oido", "Rompe oido"),
+                                ChoiceOption("destroza_timpanos", "Destroza tímpanos")
                             )
                         ),
                         SettingItem.Info("formatos", "Formatos compatibles", "FLAC, WAV, ALAC, AAC, MP3, OGG · 24-bit")

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ fun MiniPlayerBar(
     onOpenPlayer: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val visuals = LocalEssntVisuals.current
@@ -59,6 +61,12 @@ fun MiniPlayerBar(
         animationSpec = tween(durationMillis = 450),
         label = "miniProgress"
     )
+    val barHeight by animateDpAsState(
+        targetValue = if (compact) 54.dp else 62.dp,
+        animationSpec = tween(durationMillis = 220),
+        label = "miniBarHeight"
+    )
+    val artSize = if (compact) 36.dp else 42.dp
 
     val title = if (localTrack != null) localTrack.title else ytTrack!!.title
     val subtitle = if (localTrack != null) Catalog.artistNames(localTrack) else ytTrack!!.channelTitle
@@ -66,42 +74,42 @@ fun MiniPlayerBar(
 
     LiquidGlassSurface(
         shape = CircleShape,
-        strong = true,
-        elevation = 16.dp,
+        navTranslucent = true,
+        elevation = if (compact) 14.dp else 16.dp,
         modifier = modifier
             .fillMaxWidth()
-            .height(62.dp)
+            .height(barHeight)
             .clickable(onClick = onOpenPlayer)
             .testTag("mini_player_bar")
     ) {
-        Box(modifier = Modifier.fillMaxWidth().height(62.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(barHeight)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp)
-                    .padding(start = 10.dp, end = 6.dp)
+                    .height(barHeight)
+                    .padding(start = if (compact) 9.dp else 10.dp, end = if (compact) 4.dp else 6.dp)
             ) {
                 if (state.isPureYouTubeSession && ytTrack != null) {
                     RemoteCoverImage(
                         url = ytTrack.thumbnailUrl,
                         highResVideoId = ytTrack.videoId,
-                        size = 42.dp,
-                        radius = 12.dp,
+                        size = artSize,
+                        radius = if (compact) 18.dp else 12.dp,
                         contentDescription = title
                     )
                 } else if (localTrack != null) {
                     CoverImage(
                         resId = Catalog.coverResOf(localTrack),
-                        size = 42.dp,
-                        radius = 12.dp,
+                        size = artSize,
+                        radius = if (compact) 18.dp else 12.dp,
                         contentDescription = title
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (isExplicit) ExplicitBadge()
+                        if (isExplicit && !compact) ExplicitBadge()
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -110,13 +118,15 @@ fun MiniPlayerBar(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = visuals.mutedForeground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (!compact) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onTogglePlay,
@@ -126,7 +136,7 @@ fun MiniPlayerBar(
                         imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.playing) "Pausar" else "Reproducir",
                         tint = visuals.foreground,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(if (compact) 25.dp else 28.dp)
                     )
                 }
                 IconButton(
@@ -137,7 +147,7 @@ fun MiniPlayerBar(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Siguiente",
                         tint = visuals.foreground,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(if (compact) 24.dp else 26.dp)
                     )
                 }
             }
@@ -146,7 +156,7 @@ fun MiniPlayerBar(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 26.dp)
+                        .padding(horizontal = if (compact) 22.dp else 26.dp)
                         .height(2.dp)
                         .clip(CircleShape)
                         .background(visuals.foreground.copy(alpha = 0.14f))

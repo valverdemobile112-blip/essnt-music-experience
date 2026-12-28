@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -62,6 +63,7 @@ data class EssntVisuals(
     val accentForeground: Color,
     val glassFill: Color,
     val glassFillStrong: Color,
+    val navGlassFill: Color,
     val glassBorder: Color,
     val glassHighlight: Color,
     val glassAlphaScale: Float,
@@ -86,6 +88,7 @@ val LocalEssntVisuals = staticCompositionLocalOf {
         accentForeground = DeepBlack,
         glassFill = Color(0xB8161618),
         glassFillStrong = Color(0xD91A1A1D),
+        navGlassFill = Color(0x88141418),
         glassBorder = Color(0x2EFFFFFF),
         glassHighlight = Color(0x24FFFFFF),
         glassAlphaScale = 1f,
@@ -256,8 +259,9 @@ fun EssntTheme(
             accentForeground = accentFg,
             glassFill = Color(0xFF161619).copy(alpha = (0.78f * glassAlphaScale).coerceIn(0.55f, 0.92f)),
             glassFillStrong = Color(0xFF1B1B1F).copy(alpha = (0.90f * glassAlphaScale).coerceIn(0.68f, 0.95f)),
-            glassBorder = Color.White.copy(alpha = 0.16f),
-            glassHighlight = Color.White.copy(alpha = 0.14f),
+            navGlassFill = Color(0xFF121216).copy(alpha = (0.52f * glassAlphaScale).coerceIn(0.36f, 0.66f)),
+            glassBorder = Color.White.copy(alpha = 0.22f),
+            glassHighlight = Color.White.copy(alpha = 0.16f),
             glassAlphaScale = glassAlphaScale,
             blurStrength = blurStrength,
             reduceMotion = reduceMotion,
@@ -279,7 +283,8 @@ fun EssntTheme(
             accentForeground = accentFg,
             glassFill = Color.White.copy(alpha = (0.82f * glassAlphaScale).coerceIn(0.62f, 0.94f)),
             glassFillStrong = Color.White.copy(alpha = (0.92f * glassAlphaScale).coerceIn(0.75f, 0.96f)),
-            glassBorder = Color.Black.copy(alpha = 0.08f),
+            navGlassFill = Color.White.copy(alpha = (0.58f * glassAlphaScale).coerceIn(0.40f, 0.72f)),
+            glassBorder = Color.Black.copy(alpha = 0.11f),
             glassHighlight = Color.White.copy(alpha = 0.72f),
             glassAlphaScale = glassAlphaScale,
             blurStrength = blurStrength,
@@ -356,3 +361,59 @@ fun parseHexColor(hex: String, fallback: Color = Color(0xFF2B2B30)): Color {
         }
     }.getOrDefault(fallback)
 }
+
+fun extractAmbientCoverColors(bitmap: Bitmap?, fallbackTint: Color): Triple<Color, Color, Color> {
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) {
+        return Triple(
+            mixColor(fallbackTint, Color.Black, 0.18f),
+            mixColor(fallbackTint, Color.Black, 0.38f),
+            mixColor(fallbackTint, Color.Black, 0.54f)
+        )
+    }
+    return runCatching {
+        fun sampleBand(yStartFrac: Float, yEndFrac: Float): Color {
+            val w = bitmap.width
+            val h = bitmap.height
+            val yStart = (h * yStartFrac).toInt().coerceIn(0, h - 1)
+            val yEnd = (h * yEndFrac).toInt().coerceIn(yStart + 1, h)
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var count = 0
+            val xStep = (w / 6).coerceAtLeast(1)
+            val yStep = ((yEnd - yStart) / 4).coerceAtLeast(1)
+            var y = yStart
+            while (y < yEnd) {
+                var x = (w / 10).coerceAtLeast(0)
+                while (x < w) {
+                    val px = bitmap.getPixel(x, y)
+                    rSum += android.graphics.Color.red(px)
+                    gSum += android.graphics.Color.green(px)
+                    bSum += android.graphics.Color.blue(px)
+                    count++
+                    x += xStep
+                }
+                y += yStep
+            }
+            if (count == 0) return fallbackTint
+            val raw = Color(
+                red = (rSum / count).toInt().coerceIn(0, 255),
+                green = (gSum / count).toInt().coerceIn(0, 255),
+                blue = (bSum / count).toInt().coerceIn(0, 255)
+            )
+            return mixColor(raw, Color(0xFF0A0A0D), 0.34f)
+        }
+        Triple(
+            sampleBand(0.05f, 0.35f),
+            sampleBand(0.45f, 0.80f),
+            sampleBand(0.70f, 0.96f)
+        )
+    }.getOrElse {
+        Triple(
+            mixColor(fallbackTint, Color.Black, 0.20f),
+            mixColor(fallbackTint, Color.Black, 0.40f),
+            mixColor(fallbackTint, Color.Black, 0.56f)
+        )
+    }
+}
+

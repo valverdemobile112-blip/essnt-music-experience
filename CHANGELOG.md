@@ -1,5 +1,32 @@
 # Changelog — ESSNT MUSIC
 
+## [5.3.0] — 2026-12-28 (versionCode 530)
+### Novedades y mejoras visuales
+- **Barra de navegación e inferior inteligente al hacer scroll**:
+  - Al deslizar hacia abajo en las vistas principales, el mini-reproductor se compacta en una píldora más pequeña alineada abajo junto a un botón circular `+` de Liquid Glass (que reemplaza la barra de pestañas). Al volver hacia arriba o tocar `+`, ambos regresan suavemente a su tamaño completo.
+- **Liquid Glass más translúcido y equilibrado**:
+  - Refinado el cristal líquido de la barra de navegación y mini-reproductor (`navGlassFill`) para dejar pasar más el fondo y los colores sin perder nitidez ni contraste en iconos y botones.
+- **Reproductor: portada fundida sin corte y letras inmersivas**:
+  - Eliminada la línea de separación entre la portada superior y el fondo inferior en el modo **Portada**: la imagen ahora se desvanece progresivamente hacia el color desenfocado del fondo mediante máscara alfa continua.
+  - Eliminado el punto (`•`) en las líneas de letras en vivo.
+  - Después de **6 segundos** reproduciendo en el modo **Letras**, los controles superiores e inferiores se ocultan automáticamente para mostrar las letras a pantalla completa; deslizar hacia arriba sobre las letras vuelve a mostrar los controles al instante.
+- **Menús Push del reproductor adaptados al color de la portada**:
+  - Los menús flotantes abiertos desde el reproductor (menú de los **3 puntos `⋮`**, **Dispositivos conectados**, **Velocidad / ULTRA / Temporizador** y **Selector de playlists**) adaptan dinámicamente el tinte del cristal al color dominante de la portada actual.
+- **Replay completamente renovado y automático**:
+  - Reproducción automática tipo *Stories* con barras de progreso animadas y gestos de mantener presionado o tocar los laterales, eliminando los botones inferiores de navegación.
+  - Nueva identidad musical (*Lo que te define*: arquetipo, rasgos y minutos estimados) con fondos degradados vibrantes animados.
+  - **Top 5 Artistas** con fotos reales de perfil de cada cantante y estrictamente **1 artista principal por puesto**; **Top 5 Canciones** con estrictamente **1 canción individual por puesto** (sin agrupaciones); y **Top 5 Géneros** con **1 género único por puesto**.
+
+- **Nivel de volumen extremo (8 niveles con amplificación 1000x)**:
+  - Añadido nuevo selector en Calidad de audio y menú del reproductor con 8 niveles (*Indigencia*, *Aburrido*, *Bajo*, *Medio*, *Alto*, *Agresivo*, *Rompe oido*, *Destroza tímpanos*).
+  - Multiplicación exponencial de potencia en los últimos 4 niveles (*Agresivo*, *Rompe oido*, *Destroza tímpanos*) con ganancia masiva de hasta 30,000 mB y factor de amplificación de hasta 5,000,000,000x.
+
+### Corregido en motor de audio
+- **Fundido cruzado (Crossfade) de doble reproductor en YouTube y audio local**:
+  - Añadido soporte real de **doble pista simultánea** en el reproductor persistente de YouTube para solapar la canción saliente (fade-out) mientras entra la siguiente (fade-in), junto con cálculo de duración real como respaldo para pistas locales.
+- **Salto automático entre canciones reparado**:
+  - Corregido el autobloqueo de progreso al finalizar una canción (`lastAutoEndedVideoId` / `lastAutoAdvanceAtMs`), ampliado el umbral de detección de fin en WebView, añadido vigilante anti-bloqueo al final de pista y respaldo automático del catálogo cuando la cola se agota con reproducción automática activa.
+
 ## [5.2.3] — 2026-12-28 (versionCode 523)
 ### Auditoría total y corrección de errores críticos
 - **Cierre inesperado corregido al abrir el menú Push de los 3 puntos (`⋮`) y diálogos flotantes**:

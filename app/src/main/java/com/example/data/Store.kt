@@ -139,6 +139,10 @@ data class EssntUiState(
     val ytDuration: Int = 0,
     val ytDurationSec: Float = 0f,
     val ytCrossfadeFactor: Float = 1f,
+    val activeYtDeck: Int = 0,
+    val outgoingYouTubeTrack: YouTubeTrack? = null,
+    val outgoingYtDeck: Int = 1,
+    val outgoingYtVolumeFactor: Float = 0f,
     val positionMs: Long = 0L,
     val ytSeekSerial: Long = 0L,
     val ytSeekTargetSec: Int = 0,
@@ -236,6 +240,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var fadeJob: Job? = null
     private var fadeOutJob: Job? = null
     private var ytFadeInJob: Job? = null
+    private var ytFadeOutJob: Job? = null
     private var artistProfileJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
     private var outgoingPlayer: MediaPlayer? = null
@@ -244,6 +249,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var bassBoost: BassBoost? = null
     private var loadedLocalUri: String? = null
     private var crossfadeTriggeredForTrackId: String? = null
+    private var ytCrossfadeTriggeredVideoId: String? = null
     private var lastAutoEndedVideoId: String? = null
     private var lastAutoAdvanceAtMs: Long = 0L
     @Volatile
@@ -476,10 +482,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 if (s.activeYouTubeTrack != null) {
                     val nowMs = System.currentTimeMillis()
                     val elapsedSinceReport = nowMs - lastYtProgressAtMs
+                    val dur = s.ytDurationSec
+                    val crossfadeSec = s.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
+                    val canTriggerCrossfade = crossfadeSec > 0 && dur > crossfadeSec + 6f && s.repeat != RepeatMode.ONE
                     // Keep lyrics & time advancing smoothly if WebView throttles JS ticks
-                    if (lastYtProgressAtMs > 0L && elapsedSinceReport >= 320L) {
+                    val effectivePos = if (lastYtProgressAtMs > 0L && elapsedSinceReport >= 320L) {
                         val stepSec = 0.2f * s.playbackSpeed.coerceIn(0.5f, 2f)
-                        val dur = s.ytDurationSec
                         val nextFloat = (s.ytPositionSec + stepSec).let {
                             if (dur > 0f) it.coerceAtMost(dur) else it
                         }
@@ -490,8 +498,23 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                                 seconds = if (isFullSecond) it.seconds + 1 else it.seconds
                             )
                         }
-                    } else if (isFullSecond) {
-                        _state.update { it.copy(seconds = it.seconds + 1) }
+                        nextFloat
+                    } else {
+                        if (isFullSecond) _state.update { it.copy(seconds = it.seconds + 1) }
+                        s.ytPositionSec
+                    }
+                    // Fallback end/crossfade watchdog in case WebView suspends JS timers near track end
+                    if (dur > 3f && s.playing) {
+                        val rem = dur - effectivePos
+                        if (canTriggerCrossfade && rem in 0.05f..crossfadeSec.toFloat() &&
+                            ytCrossfadeTriggeredVideoId != s.activeYouTubeTrack.videoId &&
+                            canAdvanceYouTubeQueue(s)
+                        ) {
+                            ytCrossfadeTriggeredVideoId = s.activeYouTubeTrack.videoId
+                            next(auto = true)
+                        } else if (rem <= 0.15f && lastYtProgressAtMs > 0L && elapsedSinceReport >= 400L) {
+                            next(auto = true)
+                        }
                     }
                     continue
                 }
@@ -503,7 +526,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 } else {
                     s.positionMs + 200L
                 }
-                val durMs = track.duration.toLong().coerceAtLeast(0L) * 1000L
+                val realMpDurMs = if (mp != null && loadedLocalUri == track.localUri && track.localUri != null) {
+                    runCatching { mp.duration.toLong() }.getOrDefault(0L)
+                } else 0L
+                val durMs = if (realMpDurMs > 1000L) realMpDurMs else track.duration.toLong().coerceAtLeast(0L) * 1000L
                 val clampedMs = if (durMs > 0L) currentPosMs.coerceAtMost(durMs) else currentPosMs
                 val nextPosSec = (clampedMs / 1000L).toInt()
 
@@ -581,23 +607,33 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val normalizeBonus = if (s.getSettingBool("calidad", "normalizar")) 300 else 0
         val ultraClarityBonus = if (isUltraQualitySelected()) 250 else 0
         val boostBonus = when (s.getSettingString("calidad", "refuerzoVolumen")) {
-            "ultra" -> 2400
-            "max" -> 1800
-            "alto" -> 1000
-            else -> 0
+            "destroza_timpanos" -> 30000
+            "rompe_oido" -> 24000
+            "agresivo" -> 18000
+            "alto" -> 12000
+            "medio" -> 6000
+            "bajo" -> 2000
+            "aburrido" -> 500
+            "indigencia" -> 0
+            else -> 12000
         }
-        return (normalizeBonus + ultraClarityBonus + boostBonus).coerceIn(0, 2900)
+        return (normalizeBonus + ultraClarityBonus + boostBonus).coerceIn(0, 30000)
     }
 
     private fun computeBassStrength(): Short {
         val ultraExtra = if (isUltraQualitySelected()) 80 else 0
         val base = when (_state.value.getSettingString("calidad", "refuerzoVolumen")) {
-            "ultra" -> 480
-            "max" -> 320
-            "alto" -> 180
-            else -> 0
+            "destroza_timpanos" -> 1000
+            "rompe_oido" -> 1000
+            "agresivo" -> 1000
+            "alto" -> 600
+            "medio" -> 400
+            "bajo" -> 200
+            "aburrido" -> 50
+            "indigencia" -> 0
+            else -> 600
         }
-        return (base + ultraExtra).coerceIn(0, 620).toShort()
+        return (base + ultraExtra).coerceIn(0, 1000).toShort()
     }
 
     private fun applyAudioEffects(sessionId: Int) {
@@ -691,7 +727,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun stopPlaybackAndService() {
         pauseMediaPlayer()
-        _state.update { it.copy(playing = false) }
+        ytFadeOutJob?.cancel()
+        _state.update { it.copy(playing = false, outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f) }
         EssntPlaybackService.stop(getApplication())
     }
 
@@ -947,28 +984,73 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun inferSingleGenreId(s: EssntUiState, target: YouTubeTrack): String {
+        s.genreTracksMap.entries.firstOrNull { entry ->
+            entry.value.any { it.videoId == target.videoId }
+        }?.key?.let { return it }
+        val text = "${target.title} ${target.channelTitle}".lowercase()
+        return when {
+            listOf("reggaeton", "reggaetón", "bad bunny", "karol g", "feid", "rauw", "j balvin", "daddy yankee", "ozuna", "myke towers", "quevedo", "anuel", "blessd", "ryan castro").any { it in text } -> "reggaeton"
+            listOf("trap", "duki", "ysy a", "eladio", "arcangel", "bad gyal", "travis scott", "playboi").any { it in text } -> "trap"
+            listOf("corridos", "peso pluma", "natanael", "junior h", "fuerza regida", "carin leon", "salsa", "bachata", "cumbia", "banda", "latina", "shakira", "juanes").any { it in text } -> "latina"
+            listOf("hip hop", "hip-hop", "rap", "kendrick", "drake", "eminem", "residente", "canserbero", "trueno").any { it in text } -> "hiphop"
+            listOf("r&b", "the weeknd", "sza", "frank ocean", "bruno mars", "daniel caesar").any { it in text } -> "rnb"
+            listOf("remix", "dj", "edm", "electro", "techno", "house", "bizarrap", "tiesto", "david guetta", "calvin harris").any { it in text } -> "electronica"
+            listOf("rock", "metal", "punk", "soda stereo", "queen", "nirvana", "foo fighters", "arctic monkeys", "maneskin").any { it in text } -> "rock"
+            listOf("indie", "cuarteto", "babasonicos", "natalia lafourcade", "mon laferte", "kevin kaarl", "mac demarco").any { it in text } -> "indie"
+            listOf("folk", "acustico", "acústico", "unplugged", "guitarra", "silvio").any { it in text } -> "folk"
+            listOf("instrumental", "lofi", "lo-fi", "piano", "beats", "bso", "soundtrack").any { it in text } -> "instrumental"
+            listOf("urbano", "mora", "young miko", "emilia", "tini", "maria becerra", "nicki nicole").any { it in text } -> "urbano"
+            else -> "pop"
+        }
+    }
+
+    private fun canAdvanceYouTubeQueue(s: EssntUiState): Boolean {
+        if (s.repeat == RepeatMode.ONE) return false
+        if (s.ytQueue.size <= 1) return s.autoplay
+        if (s.shuffle || s.repeat == RepeatMode.ALL || s.autoplay) return true
+        return s.ytQueueIndex + 1 < s.ytQueue.size
+    }
+
     // Real YouTube Playback Queue actions
-    fun playYouTubeQueue(tracks: List<YouTubeTrack>, startIndex: Int = 0, source: String = "YouTube") {
+    fun playYouTubeQueue(
+        tracks: List<YouTubeTrack>,
+        startIndex: Int = 0,
+        source: String = "YouTube",
+        crossfadeFromCurrent: Boolean = false
+    ) {
         val distinct = tracks.distinctBy { it.videoId }
         val target = distinct.getOrNull(startIndex) ?: return
         pauseMediaPlayer()
-        val recordHistory = !_state.value.getSettingBool("privacidad", "privada") &&
-            _state.value.getSettingBool("reproduccion", "guardarHistorial")
+        val before = _state.value
+        val crossfadeSec = before.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
+        val previousActive = before.activeYouTubeTrack
+        val shouldCrossfadeDecks = crossfadeFromCurrent &&
+            crossfadeSec > 0 &&
+            before.playing &&
+            previousActive != null &&
+            previousActive.videoId != target.videoId
+
+        val recordHistory = !before.getSettingBool("privacidad", "privada") &&
+            before.getSettingBool("reproduccion", "guardarHistorial")
         _state.update { s ->
             val updatedHist = if (!recordHistory) {
                 s.ytHistory
             } else {
                 (listOf(target) + s.ytHistory.filter { it.videoId != target.videoId }).take(100)
             }
-            val genreId = s.genreTracksMap.entries.firstOrNull { entry ->
-                entry.value.any { it.videoId == target.videoId }
-            }?.key
+            val genreId = inferSingleGenreId(s, target)
             val updatedPlays = ReplayStats.record(
                 s.replayPlays, target, System.currentTimeMillis(), genreId, recordHistory
             )
+            val nextDeck = if (shouldCrossfadeDecks) 1 - s.activeYtDeck else s.activeYtDeck
             s.copy(
                 replayPlays = updatedPlays,
                 activeYouTubeTrack = target,
+                activeYtDeck = nextDeck,
+                outgoingYouTubeTrack = if (shouldCrossfadeDecks) previousActive else null,
+                outgoingYtDeck = if (shouldCrossfadeDecks) s.activeYtDeck else 1 - nextDeck,
+                outgoingYtVolumeFactor = if (shouldCrossfadeDecks) 1f else 0f,
                 activeYtForTrackId = null,
                 activeYtLoading = false,
                 activeYtError = null,
@@ -976,7 +1058,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 ytPositionSec = 0f,
                 ytDuration = 0,
                 ytDurationSec = 0f,
-                ytCrossfadeFactor = if ((_state.value.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0) > 0) 0.08f else 1f,
+                ytCrossfadeFactor = if (crossfadeSec > 0) 0.06f else 1f,
                 ytQueue = distinct,
                 ytQueueIndex = startIndex,
                 ytHistory = updatedHist,
@@ -986,8 +1068,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             )
         }
         lastAutoEndedVideoId = null
+        ytCrossfadeTriggeredVideoId = null
         lastYtProgressAtMs = 0L
-        startYouTubeFadeIn()
+        if (shouldCrossfadeDecks) {
+            startYouTubeDeckFadeOut(crossfadeSec)
+        } else {
+            ytFadeOutJob?.cancel()
+        }
+        startYouTubeFadeIn(waitForPlaybackStart = shouldCrossfadeDecks)
         syncPlaybackService()
         persistLater()
         if (recordHistory) {
@@ -1009,7 +1097,27 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun startYouTubeFadeIn() {
+    private fun startYouTubeDeckFadeOut(crossfadeSec: Int) {
+        ytFadeOutJob?.cancel()
+        if (crossfadeSec <= 0) {
+            _state.update { it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f) }
+            return
+        }
+        ytFadeOutJob = viewModelScope.launch {
+            val steps = (crossfadeSec * 10).coerceIn(10, 60)
+            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(40L, 140L)
+            for (step in 1..steps) {
+                delay(stepDelay)
+                val v = (1f - step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                _state.update { cur ->
+                    if (cur.outgoingYouTubeTrack != null) cur.copy(outgoingYtVolumeFactor = v) else cur
+                }
+            }
+            _state.update { it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f) }
+        }
+    }
+
+    private fun startYouTubeFadeIn(waitForPlaybackStart: Boolean = false) {
         ytFadeInJob?.cancel()
         val crossfadeSec = _state.value.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
         if (crossfadeSec <= 0) {
@@ -1017,13 +1125,23 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             return
         }
         ytFadeInJob = viewModelScope.launch {
-            val steps = (crossfadeSec * 6).coerceIn(8, 30)
-            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(60L, 180L)
+            if (waitForPlaybackStart) {
+                // Wait briefly for the incoming deck WebView to start rendering audio before ramping up
+                var waitedMs = 0L
+                while (waitedMs < 1800L) {
+                    val cur = _state.value
+                    if (!cur.playing || cur.ytPositionSec > 0.08f) break
+                    delay(80L)
+                    waitedMs += 80L
+                }
+            }
+            val steps = (crossfadeSec * 8).coerceIn(10, 40)
+            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(45L, 140L)
             for (step in 1..steps) {
                 delay(stepDelay)
-                val factor = (step.toFloat() / steps.toFloat()).coerceIn(0.08f, 1f)
+                val factor = (0.06f + 0.94f * (step.toFloat() / steps.toFloat())).coerceIn(0.06f, 1f)
                 _state.update {
-                    if (it.activeYouTubeTrack != null && it.ytPositionSec < crossfadeSec + 4f) {
+                    if (it.activeYouTubeTrack != null && it.ytPositionSec < crossfadeSec + 5f) {
                         it.copy(ytCrossfadeFactor = factor)
                     } else {
                         it
@@ -1067,13 +1185,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val cleanDurInt = cleanDur.toInt()
         val durationJustArrived = before.ytDuration == 0 && cleanDurInt > 0
 
-        // Smooth fade-out ramp during the final crossfadeSec seconds of YouTube playback
         val crossfadeSec = before.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
         val remaining = cleanDur - cleanCur
-        val nextFadeFactor = if (crossfadeSec > 0 && cleanDur > crossfadeSec + 5f && remaining in 0f..crossfadeSec.toFloat()) {
+        val canCrossfade = !justSought &&
+            before.playing &&
+            crossfadeSec > 0 &&
+            cleanDur > crossfadeSec + 6f &&
+            remaining in 0.05f..crossfadeSec.toFloat() &&
+            before.repeat != RepeatMode.ONE &&
+            canAdvanceYouTubeQueue(before)
+
+        val nextFadeFactor = if (crossfadeSec > 0 && cleanDur > crossfadeSec + 5f && remaining in 0f..crossfadeSec.toFloat() && !canCrossfade) {
             ytFadeInJob?.cancel()
-            (remaining / crossfadeSec.toFloat()).coerceIn(0f, 1f)
-        } else if (cleanCur >= crossfadeSec.toFloat() + 1f && before.ytCrossfadeFactor < 1f) {
+            (remaining / crossfadeSec.toFloat()).coerceIn(0.06f, 1f)
+        } else if (cleanCur >= crossfadeSec.toFloat() + 1f && before.ytCrossfadeFactor < 1f && ytFadeInJob?.isActive != true) {
             1f
         } else {
             before.ytCrossfadeFactor
@@ -1093,18 +1218,21 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             syncPlaybackService()
         }
 
-        // Rock-solid auto-advance watchdog in case WebView drops onStateChange(0)
+        // Trigger overlapping dual-deck crossfade BEFORE the track finishes
+        if (canCrossfade && ytCrossfadeTriggeredVideoId != activeYt.videoId) {
+            ytCrossfadeTriggeredVideoId = activeYt.videoId
+            next(auto = true)
+            return
+        }
+
+        // End-of-track auto-advance watchdog when crossfade is off or track couldn't crossfade earlier
         if (!justSought &&
             before.playing &&
             cleanDur > 3f &&
-            remaining <= (if (crossfadeSec > 0) 0.45f else 0.35f) &&
-            lastAutoEndedVideoId != activeYt.videoId
+            remaining <= 0.38f &&
+            ytCrossfadeTriggeredVideoId != activeYt.videoId
         ) {
-            if (nowMs - lastAutoAdvanceAtMs > 1500L) {
-                lastAutoEndedVideoId = activeYt.videoId
-                lastAutoAdvanceAtMs = nowMs
-                next(auto = true)
-            }
+            next(auto = true)
         }
     }
 
@@ -1130,6 +1258,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun playTracks(ids: List<String>, startIndex: Int = 0, source: String = "Música local") {
         val trackId = ids.getOrNull(startIndex) ?: return
         val track = Catalog.getTrack(trackId, _state.value.localTracks) ?: return
+        ytFadeOutJob?.cancel()
+        ytFadeInJob?.cancel()
         _state.update {
             it.copy(
                 queue = ids,
@@ -1140,6 +1270,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 source = source,
                 history = appendHistory(it.history, trackId),
                 activeYouTubeTrack = null,
+                outgoingYouTubeTrack = null,
+                outgoingYtVolumeFactor = 0f,
                 activeYtForTrackId = null,
                 activeYtLoading = false,
                 activeYtError = null,
@@ -1167,7 +1299,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun togglePlay() {
         val s = _state.value
         if (s.activeYouTubeTrack != null) {
-            _state.update { it.copy(playing = !it.playing) }
+            val nextPlay = !s.playing
+            if (!nextPlay) {
+                ytFadeOutJob?.cancel()
+            }
+            _state.update {
+                it.copy(
+                    playing = nextPlay,
+                    outgoingYouTubeTrack = if (!nextPlay) null else it.outgoingYouTubeTrack,
+                    outgoingYtVolumeFactor = if (!nextPlay) 0f else it.outgoingYtVolumeFactor
+                )
+            }
             syncPlaybackService()
             return
         }
@@ -1296,14 +1438,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(playing = true) }
                 return
             }
+            val max = s.ytQueue.size
             if (s.ytQueue.size <= 1) {
                 if (s.autoplay) {
-                    val pool = (s.homeCharts + s.genreTracksMap.values.flatten() + s.ytHistory)
+                    val pool = (s.homeCharts + s.genreTracksMap.values.flatten() + s.ytHistory + YouTubeApi.DEFAULT_LICENSED_TRACKS)
                         .distinctBy { it.videoId }
                         .filter { it.videoId != activeId }
                     if (pool.isNotEmpty()) {
                         val combined = listOfNotNull(s.activeYouTubeTrack) + pool
-                        playYouTubeQueue(combined, 1, "Autoplay · ESSNT")
+                        playYouTubeQueue(combined, 1, "Autoplay · ESSNT", crossfadeFromCurrent = true)
                         return
                     }
                 }
@@ -1315,7 +1458,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 }
                 return
             }
-            val nextIdx = if (s.shuffle) {
+            val nextIdx = if (s.shuffle && max > 1) {
                 s.ytQueue.indices.filter { it != s.ytQueueIndex }.random()
             } else {
                 val raw = s.ytQueueIndex + 1
@@ -1327,7 +1470,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     0
                 } else raw
             }
-            playYouTubeQueue(s.ytQueue, nextIdx, s.source)
+            playYouTubeQueue(s.ytQueue, nextIdx, s.source, crossfadeFromCurrent = true)
             return
         }
         if (s.queue.isEmpty()) return

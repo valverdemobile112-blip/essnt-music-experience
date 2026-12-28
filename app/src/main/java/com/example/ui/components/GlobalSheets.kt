@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -146,7 +147,8 @@ fun GlobalSheetsHost(
     onDisconnectYouTube: () -> Unit,
     onCloseYouTubePlaylistPicker: () -> Unit,
     onAddVideoToYouTubePlaylist: (YouTubePlaylist, YouTubeTrack) -> Unit,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    bubbleTintOverride: Color? = null
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
@@ -160,7 +162,11 @@ fun GlobalSheetsHost(
         var sleepStep by remember { mutableIntStateOf(0) }
         val sleepSteps = listOf(null, 15, 30, 60)
 
-        GlassBubbleDialog(onDismissRequest = onCloseMenu) {
+        GlassBubbleDialog(
+            onDismissRequest = onCloseMenu,
+            tintOverride = bubbleTintOverride
+        ) {
+            val visuals = LocalEssntVisuals.current
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -285,7 +291,11 @@ fun GlobalSheetsHost(
         var sleepStepYt by remember(menuYt.videoId) { mutableIntStateOf(0) }
         val sleepSteps = listOf(null, 15, 30, 60)
 
-        GlassBubbleDialog(onDismissRequest = onCloseYouTubeTrackMenu) {
+        GlassBubbleDialog(
+            onDismissRequest = onCloseYouTubeTrackMenu,
+            tintOverride = bubbleTintOverride
+        ) {
+            val visuals = LocalEssntVisuals.current
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -422,7 +432,11 @@ fun GlobalSheetsHost(
     // Playlist picker sheet
     val pickerTrack = Catalog.getTrack(state.pickerTrackId, state.localTracks)
     if (pickerTrack != null) {
-        GlassBubbleDialog(onDismissRequest = onClosePicker) {
+        GlassBubbleDialog(
+            onDismissRequest = onClosePicker,
+            tintOverride = bubbleTintOverride
+        ) {
+            val visuals = LocalEssntVisuals.current
             Column(modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)) {
                 Text(
                     "Añadir a una lista",
@@ -851,7 +865,11 @@ fun GlobalSheetsHost(
 
     // Live LRCLIB Lyrics Push Bubble (for Search & YouTube results)
     if (state.showLiveLyricsBubble) {
-        GlassBubbleDialog(onDismissRequest = onCloseLiveLyricsBubble) {
+        GlassBubbleDialog(
+            onDismissRequest = onCloseLiveLyricsBubble,
+            tintOverride = bubbleTintOverride
+        ) {
+            val visuals = LocalEssntVisuals.current
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
@@ -1505,7 +1523,11 @@ fun GlobalSheetsHost(
         var newListTitle by remember(ytPickerTrack.videoId) { mutableStateOf("") }
         var addingPlaylistId by remember(ytPickerTrack.videoId) { mutableStateOf<String?>(null) }
 
-        GlassBubbleDialog(onDismissRequest = onCloseYouTubePlaylistPicker) {
+        GlassBubbleDialog(
+            onDismissRequest = onCloseYouTubePlaylistPicker,
+            tintOverride = bubbleTintOverride
+        ) {
+            val visuals = LocalEssntVisuals.current
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

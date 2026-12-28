@@ -3,6 +3,7 @@ package com.example.ui.navigation
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,9 +12,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -29,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,11 +46,14 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,21 +70,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import com.example.data.Catalog
 import com.example.data.EssntStore
 import com.example.data.EssntUiState
@@ -84,6 +97,7 @@ import com.example.ui.components.GlobalSheetsHost
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PersistentYouTubePlayerCard
+import com.example.ui.components.rememberRemoteBitmap
 import com.example.ui.screens.AlbumScreen
 import com.example.ui.screens.ArtistProfileScreen
 import com.example.ui.screens.ArtistScreen
@@ -114,6 +128,8 @@ import com.example.ui.screens.UpdaterScreen
 import com.example.ui.screens.WelcomeOnboardingScreen
 import com.example.ui.screens.YouTubePlaylistScreen
 import com.example.ui.theme.LocalEssntVisuals
+import com.example.ui.theme.extractAmbientCoverColors
+import com.example.ui.theme.parseHexColor
 
 enum class MainTab(
     val label: String,
@@ -207,10 +223,15 @@ fun EssntApp(
     var videoSlotBounds by remember { mutableStateOf<Rect?>(null) }
 
     val boostFactor = when (state.getSettingString("calidad", "refuerzoVolumen")) {
-        "ultra" -> 3.2f
-        "max" -> 2.5f
-        "alto" -> 1.8f
-        else -> 1.0f
+        "destroza_timpanos" -> 5000000000f
+        "rompe_oido" -> 5000000f
+        "agresivo" -> 5000f
+        "alto" -> 5.0f
+        "medio" -> 2.0f
+        "bajo" -> 1.0f
+        "aburrido" -> 0.5f
+        "indigencia" -> 0.2f
+        else -> 5.0f
     }
     val keepBgAlive = state.getSettingBool("reproduccion", "segundoPlano")
     val ultraAudioEnabled = state.isUltraAudioActive
@@ -240,8 +261,34 @@ fun EssntApp(
         currentRoute !is Route.Updater && currentRoute !is Route.Modules &&
         currentRoute !is Route.Backup && currentRoute !is Route.MyDashboard
 
+    var navCollapsed by remember { mutableStateOf(false) }
+    LaunchedEffect(currentRoute, currentTab) {
+        navCollapsed = false
+    }
+
+    val chromeScrollConnection = remember(showBottomBar, showPlayer) {
+        object : NestedScrollConnection {
+            private var accum = 0f
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!showBottomBar || showPlayer) return Offset.Zero
+                val dy = available.y
+                if ((dy < 0f && accum > 0f) || (dy > 0f && accum < 0f)) accum = 0f
+                accum += dy
+                if (accum < -28f && !navCollapsed) {
+                    navCollapsed = true
+                    accum = 0f
+                } else if (accum > 24f && navCollapsed) {
+                    navCollapsed = false
+                    accum = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
     // Generous content clearance so scrolling items never hide under floating bars
     val listBottomPadding = when {
+        showBottomBar && navCollapsed -> 96.dp
         showBottomBar && showMiniPlayer -> 182.dp
         showBottomBar -> 112.dp
         showMiniPlayer -> 108.dp
@@ -253,66 +300,86 @@ fun EssntApp(
             .fillMaxSize()
             .background(visuals.background)
     ) {
-        // Persistent root-level YouTube player host: closing PlayerScreen NEVER stops audio!
-        if (activeYt != null) {
-            val showOverlayVideo = showPlayer && videoSlotBounds != null
-            val bounds = videoSlotBounds
-            val hostModifier = if (showOverlayVideo && bounds != null) {
-                val widthDp = with(density) { bounds.width.toDp() }
-                val heightDp = with(density) { bounds.height.toDp() }
-                Modifier
-                    .zIndex(5f)
-                    .offset { IntOffset(bounds.left.toInt(), bounds.top.toInt()) }
-                    .size(widthDp, heightDp)
-            } else {
-                Modifier
-                    .zIndex(-1f)
-                    .align(Alignment.TopStart)
-                    .size(220.dp, 124.dp)
-                    .graphicsLayer { alpha = 0.01f }
+        // Dual persistent root-level YouTube decks (Deck 0 & Deck 1) for true overlapping crossfades
+        val outgoingYt = state.outgoingYouTubeTrack
+        listOf(0, 1).forEach { deck ->
+            key(deck) {
+                val isActiveDeck = activeYt != null && state.activeYtDeck == deck
+                val isOutgoing = outgoingYt != null && state.outgoingYtDeck == deck && !isActiveDeck
+                val deckTrack = when {
+                    isActiveDeck -> activeYt
+                    isOutgoing -> outgoingYt
+                    else -> null
+                }
+                if (deckTrack != null) {
+                    val showOverlayVideo = isActiveDeck && showPlayer && videoSlotBounds != null
+                    val bounds = videoSlotBounds
+                    val hostModifier = if (showOverlayVideo && bounds != null) {
+                        val widthDp = with(density) { bounds.width.toDp() }
+                        val heightDp = with(density) { bounds.height.toDp() }
+                        Modifier
+                            .zIndex(5f)
+                            .offset { IntOffset(bounds.left.toInt(), bounds.top.toInt()) }
+                            .size(widthDp, heightDp)
+                    } else {
+                        Modifier
+                            .zIndex(-1f)
+                            .align(Alignment.TopStart)
+                            .size(160.dp, 90.dp)
+                            .graphicsLayer { alpha = 0.01f }
+                    }
+                    val deckVolume = if (isActiveDeck) {
+                        (state.volume * state.ytCrossfadeFactor).coerceIn(0f, 1f)
+                    } else {
+                        (state.volume * state.outgoingYtVolumeFactor).coerceIn(0f, 1f)
+                    }
+                    PersistentYouTubePlayerCard(
+                        video = deckTrack,
+                        playing = state.playing,
+                        volume = deckVolume,
+                        volumeBoostFactor = boostFactor,
+                        playbackSpeed = state.playbackSpeed,
+                        keepAliveInBackground = keepBgAlive,
+                        ultraAudioMode = ultraAudioEnabled,
+                        isOutgoingDeck = isOutgoing,
+                        seekSerial = if (isActiveDeck) state.ytSeekSerial else 0L,
+                        seekTargetSec = if (isActiveDeck) state.ytSeekTargetSec else 0,
+                        externalReloadSignal = if (isActiveDeck) ytReloadSignal else 0,
+                        interactive = showOverlayVideo,
+                        onPlayingSynced = { if (isActiveDeck) store.syncYouTubePlaying(it) },
+                        onProgress = { cur, dur -> if (isActiveDeck) store.updateYouTubeProgress(cur, dur) },
+                        onProgressFloat = { cur, dur -> if (isActiveDeck) store.updateYouTubeProgressFloat(cur, dur) },
+                        onPlaybackError = { errMsg ->
+                            if (isActiveDeck) {
+                                ytPlaybackError = errMsg
+                                if (errMsg != null) {
+                                    triedYtIds = triedYtIds + deckTrack.videoId
+                                    store.syncYouTubePlaying(false)
+                                }
+                            }
+                        },
+                        searchingAlt = searchingAltYt,
+                        onFindAlternate = {
+                            if (isActiveDeck && !searchingAltYt) {
+                                searchingAltYt = true
+                                val excluded = triedYtIds + deckTrack.videoId
+                                store.switchToAlternateYouTubeVersion(deckTrack, excluded) { found ->
+                                    searchingAltYt = false
+                                    if (found) ytPlaybackError = null
+                                }
+                            }
+                        },
+                        onEnded = { if (isActiveDeck) store.next(auto = true) },
+                        onOpenExternal = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(deckTrack.url)))
+                            }
+                        },
+                        cornerRadius = 22.dp,
+                        modifier = hostModifier
+                    )
+                }
             }
-            PersistentYouTubePlayerCard(
-                video = activeYt,
-                playing = state.playing,
-                volume = (state.volume * state.ytCrossfadeFactor).coerceIn(0f, 1f),
-                volumeBoostFactor = boostFactor,
-                playbackSpeed = state.playbackSpeed,
-                keepAliveInBackground = keepBgAlive,
-                ultraAudioMode = ultraAudioEnabled,
-                seekSerial = state.ytSeekSerial,
-                seekTargetSec = state.ytSeekTargetSec,
-                externalReloadSignal = ytReloadSignal,
-                interactive = showOverlayVideo,
-                onPlayingSynced = { store.syncYouTubePlaying(it) },
-                onProgress = { cur, dur -> store.updateYouTubeProgress(cur, dur) },
-                onProgressFloat = { cur, dur -> store.updateYouTubeProgressFloat(cur, dur) },
-                onPlaybackError = { errMsg ->
-                    ytPlaybackError = errMsg
-                    if (errMsg != null) {
-                        triedYtIds = triedYtIds + activeYt.videoId
-                        store.syncYouTubePlaying(false)
-                    }
-                },
-                searchingAlt = searchingAltYt,
-                onFindAlternate = {
-                    if (!searchingAltYt) {
-                        searchingAltYt = true
-                        val excluded = triedYtIds + activeYt.videoId
-                        store.switchToAlternateYouTubeVersion(activeYt, excluded) { found ->
-                            searchingAltYt = false
-                            if (found) ytPlaybackError = null
-                        }
-                    }
-                },
-                onEnded = { store.next(auto = true) },
-                onOpenExternal = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
-                    }
-                },
-                cornerRadius = 22.dp,
-                modifier = hostModifier
-            )
         }
 
         // Active Screen Content with fluid transitions (stays visible underneath PlayerScreen swipe-down)
@@ -322,7 +389,10 @@ fun EssntApp(
                 fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
                     fadeOut(tween(150))
             },
-            label = "routeTransition"
+            label = "routeTransition",
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(chromeScrollConnection)
         ) { r ->
             when (r) {
                 is Route.Tabs -> {
@@ -462,6 +532,10 @@ fun EssntApp(
                 onPlayYouTube = { list, i ->
                     store.playYouTubeQueue(list, i, "Replay 2026")
                     showPlayer = true
+                },
+                onOpenArtistProfile = { name ->
+                    store.loadArtistProfile(name)
+                    push(Route.ArtistProfile(name))
                 }
             )
             is Route.Login -> LoginScreen(
@@ -739,33 +813,70 @@ fun EssntApp(
             }
         }
 
-        // Bottom Floating Chrome (MiniPlayer + 5-Tab Liquid Glass Bar)
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AnimatedVisibility(
-                visible = showMiniPlayer,
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut() + slideOutVertically { it / 2 }
-            ) {
-                MiniPlayerBar(
-                    state = state,
-                    onOpenPlayer = { push(Route.Player) },
-                    onTogglePlay = { store.togglePlay() },
-                    onNext = { store.next() }
-                )
-            }
+        // Bottom Floating Chrome: expands stacked MiniPlayer + 5-Tab Bar, or morphs on scroll-down to compact inline MiniPlayer + circular (+) button
+        if (showBottomBar || showMiniPlayer) {
+            AnimatedContent(
+                targetState = showBottomBar && navCollapsed,
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) + scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                    )) togetherWith fadeOut(tween(160))
+                },
+                label = "bottomChromeMorph",
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) { collapsed ->
+                if (collapsed) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (showMiniPlayer) Arrangement.spacedBy(10.dp) else Arrangement.End,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (showMiniPlayer) {
+                            MiniPlayerBar(
+                                state = state,
+                                onOpenPlayer = { push(Route.Player) },
+                                onTogglePlay = { store.togglePlay() },
+                                onNext = { store.next() },
+                                compact = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        CollapsedPlusNavButton(
+                            onExpand = { navCollapsed = false }
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AnimatedVisibility(
+                            visible = showMiniPlayer,
+                            enter = fadeIn() + slideInVertically { it / 2 },
+                            exit = fadeOut() + slideOutVertically { it / 2 }
+                        ) {
+                            MiniPlayerBar(
+                                state = state,
+                                onOpenPlayer = { push(Route.Player) },
+                                onTogglePlay = { store.togglePlay() },
+                                onNext = { store.next() },
+                                compact = false
+                            )
+                        }
 
-            if (showBottomBar) {
-                FloatingLiquidGlassNavBar(
-                    selected = currentTab,
-                    onSelect = { currentTab = it }
-                )
+                        if (showBottomBar) {
+                            FloatingLiquidGlassNavBar(
+                                selected = currentTab,
+                                onSelect = { currentTab = it }
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -850,12 +961,18 @@ fun EssntApp(
 
         // Floating Toast / Undo Snackbar
         state.toast?.let { toast ->
+            val toastBottomPad = when {
+                showBottomBar && navCollapsed -> 82.dp
+                showBottomBar && showMiniPlayer -> 168.dp
+                showBottomBar || showMiniPlayer -> 96.dp
+                else -> 28.dp
+            }
             Box(
                 modifier = Modifier
                     .zIndex(10f)
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (showBottomBar && showMiniPlayer) 168.dp else if (showBottomBar || showMiniPlayer) 96.dp else 28.dp)
+                    .padding(bottom = toastBottomPad)
                     .padding(horizontal = 20.dp)
             ) {
                 Surface(
@@ -889,6 +1006,28 @@ fun EssntApp(
                     }
                 }
             }
+        }
+
+        val activeTintYt = if (showPlayer) activeYt else null
+        val activeTintLocal = if (showPlayer && !state.isPureYouTubeSession) state.currentTrack else null
+        val activeTintYtBmp = rememberRemoteBitmap(
+            url = activeTintYt?.thumbnailUrl,
+            highResVideoId = activeTintYt?.videoId
+        )
+        val activeTintLocalBmp = remember(activeTintLocal?.id) {
+            activeTintLocal?.let {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    BitmapFactory.decodeResource(context.resources, Catalog.coverResOf(it), opts)
+                }.getOrNull()
+            }
+        }
+        val playerBubbleTint = if (showPlayer && state.getSettingBool("apariencia", "fondo")) {
+            val coverBmp = if (activeTintYt != null && (state.isPureYouTubeSession || activeTintLocal == null)) activeTintYtBmp else activeTintLocalBmp
+            val fallbackHex = activeTintLocal?.let { Catalog.tintOf(it) } ?: "#3A1A22"
+            extractAmbientCoverColors(coverBmp, parseHexColor(fallbackHex)).second
+        } else {
+            null
         }
 
         // Global Sheets (Track menu, Playlist picker, Account switcher)
@@ -953,7 +1092,8 @@ fun EssntApp(
             onDisconnectYouTube = { store.disconnectYouTubeAccount() },
             onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },
             onAddVideoToYouTubePlaylist = { pl, yt -> store.addVideoToYouTubePlaylist(pl, yt) },
-            onToast = { store.showToast(it) }
+            onToast = { store.showToast(it) },
+            bubbleTintOverride = playerBubbleTint
         )
 
         if (showAvatarEditor) {
@@ -994,6 +1134,35 @@ fun EssntApp(
 }
 
 @Composable
+private fun CollapsedPlusNavButton(
+    onExpand: () -> Unit
+) {
+    val visuals = LocalEssntVisuals.current
+    LiquidGlassSurface(
+        shape = CircleShape,
+        navTranslucent = true,
+        elevation = 18.dp,
+        modifier = Modifier
+            .size(54.dp)
+            .semantics { contentDescription = "Expandir navegación" }
+            .clickable(onClick = onExpand)
+            .testTag("collapsed_nav_expand_button")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Expandir barra de navegación",
+                tint = visuals.foreground,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun FloatingLiquidGlassNavBar(
     selected: MainTab,
     onSelect: (MainTab) -> Unit
@@ -1001,7 +1170,7 @@ private fun FloatingLiquidGlassNavBar(
     val visuals = LocalEssntVisuals.current
     LiquidGlassSurface(
         shape = RoundedCornerShape(34.dp),
-        strong = true,
+        navTranslucent = true,
         elevation = 20.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -1019,13 +1188,13 @@ private fun FloatingLiquidGlassNavBar(
                 val isSelected = tab == selected
                 val pillColor by animateColorAsState(
                     targetValue = if (isSelected) {
-                        if (visuals.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+                        if (visuals.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.11f)
                     } else Color.Transparent,
                     animationSpec = tween(220),
                     label = "navPill"
                 )
                 val itemTint by animateColorAsState(
-                    targetValue = if (isSelected) visuals.foreground else visuals.mutedForeground,
+                    targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
                     animationSpec = tween(200),
                     label = "navTint"
                 )

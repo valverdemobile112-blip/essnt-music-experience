@@ -273,7 +273,7 @@ class StoreTest {
         assertTrue(wifiChoice.options.any { it.value == "ultra" })
         assertEquals("ultra", state.getSettingString("calidad", "wifi"))
         assertTrue(state.getSettingBool("calidad", "ultraDsp"))
-        assertEquals("ultra", state.getSettingString("calidad", "refuerzoVolumen"))
+        assertEquals("alto", state.getSettingString("calidad", "refuerzoVolumen"))
     }
 
     @Test
@@ -336,7 +336,53 @@ class StoreTest {
             settings = normalOnly.settings + ("calidad.refuerzoVolumen" to "ultra")
         )
         assertTrue(boostOnly.isUltraAudioActive)
-        assertTrue(UpdaterApi.isNewerVersion("5.2.3", "5.2.2"))
-        assertFalse(UpdaterApi.isNewerVersion("5.2.3", "5.2.3"))
+        assertTrue(UpdaterApi.isNewerVersion("5.3.0", "5.2.3"))
+        assertFalse(UpdaterApi.isNewerVersion("5.3.0", "5.3.0"))
+        assertEquals(0, defaults.activeYtDeck)
+        assertNull(defaults.outgoingYouTubeTrack)
+    }
+
+    @Test
+    fun replayStats_enforcesSingleArtistSingleSongSingleGenreAndPersonality() {
+        assertEquals("Quevedo", com.example.data.ReplayStats.primaryArtistName("Quevedo feat. Mora - Columbia", "Quevedo - Topic"))
+        assertEquals("Quevedo", com.example.data.ReplayStats.primaryArtistName("Columbia", "Quevedo & Mora - Topic"))
+        assertEquals("Bad Bunny", com.example.data.ReplayStats.primaryArtistName("Tití Me Preguntó", "Bad BunnyVEVO"))
+        assertEquals("Columbia", com.example.data.ReplayStats.cleanSongTitle("Quevedo - Columbia (Official Video)", "Quevedo"))
+        assertEquals("Reggaetón", com.example.data.ReplayStats.singleGenreName("reggaeton"))
+
+        val now = 1766918400000L // 2025-12-28
+        val year = com.example.data.ReplayStats.yearAt(now)
+        val t1 = com.example.data.YouTubeTrack("v1", "Quevedo - Columbia (Video Oficial)", "Quevedo - Topic", url = "https://youtu.be/v1")
+        val t1Duplicate = com.example.data.YouTubeTrack("v1b", "Columbia (Audio)", "Quevedo & Mora", url = "https://youtu.be/v1b")
+        val t2 = com.example.data.YouTubeTrack("v2", "Feid - Luna", "FeidVEVO", url = "https://youtu.be/v2")
+
+        var plays = emptyList<com.example.data.ReplayPlay>()
+        plays = com.example.data.ReplayStats.record(plays, t1, now, "reggaeton", enabled = true)
+        plays = com.example.data.ReplayStats.record(plays, t1, now + 1000L, "reggaeton", enabled = true)
+        plays = com.example.data.ReplayStats.record(plays, t1Duplicate, now + 2000L, "reggaeton", enabled = true)
+        plays = com.example.data.ReplayStats.record(plays, t2, now + 3000L, "urbano", enabled = true)
+
+        val summary = com.example.data.ReplayStats.summarize(plays, year)
+        assertEquals(2, summary.songs.size)
+        assertEquals("Columbia", summary.songs.first().name)
+        assertEquals("Quevedo", summary.songs.first().subtitle)
+        assertEquals(3, summary.songs.first().count)
+        assertEquals("Quevedo", summary.artists.first().name)
+        assertEquals("Feid", summary.artists[1].name)
+        assertFalse(summary.artists.any { it.name.contains("&") || it.name.contains("feat", ignoreCase = true) })
+        assertTrue(summary.genres.isNotEmpty())
+        assertTrue(summary.estimatedMinutes > 0)
+        assertEquals("Pulso Urbano", summary.personality.archetype)
+    }
+
+    @Test
+    fun volumeLevels_support8ExtremeTiers() {
+        val levels = listOf("indigencia", "aburrido", "bajo", "medio", "alto", "agresivo", "rompe_oido", "destroza_timpanos")
+        levels.forEach { level ->
+            val state = EssntUiState(
+                settings = mapOf("calidad.refuerzoVolumen" to level)
+            )
+            assertEquals(level, state.getSettingString("calidad", "refuerzoVolumen"))
+        }
     }
 }

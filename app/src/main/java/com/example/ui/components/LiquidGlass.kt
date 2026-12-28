@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.LocalEssntVisuals
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.mixColor
 
 /**
  * Advanced Liquid Glass surface: translucent frosted tint, subtle top specular sheen,
@@ -67,27 +70,32 @@ fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(28.dp),
     strong: Boolean = false,
+    navTranslucent: Boolean = false,
     elevation: Dp = 14.dp,
     tintOverride: Color? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
-    val baseFill = tintOverride ?: if (strong) visuals.glassFillStrong else visuals.glassFill
-    val shadowAmbient = if (visuals.isDark) Color.Black.copy(alpha = 0.6f) else Color.Black.copy(alpha = 0.14f)
-    val shadowSpot = if (visuals.isDark) Color.Black.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.18f)
+    val baseFill = tintOverride ?: when {
+        navTranslucent -> visuals.navGlassFill
+        strong -> visuals.glassFillStrong
+        else -> visuals.glassFill
+    }
+    val shadowAmbient = if (visuals.isDark) Color.Black.copy(alpha = if (navTranslucent) 0.42f else 0.6f) else Color.Black.copy(alpha = 0.14f)
+    val shadowSpot = if (visuals.isDark) Color.Black.copy(alpha = if (navTranslucent) 0.50f else 0.72f) else Color.Black.copy(alpha = 0.18f)
 
     val sheenBrush = Brush.linearGradient(
-        colors = if (visuals.isDark) {
+        colors = if (visuals.isDark || tintOverride != null) {
             listOf(
-                Color.White.copy(alpha = 0.14f * visuals.blurStrength),
-                Color.White.copy(alpha = 0.03f),
+                Color.White.copy(alpha = (if (navTranslucent) 0.22f else 0.14f) * visuals.blurStrength),
+                Color.White.copy(alpha = if (navTranslucent) 0.06f else 0.03f),
                 Color.Transparent
             )
         } else {
             listOf(
-                Color.White.copy(alpha = 0.85f),
-                Color.White.copy(alpha = 0.30f),
-                Color.White.copy(alpha = 0.10f)
+                Color.White.copy(alpha = if (navTranslucent) 0.76f else 0.85f),
+                Color.White.copy(alpha = if (navTranslucent) 0.24f else 0.30f),
+                Color.White.copy(alpha = 0.08f)
             )
         },
         start = Offset(0f, 0f),
@@ -95,17 +103,17 @@ fun LiquidGlassSurface(
     )
 
     val borderBrush = Brush.linearGradient(
-        colors = if (visuals.isDark) {
+        colors = if (visuals.isDark || tintOverride != null) {
             listOf(
-                Color.White.copy(alpha = 0.28f),
-                Color.White.copy(alpha = 0.10f),
-                Color.White.copy(alpha = 0.18f)
+                Color.White.copy(alpha = if (navTranslucent) 0.38f else 0.28f),
+                Color.White.copy(alpha = if (navTranslucent) 0.14f else 0.10f),
+                Color.White.copy(alpha = if (navTranslucent) 0.24f else 0.18f)
             )
         } else {
             listOf(
                 Color.White.copy(alpha = 0.95f),
-                Color.Black.copy(alpha = 0.08f),
-                Color.Black.copy(alpha = 0.10f)
+                Color.Black.copy(alpha = if (navTranslucent) 0.12f else 0.08f),
+                Color.Black.copy(alpha = if (navTranslucent) 0.14f else 0.10f)
             )
         }
     )
@@ -124,7 +132,7 @@ fun LiquidGlassSurface(
                 drawRect(brush = sheenBrush)
                 drawContent()
             }
-            .border(width = 0.9.dp, brush = borderBrush, shape = shape),
+            .border(width = if (navTranslucent) 1.dp else 0.9.dp, brush = borderBrush, shape = shape),
         content = content
     )
 }
@@ -229,6 +237,7 @@ fun GlassPillBadge(
 fun GlassBubbleDialog(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    tintOverride: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
@@ -246,7 +255,29 @@ fun GlassBubbleDialog(
         label = "bubbleAlpha"
     )
 
-    val scrimColor = Color.Black.copy(alpha = (if (visuals.isDark) 0.56f else 0.34f) * alpha)
+    val scrimColor = Color.Black.copy(alpha = (if (visuals.isDark || tintOverride != null) 0.56f else 0.34f) * alpha)
+
+    val adaptedTint = tintOverride?.let { coverColor ->
+        mixColor(coverColor, Color(0xFF0A0A0F), 0.36f).copy(alpha = 0.88f)
+    }
+    val bubbleVisuals = if (tintOverride != null) {
+        val elevated = mixColor(tintOverride, Color.White, 0.16f).copy(alpha = 0.24f)
+        visuals.copy(
+            isDark = true,
+            background = mixColor(tintOverride, Color(0xFF09090D), 0.55f),
+            surface = mixColor(tintOverride, Color(0xFF0E0E13), 0.45f),
+            surfaceElevated = elevated,
+            foreground = PureWhite,
+            mutedForeground = Color.White.copy(alpha = 0.74f),
+            border = Color.White.copy(alpha = 0.18f),
+            accent = PureWhite,
+            accentForeground = Color(0xFF0D0D12),
+            glassFill = adaptedTint ?: visuals.glassFill,
+            glassFillStrong = adaptedTint ?: visuals.glassFillStrong
+        )
+    } else {
+        visuals
+    }
 
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -256,42 +287,45 @@ fun GlassBubbleDialog(
             dismissOnClickOutside = true
         )
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrimColor)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismissRequest
-                )
-                .padding(horizontal = 20.dp, vertical = 24.dp)
-        ) {
-            LiquidGlassSurface(
-                shape = RoundedCornerShape(32.dp),
-                strong = true,
-                elevation = 24.dp,
-                modifier = modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 390.dp)
-                    .scale(scale)
-                    .alpha(alpha)
+        CompositionLocalProvider(LocalEssntVisuals provides bubbleVisuals) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scrimColor)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}
+                        onClick = onDismissRequest
                     )
+                    .padding(horizontal = 20.dp, vertical = 24.dp)
             ) {
-                Column(
-                    modifier = Modifier
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(32.dp),
+                    strong = true,
+                    elevation = 24.dp,
+                    tintOverride = adaptedTint,
+                    modifier = modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    content = content
-                )
+                        .widthIn(max = 390.dp)
+                        .scale(scale)
+                        .alpha(alpha)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        content = content
+                    )
+                }
             }
         }
     }
