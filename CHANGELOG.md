@@ -1,5 +1,10 @@
 # Changelog — ESSNT MUSIC
 
+## [6.1.1] — 2026-12-28 (versionCode 611)
+### Corrección crítica y mejoras en segundo plano
+- **Controladores y auriculares inalámbricos en segundo plano**:
+  - Implementado receptor global `MediaButtonReceiver` e inicialización robusta de `MediaSession` en `EssntPlaybackService`. Los botones de pausa, siguiente, anterior y los gestos táctiles de auriculares Bluetooth o de cable ahora funcionan instantáneamente incluso cuando la app está en segundo plano o cerrada.
+
 ## [6.0.0] — 2026-12-28 (versionCode 600)
 ### Novedades principales de la versión 6.0.0
 - **Tarjetas interactivas con clips de video épicos en silencio**:

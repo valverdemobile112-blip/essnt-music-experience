@@ -14,8 +14,8 @@ android {
         applicationId = "com.aistudio.essntmusic.xqkwmr"
         minSdk = 24
         targetSdk = 36
-        versionCode = 600
-        versionName = "6.0.0"
+        versionCode = 611
+        versionName = "6.1.1"
 
         vectorDrawables {
             useSupportLibrary = true
