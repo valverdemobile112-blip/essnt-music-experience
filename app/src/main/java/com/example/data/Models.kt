@@ -115,6 +115,26 @@ data class ReplayPlay(
 
 enum class RepeatMode { OFF, ALL, ONE }
 
+enum class UpdateChannel(val key: String, val label: String) {
+    STABLE("stable", "Estable"),
+    BETA("beta", "Beta");
+
+    companion object {
+        fun fromKey(raw: String?): UpdateChannel =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: STABLE
+    }
+}
+
+@Serializable
+data class FlowSession(
+    val id: String,
+    val name: String,
+    val mood: String = "Libre",
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val localTrackIds: List<String> = emptyList(),
+    val ytTracks: List<YouTubeTrack> = emptyList()
+)
+
 @Serializable
 data class UpdateManifest(
     val version: String,
@@ -127,6 +147,7 @@ data class UpdateManifest(
     val changelog: List<String>,
     val apkUrl: String? = null,
     val sha256: String? = null,
+    val isPrerelease: Boolean = false,
     val mandatory: Boolean = false
 )
 
@@ -169,8 +190,11 @@ data class PersistedState(
     val dismissedUpdateVersion: String? = null,
     val customUpdateUrl: String? = null,
     val githubUpdateToken: String? = null,
+    val updateChannel: String = "stable",
     val lastUpdateCheck: String = "Nunca comprobado",
-    val lastUpdatedDate: String = "27 dic 2026"
+    val lastUpdatedDate: String = "28 dic 2026",
+    val flowSessions: List<FlowSession> = emptyList(),
+    val disabledModules: List<String> = emptyList()
 )
 
 data class SearchResults(

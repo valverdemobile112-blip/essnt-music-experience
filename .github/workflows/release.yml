@@ -1,4 +1,4 @@
-name: ESSNT MUSIC Release APK
+name: ESSNT MUSIC Build & Release
 
 on:
   push:
@@ -7,13 +7,29 @@ on:
     branches:
       - main
       - master
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publicar oficialmente en GitHub Releases'
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: 'Marcar como Beta / Prerelease'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-and-verify:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,13 +41,30 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # Direct official Android cmdline-tools setup (replaces android-actions/setup-android@v3
+      # which fails trying to install the deprecated 'tools' SDK package).
+      - name: Install Android SDK (current packages)
+        run: |
+          SDK_ROOT="${RUNNER_TEMP}/android-sdk"
+          mkdir -p "${SDK_ROOT}/cmdline-tools"
+          curl -sSL -o "${RUNNER_TEMP}/cmdline-tools.zip" \
+            "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
+          unzip -q "${RUNNER_TEMP}/cmdline-tools.zip" -d "${SDK_ROOT}/cmdline-tools"
+          mv "${SDK_ROOT}/cmdline-tools/cmdline-tools" "${SDK_ROOT}/cmdline-tools/latest"
+          rm -f "${RUNNER_TEMP}/cmdline-tools.zip"
 
-      - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "${SDK_ROOT}/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Prepare signing keystore & Firebase config
+          yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+      - name: Verify signing keystore & Firebase config
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
@@ -42,16 +75,8 @@ jobs:
             elif [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
             else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storetype PKCS12 \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+              echo "::error::Falta la clave de firma original (ANDROID_DEBUG_KEYSTORE_BASE64). Se detiene para no romper actualizaciones de usuarios existentes."
+              exit 1
             fi
           fi
 
@@ -61,66 +86,52 @@ jobs:
             elif [ -f firebase-applet-config.json ]; then
               python3 - <<'PY'
           import json, re
-
           with open("firebase-applet-config.json", "r", encoding="utf-8") as f:
               fb = json.load(f)
           with open("app/build.gradle.kts", "r", encoding="utf-8") as f:
               gradle_txt = f.read()
-
           m = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle_txt)
           pkg = m.group(1) if m else "com.aistudio.essntmusic.xqkwmr"
           sender = fb.get("messagingSenderId", "")
-          project_id = fb.get("projectId", "")
-          storage_bucket = fb.get("storageBucket", "")
-          api_key = fb.get("apiKey", "")
-          oauth_client_id = fb.get("oAuthClientId", "")
-          app_id_raw = fb.get("appId", "")
-          suffix = app_id_raw.split(":")[-1] if ":" in app_id_raw else "aa0ce4101f826ce517379c"
+          suffix = fb.get("appId", "").split(":")[-1]
           android_app_id = f"1:{sender}:android:{suffix}"
-
-          oauth_clients = []
-          if oauth_client_id:
-              oauth_clients.append({"client_id": oauth_client_id, "client_type": 3})
-
+          oauth_clients = [{"client_id": fb.get("oAuthClientId", ""), "client_type": 3}] if fb.get("oAuthClientId") else []
           out = {
               "project_info": {
                   "project_number": sender,
-                  "project_id": project_id,
-                  "storage_bucket": storage_bucket,
+                  "project_id": fb.get("projectId", ""),
+                  "storage_bucket": fb.get("storageBucket", ""),
               },
-              "client": [
-                  {
-                      "client_info": {
-                          "mobilesdk_app_id": android_app_id,
-                          "android_client_info": {"package_name": pkg},
-                      },
-                      "oauth_client": oauth_clients,
-                      "api_key": [{"current_key": api_key}],
-                      "services": {
-                          "appinvite_service": {
-                              "other_platform_oauth_client": oauth_clients
-                          }
-                      },
-                  }
-              ],
+              "client": [{
+                  "client_info": {
+                      "mobilesdk_app_id": android_app_id,
+                      "android_client_info": {"package_name": pkg},
+                  },
+                  "oauth_client": oauth_clients,
+                  "api_key": [{"current_key": fb.get("apiKey", "")}],
+                  "services": {"appinvite_service": {"other_platform_oauth_client": oauth_clients}},
+              }],
               "configuration_version": "1",
           }
           with open("app/google-services.json", "w", encoding="utf-8") as f:
               json.dump(out, f, indent=2)
-          print("Synthesized app/google-services.json for", pkg)
           PY
             fi
           fi
 
-      - name: Extract app version from Gradle
+      - name: Extract version metadata from Gradle
         id: meta
         run: |
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
-          if [ -z "$VERSION" ]; then
-            echo "Could not determine versionName from app/build.gradle.kts"
+          CODE=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n 1)
+          APP_ID=$(grep -oP 'applicationId\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          if [ -z "$VERSION" ] || [ -z "$CODE" ] || [ -z "$APP_ID" ]; then
+            echo "::error::Could not extract version/versionCode/applicationId from app/build.gradle.kts"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Cache Gradle packages
@@ -136,26 +147,60 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Run unit tests & build APK
+        run: ./gradlew :app:testDebugUnitTest assembleDebug --no-daemon
 
-      - name: Prepare Release APK asset
+      - name: Verify APK package, version, signature & generate SHA-256
+        id: verify
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "ESSNT-MUSIC-v${{ steps.meta.outputs.version }}.apk"
+          APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
+          APK_OUT="ESSNT-MUSIC-v${{ steps.meta.outputs.version }}.apk"
+          SHA_OUT="${APK_OUT}.sha256"
+          cp "$APK_SRC" "$APK_OUT"
 
-      - name: Publish to GitHub Releases
+          AAPT2="${ANDROID_HOME}/build-tools/36.0.0/aapt2"
+          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
+
+          "$AAPT2" dump badging "$APK_OUT" | grep -q "name='${{ steps.meta.outputs.app_id }}'"
+          "$AAPT2" dump badging "$APK_OUT" | grep -q "versionCode='${{ steps.meta.outputs.code }}'"
+          "$AAPT2" dump badging "$APK_OUT" | grep -q "versionName='${{ steps.meta.outputs.version }}'"
+
+          "$APKSIGNER" verify --print-certs "$APK_OUT" | tee signature-check.txt
+          sha256sum "$APK_OUT" > "$SHA_OUT"
+          SHA_HEX=$(awk '{print $1}' "$SHA_OUT")
+          echo "sha256=${SHA_HEX}" >> "$GITHUB_OUTPUT"
+          echo "apk_file=${APK_OUT}" >> "$GITHUB_OUTPUT"
+          echo "sha_file=${SHA_OUT}" >> "$GITHUB_OUTPUT"
+          cat "$SHA_OUT"
+
+      - name: Upload APK and SHA-256 build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ESSNT-MUSIC-v${{ steps.meta.outputs.version }}-build-${{ steps.meta.outputs.code }}
+          path: |
+            ${{ steps.verify.outputs.apk_file }}
+            ${{ steps.verify.outputs.sha_file }}
+          retention-days: 30
+
+      # Official Release ONLY on v* tags or explicit workflow_dispatch with publish_release=true.
+      - name: Publish official GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: ESSNT MUSIC ${{ steps.meta.outputs.tag }}
+          name: ESSNT MUSIC v${{ steps.meta.outputs.version }}
           target_commitish: ${{ github.sha }}
-          body: |
-            ## ESSNT MUSIC ${{ steps.meta.outputs.tag }}
-            - Nueva versión **${{ steps.meta.outputs.version }}** publicada directamente en **GitHub Releases**.
-            - Incluye mejoras del actualizador oficial, cabeceras seguras (sin HTTP 403) e instalador APK directo.
-          files: |
-            ESSNT-MUSIC-${{ steps.meta.outputs.tag }}.apk
+          prerelease: ${{ inputs.prerelease == true || contains(steps.meta.outputs.version, '-beta') || contains(steps.meta.outputs.version, '-alpha') || contains(steps.meta.outputs.version, '-rc') }}
           draft: false
-          prerelease: false
-          make_latest: true
+          make_latest: ${{ !(inputs.prerelease == true || contains(steps.meta.outputs.version, '-beta') || contains(steps.meta.outputs.version, '-alpha') || contains(steps.meta.outputs.version, '-rc')) }}
           generate_release_notes: true
+          body: |
+            ## ESSNT MUSIC v${{ steps.meta.outputs.version }}
+            - **versionCode:** `${{ steps.meta.outputs.code }}`
+            - **applicationId:** `${{ steps.meta.outputs.app_id }}`
+            - **SHA-256:** `${{ steps.verify.outputs.sha256 }}`
+
+            Consulta `CHANGELOG.md` para ver todos los cambios de esta versión.
+          files: |
+            ${{ steps.verify.outputs.apk_file }}
+            ${{ steps.verify.outputs.sha_file }}

@@ -25,6 +25,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
@@ -85,7 +88,10 @@ fun LibraryScreen(
     onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenLocalMusic: () -> Unit,
-    onCreatePlaylist: () -> Unit
+    onCreatePlaylist: () -> Unit,
+    onOpenFlow: () -> Unit = {},
+    onOpenSmartLibrary: () -> Unit = {},
+    onOpenStats: () -> Unit = {}
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
@@ -343,6 +349,22 @@ fun LibraryScreen(
                 icon = Icons.Rounded.Download,
                 label = "Descargas",
                 onClick = onOpenDownloads
+            )
+            NavRow(
+                icon = Icons.Rounded.AutoAwesome,
+                label = "ESSNT Flow",
+                value = if (state.flowSessions.isNotEmpty()) "${state.flowSessions.size}" else null,
+                onClick = onOpenFlow
+            )
+            NavRow(
+                icon = Icons.Rounded.AutoFixHigh,
+                label = "Biblioteca inteligente",
+                onClick = onOpenSmartLibrary
+            )
+            NavRow(
+                icon = Icons.Rounded.BarChart,
+                label = "Estadísticas",
+                onClick = onOpenStats
             )
             NavRow(
                 icon = Icons.Rounded.Folder,

@@ -26,6 +26,7 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
@@ -80,6 +81,7 @@ object UpdaterApi {
     suspend fun checkForUpdates(
         endpointUrl: String = DEFAULT_MANIFEST_URL,
         githubToken: String = "",
+        channel: UpdateChannel = UpdateChannel.STABLE,
         currentVersion: String = BuildConfig.VERSION_NAME,
         currentVersionCode: Int = BuildConfig.VERSION_CODE
     ): UpdateCheckOutcome = withContext(Dispatchers.IO) {
@@ -93,9 +95,9 @@ object UpdaterApi {
 
         try {
             val manifestResult: Result<UpdateManifest?> = if (repoRef != null) {
-                fetchFromGitHubReleases(repoRef, token)
+                fetchFromGitHubReleases(repoRef, token, channel)
             } else {
-                fetchFromDirectUrl(cleanUrl, token)
+                fetchFromDirectUrl(cleanUrl, token, channel)
             }
 
             val manifest = manifestResult.getOrElse { err ->
@@ -104,7 +106,8 @@ object UpdaterApi {
                     else -> UpdateCheckOutcome.Error(err.message ?: "No se pudo conectar con GitHub Releases.")
                 }
             } ?: return@withContext UpdateCheckOutcome.NoReleases(
-                "No se encontraron lanzamientos publicados en GitHub Releases."
+                if (channel == UpdateChannel.BETA) "No hay versiones Beta publicadas en GitHub Releases."
+                else "No hay versiones estables publicadas en GitHub Releases."
             )
 
             evaluateManifestVersion(manifest, currentVersion, currentVersionCode)
@@ -144,16 +147,27 @@ object UpdaterApi {
 
     private class NoReleasesException(message: String) : Exception(message)
 
-    private fun fetchFromGitHubReleases(repo: GitHubRepoRef, token: String?): Result<UpdateManifest?> {
+    private fun fetchFromGitHubReleases(
+        repo: GitHubRepoRef,
+        token: String?,
+        channel: UpdateChannel = UpdateChannel.STABLE
+    ): Result<UpdateManifest?> {
         val hasToken = !token.isNullOrBlank()
-        val listUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=10"
+        val listUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=20"
         val (listCode, listBody) = httpGet(listUrl, isGitHubApi = true, token = token)
         if (listCode in 200..299) {
             val arr = runCatching { jsonParser.parseToJsonElement(listBody).jsonArray }.getOrNull()
             if (arr != null) {
-                val bestFromList = parseHighestGitHubRelease(arr, hasAuthToken = hasToken)
-                if (bestFromList != null) return Result.success(bestFromList)
+                val bestFromList = parseHighestGitHubRelease(arr, hasAuthToken = hasToken, channel = channel)
+                if (bestFromList != null) {
+                    val resolved = enrichSha256IfMissing(bestFromList, arr, token)
+                    return Result.success(resolved)
+                }
             }
+        }
+
+        if (channel == UpdateChannel.BETA && listCode in 200..299) {
+            return Result.failure(NoReleasesException("Aún no hay versiones Beta publicadas en GitHub Releases."))
         }
 
         val latestApiUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases/latest"
@@ -162,15 +176,26 @@ object UpdaterApi {
         when (code) {
             in 200..299 -> {
                 val obj = runCatching { jsonParser.parseToJsonElement(body).jsonObject }.getOrNull()
+                val isPre = obj?.get("prerelease")?.jsonPrimitive?.booleanOrNull == true
+                if (channel == UpdateChannel.STABLE && isPre) {
+                    return Result.failure(NoReleasesException("Solo hay versiones Beta disponibles; no hay una versión estable nueva."))
+                }
                 val manifest = obj?.let { parseGitHubRelease(it, hasAuthToken = hasToken) }
-                return if (manifest != null) Result.success(manifest)
-                else Result.failure(IllegalStateException("El lanzamiento de GitHub no tiene un formato de versión válido."))
+                return if (manifest != null) {
+                    val resolved = if (manifest.sha256.isNullOrBlank()) {
+                        val shaUrl = findChecksumAssetUrl(obj["assets"] as? JsonArray, hasToken)
+                        if (shaUrl != null) manifest.copy(sha256 = fetchRemoteSha256(shaUrl, token)) else manifest
+                    } else manifest
+                    Result.success(resolved)
+                } else {
+                    Result.failure(IllegalStateException("El lanzamiento de GitHub no tiene un formato de versión válido."))
+                }
             }
             404 -> {
                 if (listCode in 200..299) {
                     return Result.failure(NoReleasesException("Aún no hay lanzamientos publicados en GitHub Releases."))
                 }
-                val webFallback = fetchGitHubReleaseFromWeb(repo)
+                val webFallback = if (channel == UpdateChannel.STABLE) fetchGitHubReleaseFromWeb(repo) else null
                 if (webFallback != null) return Result.success(webFallback)
                 return Result.failure(
                     NoReleasesException(
@@ -184,33 +209,84 @@ object UpdaterApi {
                 )
             }
             403, 429 -> {
-                val webFallback = fetchGitHubReleaseFromWeb(repo)
+                val webFallback = if (channel == UpdateChannel.STABLE) fetchGitHubReleaseFromWeb(repo) else null
                 if (webFallback != null) return Result.success(webFallback)
                 return Result.failure(
                     IllegalStateException("GitHub API devolvió HTTP $code. Intenta de nuevo en unos minutos o añade un token de GitHub.")
                 )
             }
             else -> {
-                val webFallback = fetchGitHubReleaseFromWeb(repo)
+                val webFallback = if (channel == UpdateChannel.STABLE) fetchGitHubReleaseFromWeb(repo) else null
                 if (webFallback != null) return Result.success(webFallback)
                 return Result.failure(IllegalStateException("GitHub respondió con código HTTP $code."))
             }
         }
     }
 
-    internal fun parseHighestGitHubReleaseFromJson(rawJson: String, hasAuthToken: Boolean = false): UpdateManifest? {
-        val arr = runCatching { jsonParser.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return null
-        return parseHighestGitHubRelease(arr, hasAuthToken)
+    private fun enrichSha256IfMissing(manifest: UpdateManifest, releases: JsonArray, token: String?): UpdateManifest {
+        if (!manifest.sha256.isNullOrBlank()) return manifest
+        val matchingObj = releases.firstOrNull { el ->
+            val obj = el as? JsonObject ?: return@firstOrNull false
+            extractSemverVersion(obj.str("tag_name"), obj.str("name")) == manifest.version
+        } as? JsonObject ?: return manifest
+        val shaUrl = findChecksumAssetUrl(matchingObj["assets"] as? JsonArray, !token.isNullOrBlank()) ?: return manifest
+        val fetched = fetchRemoteSha256(shaUrl, token) ?: return manifest
+        return manifest.copy(sha256 = fetched)
     }
 
-    internal fun parseHighestGitHubRelease(arr: JsonArray, hasAuthToken: Boolean = false): UpdateManifest? {
+    private fun findChecksumAssetUrl(assets: JsonArray?, hasAuthToken: Boolean): String? {
+        if (assets == null) return null
+        for (el in assets) {
+            val asset = el as? JsonObject ?: continue
+            val name = asset.str("name").lowercase(Locale.US)
+            if (name.endsWith(".sha256") || name.endsWith(".sha256sum") || name.contains("sha256sums")) {
+                val apiUrl = asset.str("url").takeIf { it.startsWith("https://") }
+                val browserUrl = asset.str("browser_download_url").takeIf { it.startsWith("https://") }
+                return if (hasAuthToken && apiUrl != null) apiUrl else (browserUrl ?: apiUrl)
+            }
+        }
+        return null
+    }
+
+    private fun fetchRemoteSha256(url: String, token: String?): String? {
+        return runCatching {
+            val isApi = url.contains("api.github.com")
+            val (code, body) = httpGet(url, isGitHubApi = isApi, token = token, acceptOctetStream = isApi)
+            if (code in 200..299) parseSha256Hex(body) else null
+        }.getOrNull()
+    }
+
+    internal fun parseSha256Hex(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val match = Regex("""\b([a-fA-F0-9]{64})\b""").find(raw) ?: return null
+        return match.groupValues[1].lowercase(Locale.US)
+    }
+
+    internal fun parseHighestGitHubReleaseFromJson(
+        rawJson: String,
+        hasAuthToken: Boolean = false,
+        channel: UpdateChannel = UpdateChannel.STABLE
+    ): UpdateManifest? {
+        val arr = runCatching { jsonParser.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return null
+        return parseHighestGitHubRelease(arr, hasAuthToken, channel)
+    }
+
+    internal fun parseHighestGitHubRelease(
+        arr: JsonArray,
+        hasAuthToken: Boolean = false,
+        channel: UpdateChannel = UpdateChannel.STABLE
+    ): UpdateManifest? {
         var best: UpdateManifest? = null
         for (element in arr) {
             val obj = element as? JsonObject ?: continue
             val isDraft = obj["draft"]?.jsonPrimitive?.booleanOrNull == true
+            val isPrerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull == true
             if (isDraft) continue
+            if (channel == UpdateChannel.STABLE && isPrerelease) continue
             val candidate = parseGitHubRelease(obj, hasAuthToken) ?: continue
-            if (best == null || isNewerVersion(candidate.version, best.version)) {
+            if (best == null || isNewerVersion(candidate.version, best.version) ||
+                (candidate.version == best.version && candidate.versionCode > best.versionCode)
+            ) {
                 best = candidate
             }
         }
@@ -302,7 +378,11 @@ object UpdaterApi {
         )
     }
 
-    private fun fetchFromDirectUrl(cleanUrl: String, token: String?): Result<UpdateManifest?> {
+    private fun fetchFromDirectUrl(
+        cleanUrl: String,
+        token: String?,
+        channel: UpdateChannel = UpdateChannel.STABLE
+    ): Result<UpdateManifest?> {
         val hasToken = !token.isNullOrBlank()
         val (code, body) = httpGet(cleanUrl, isGitHubApi = cleanUrl.contains("api.github.com"), token = token)
         return when {
@@ -312,7 +392,7 @@ object UpdaterApi {
                 val trimmed = body.trim()
                 val element = jsonParser.parseToJsonElement(trimmed)
                 val manifest = if (element is JsonArray) {
-                    parseHighestGitHubRelease(element, hasAuthToken = hasToken)
+                    parseHighestGitHubRelease(element, hasAuthToken = hasToken, channel = channel)
                 } else {
                     val root = element.jsonObject
                     if (root.containsKey("tag_name")) parseGitHubRelease(root, hasAuthToken = hasToken) else parseCustomManifest(root)
@@ -326,12 +406,14 @@ object UpdaterApi {
         val rawTag = json.str("tag_name")
         val releaseName = json.str("name")
         val version = extractSemverVersion(rawTag, releaseName) ?: return null
+        val isPrerelease = json["prerelease"]?.jsonPrimitive?.booleanOrNull == true
         val bodyText = json.str("body")
         val published = json.str("published_at").take(10).ifBlank { "Reciente" }
         val assets = json["assets"] as? JsonArray
 
         var apkUrl: String? = null
         var sizeBytes = 0L
+        var assetSha256: String? = null
         if (assets != null) {
             for (assetEl in assets) {
                 val asset = assetEl as? JsonObject ?: continue
@@ -341,29 +423,36 @@ object UpdaterApi {
                     val browserUrl = asset.str("browser_download_url").takeIf { it.startsWith("https://") }
                     apkUrl = if (hasAuthToken && apiAssetUrl != null) apiAssetUrl else (browserUrl ?: apiAssetUrl)
                     sizeBytes = asset["size"]?.jsonPrimitive?.longOrNull ?: 0L
+                    val digestRaw = asset.str("digest").removePrefix("sha256:")
+                    assetSha256 = parseSha256Hex(digestRaw)
                     break
                 }
             }
         }
 
+        val bodySha256 = Regex("""(?i)sha[-_ ]?256[:\s`]*([a-f0-9]{64})""").find(bodyText)?.groupValues?.getOrNull(1)?.lowercase(Locale.US)
+        val parsedVersionCode = Regex("""(?i)versioncode[:\s`]*(\d+)""").find(bodyText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+
         val changelogLines = bodyText
             .lineSequence()
             .map { it.trim().removePrefix("-").removePrefix("*").removePrefix("#").trim() }
             .filter { it.isNotEmpty() }
-            .take(8)
+            .take(10)
             .toList()
             .ifEmpty { listOf(releaseName.ifBlank { "Mejoras de rendimiento y estabilidad" }) }
 
         return UpdateManifest(
             version = version,
-            versionCode = 0,
+            versionCode = parsedVersionCode,
             runtimeVersion = version,
-            releaseChannel = "Estable (GitHub Releases)",
+            releaseChannel = if (isPrerelease) "Beta (Prerelease)" else "Estable (GitHub Releases)",
             releaseDate = published,
             sizeLabel = if (sizeBytes > 0L) formatBytes(sizeBytes) else "Paquete APK",
             summary = releaseName.ifBlank { "ESSNT MUSIC v$version" },
             changelog = changelogLines,
             apkUrl = apkUrl,
+            sha256 = assetSha256 ?: bodySha256,
+            isPrerelease = isPrerelease,
             mandatory = false
         )
     }
@@ -416,10 +505,43 @@ object UpdaterApi {
         return false
     }
 
+    fun computeSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun verifyFileSha256(actualHex: String, expectedHex: String?): Boolean {
+        val expected = parseSha256Hex(expectedHex) ?: return true
+        return actualHex.equals(expected, ignoreCase = true)
+    }
+
+    private fun hasValidApkHeader(file: File): Boolean {
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(4)
+                val read = input.read(header)
+                read == 4 &&
+                    header[0] == 0x50.toByte() && // P
+                    header[1] == 0x4B.toByte() && // K
+                    header[2] == 0x03.toByte() &&
+                    header[3] == 0x04.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
         githubToken: String = "",
+        expectedSha256: String? = null,
         onProgress: (DownloadProgress) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         if (!apkUrl.startsWith("https://")) {
@@ -508,6 +630,20 @@ object UpdaterApi {
                 targetFile.delete()
                 return@withContext Result.failure(IllegalStateException("El archivo descargado está vacío."))
             }
+            if (!hasValidApkHeader(targetFile)) {
+                targetFile.delete()
+                return@withContext Result.failure(IllegalStateException("El archivo descargado no es un APK válido (cabecera dañada)."))
+            }
+            val expectedClean = parseSha256Hex(expectedSha256)
+            if (expectedClean != null) {
+                val actualHex = computeSha256(targetFile)
+                if (!verifyFileSha256(actualHex, expectedClean)) {
+                    targetFile.delete()
+                    return@withContext Result.failure(
+                        IllegalStateException("La verificación SHA-256 falló. Descarga cancelada por seguridad.")
+                    )
+                }
+            }
             onProgress(DownloadProgress(downloaded, if (totalBytes > 0L) totalBytes else downloaded, lastSpeed))
             Result.success(targetFile)
         } catch (e: CancellationException) {
@@ -559,14 +695,22 @@ object UpdaterApi {
         else String.format(Locale.US, "%.0f KB", bytes.toDouble() / 1024.0)
     }
 
-    private fun httpGet(urlString: String, isGitHubApi: Boolean, token: String?): Pair<Int, String> {
+    private fun httpGet(
+        urlString: String,
+        isGitHubApi: Boolean,
+        token: String?,
+        acceptOctetStream: Boolean = false
+    ): Pair<Int, String> {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             requestMethod = "GET"
             connectTimeout = 9000
             readTimeout = 9000
             setRequestProperty("User-Agent", if (isGitHubApi) APP_USER_AGENT else WEB_USER_AGENT)
-            if (isGitHubApi) {
+            if (acceptOctetStream) {
+                setRequestProperty("Accept", "application/octet-stream")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            } else if (isGitHubApi) {
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             } else {

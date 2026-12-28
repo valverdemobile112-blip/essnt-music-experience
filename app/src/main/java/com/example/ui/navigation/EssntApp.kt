@@ -70,14 +70,17 @@ import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.screens.AlbumScreen
 import com.example.ui.screens.ArtistScreen
+import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.FlowSessionsScreen
 import com.example.ui.screens.GenreScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.LocalMusicScreen
 import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.ModulesScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.PlaylistEditScreen
 import com.example.ui.screens.PlaylistScreen
@@ -87,6 +90,8 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsChoiceScreen
 import com.example.ui.screens.SettingsIndexScreen
 import com.example.ui.screens.SettingsSectionScreen
+import com.example.ui.screens.SmartLibraryScreen
+import com.example.ui.screens.StatsScreen
 import com.example.ui.screens.UpdaterScreen
 import com.example.ui.screens.WelcomeOnboardingScreen
 import com.example.ui.screens.YouTubePlaylistScreen
@@ -114,6 +119,11 @@ sealed class Route {
     data object LocalMusic : Route()
     data object SettingsIndex : Route()
     data object Updater : Route()
+    data object Modules : Route()
+    data object Flow : Route()
+    data object SmartLibrary : Route()
+    data object Stats : Route()
+    data object Backup : Route()
     data class Album(val id: String) : Route()
     data class Playlist(val id: String) : Route()
     data class Artist(val id: String) : Route()
@@ -163,7 +173,8 @@ fun EssntApp(
         currentRoute !is Route.Replay && currentRoute !is Route.Login &&
         currentRoute !is Route.PlaylistEdit && currentRoute !is Route.SettingsIndex &&
         currentRoute !is Route.SettingsSection && currentRoute !is Route.SettingsChoice &&
-        currentRoute !is Route.Updater
+        currentRoute !is Route.Updater && currentRoute !is Route.Modules &&
+        currentRoute !is Route.Backup
 
     // Generous content clearance so scrolling items never hide under floating bars
     val listBottomPadding = when {
@@ -270,7 +281,10 @@ fun EssntApp(
                                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
                                 onOpenDownloads = { push(Route.Downloads) },
                                 onOpenLocalMusic = { push(Route.LocalMusic) },
-                                onCreatePlaylist = { push(Route.PlaylistEdit()) }
+                                onCreatePlaylist = { push(Route.PlaylistEdit()) },
+                                onOpenFlow = { push(Route.Flow) },
+                                onOpenSmartLibrary = { push(Route.SmartLibrary) },
+                                onOpenStats = { push(Route.Stats) }
                             )
                             MainTab.SEARCH -> SearchScreen(
                                 state = state,
@@ -441,7 +455,9 @@ fun EssntApp(
                 state = state,
                 onBack = { pop() },
                 onOpenSection = { push(Route.SettingsSection(it)) },
-                onOpenUpdater = { push(Route.Updater) }
+                onOpenUpdater = { push(Route.Updater) },
+                onOpenModules = { push(Route.Modules) },
+                onOpenBackup = { push(Route.Backup) }
             )
             is Route.SettingsSection -> SettingsSectionScreen(
                 sectionId = r.sectionId,
@@ -486,7 +502,41 @@ fun EssntApp(
                 onCheckUpdates = { store.checkForUpdates(manual = true) },
                 onOpenUpdateBubble = { store.openUpdateDialog() },
                 onSetManifestUrl = { store.setUpdateManifestUrl(it) },
-                onSetGithubToken = { store.setGithubUpdateToken(it) }
+                onSetGithubToken = { store.setGithubUpdateToken(it) },
+                onSetChannel = { store.setUpdateChannel(it) }
+            )
+            is Route.Modules -> ModulesScreen(
+                state = state,
+                onBack = { pop() },
+                onToggleModule = { id, enabled -> store.toggleModule(id, enabled) }
+            )
+            is Route.Flow -> FlowSessionsScreen(
+                state = state,
+                bottomPadding = listBottomPadding,
+                onBack = { pop() },
+                onSaveSession = { name, mood -> store.saveCurrentQueueAsFlowSession(name, mood) },
+                onPlaySession = { session ->
+                    store.playFlowSession(session)
+                    showPlayer = true
+                },
+                onDeleteSession = { store.deleteFlowSession(it) }
+            )
+            is Route.SmartLibrary -> SmartLibraryScreen(
+                state = state,
+                bottomPadding = listBottomPadding,
+                onBack = { pop() },
+                onCleanLocalDuplicates = { store.cleanDuplicateLocalTracks() }
+            )
+            is Route.Stats -> StatsScreen(
+                state = state,
+                bottomPadding = listBottomPadding,
+                onBack = { pop() }
+            )
+            is Route.Backup -> BackupScreen(
+                state = state,
+                onBack = { pop() },
+                onExportJson = { store.exportBackupJson() },
+                onRestoreJson = { store.restoreBackupJson(it) }
             )
             }
         }

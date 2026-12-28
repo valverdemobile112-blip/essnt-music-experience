@@ -23,7 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,7 +61,9 @@ fun SettingsIndexScreen(
     state: EssntUiState,
     onBack: () -> Unit,
     onOpenSection: (String) -> Unit,
-    onOpenUpdater: () -> Unit
+    onOpenUpdater: () -> Unit,
+    onOpenModules: () -> Unit = {},
+    onOpenBackup: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
@@ -138,9 +142,78 @@ fun SettingsIndexScreen(
             }
         }
 
+        // ESSNT 4.0 Modular Tools (Internal Modules & Safe Backup)
+        item {
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "ESSNT 4.0 · MÓDULOS Y DATOS",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                color = visuals.mutedForeground,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(visuals.surface)
+                    .border(0.7.dp, visuals.border, RoundedCornerShape(24.dp))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenModules)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("settings_modules_row")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(visuals.surfaceElevated)
+                    ) {
+                        Icon(Icons.Rounded.Extension, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Módulos internos", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), color = visuals.foreground)
+                        Text("Flow, Smart Library, Stats, Lyrics, Discover y Backup", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
+                }
+                HorizontalDivider(color = visuals.border, thickness = 0.6.dp, modifier = Modifier.padding(start = 70.dp, end = 16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenBackup)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("settings_backup_row")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(visuals.surfaceElevated)
+                    ) {
+                        Icon(Icons.Rounded.Backup, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Copia de seguridad", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), color = visuals.foreground)
+                        Text("Exportar o restaurar listas y ajustes (sin tokens)", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
+                }
+            }
+        }
+
         // Separated Official ESSNT UPDATER Block at bottom
         item {
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(24.dp))
             Text(
                 text = "ACTUALIZADOR OFICIAL",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),

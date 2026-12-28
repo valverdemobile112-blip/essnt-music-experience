@@ -822,6 +822,19 @@ fun GlobalSheetsHost(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = visuals.foreground
                     )
+                    Text(
+                        text = "Canal: ${updateManifest.releaseChannel}" +
+                            (if (updateManifest.versionCode > 0) " · build ${updateManifest.versionCode}" else ""),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = visuals.mutedForeground
+                    )
+                    updateManifest.sha256?.let { sha ->
+                        Text(
+                            text = "SHA-256: ${sha.take(16)}…${sha.takeLast(8)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = visuals.foreground.copy(alpha = 0.78f)
+                        )
+                    }
                     updateManifest.changelog.forEach { note ->
                         Text(
                             text = "• $note",

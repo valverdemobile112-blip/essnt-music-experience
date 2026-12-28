@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.EssntUiState
+import com.example.data.UpdateChannel
 import com.example.data.UpdaterApi
 import com.example.ui.components.EssntLogo
 import com.example.ui.components.GlassIconButton
@@ -80,7 +83,8 @@ fun UpdaterScreen(
     onCheckUpdates: () -> Unit,
     onOpenUpdateBubble: () -> Unit,
     onSetManifestUrl: (String) -> Unit,
-    onSetGithubToken: (String) -> Unit = {}
+    onSetGithubToken: (String) -> Unit = {},
+    onSetChannel: (UpdateChannel) -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
@@ -165,6 +169,40 @@ fun UpdaterScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        // Channel Switcher (Stable vs Beta)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(CircleShape)
+                .background(visuals.surface)
+                .border(0.7.dp, visuals.border, CircleShape)
+                .padding(4.dp)
+        ) {
+            UpdateChannel.entries.forEach { channel ->
+                val selected = state.updateChannel == channel
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(if (selected) visuals.foreground else Color.Transparent)
+                        .clickable { onSetChannel(channel) }
+                        .padding(vertical = 10.dp)
+                        .testTag("updater_channel_${channel.key}")
+                ) {
+                    Text(
+                        text = channel.label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                        color = if (selected) visuals.background else visuals.mutedForeground
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         if (state.availableUpdate != null) {
             Button(
                 onClick = onOpenUpdateBubble,
@@ -231,7 +269,9 @@ fun UpdaterScreen(
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
             UpdaterMetaRow("Número de compilación", BuildConfig.VERSION_CODE.toString())
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
-            UpdaterMetaRow("Canal de actualización", state.availableUpdate?.releaseChannel ?: "GitHub Releases (Oficial)")
+            UpdaterMetaRow("Canal seleccionado", state.updateChannel.label)
+            HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
+            UpdaterMetaRow("Verificación SHA-256", if (!state.availableUpdate?.sha256.isNullOrBlank()) "Disponible" else if (state.lastVerifiedSha256 != null) "Verificada" else "Automática al descargar")
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))
             UpdaterMetaRow("Última comprobación", state.lastUpdateCheck)
             HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 16.dp))

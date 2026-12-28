@@ -31,8 +31,12 @@ dist-ssr
 *.sln
 *.sw?
 
-# Local secrets
+# Local secrets & signing keys
 .env
+.env.*
+!.env.example
+*.keystore
+*.jks
 
 # Firebase CLI debug logs
 *-debug.log

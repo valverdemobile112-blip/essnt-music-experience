@@ -3,10 +3,20 @@ package com.example.data
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import com.example.core.EssntBackupManager
+import com.example.core.EssntModuleId
+import com.example.core.EssntModuleRegistry
+import com.example.core.SmartLibraryAnalyzer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -120,14 +130,19 @@ data class EssntUiState(
     val updaterError: String? = null,
     val updateManifestUrl: String = UpdaterApi.DEFAULT_MANIFEST_URL,
     val githubUpdateToken: String = "",
+    val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val availableUpdate: UpdateManifest? = null,
     val dismissedUpdateVersion: String? = null,
     val showUpdateDialog: Boolean = false,
     val updateDownloading: Boolean = false,
     val updateProgress: DownloadProgress = DownloadProgress(),
     val updateDownloadError: String? = null,
+    val lastVerifiedSha256: String? = null,
     val lastUpdateCheck: String = "Sin comprobar",
-    val lastUpdatedDate: String = "27 dic 2026",
+    val lastUpdatedDate: String = "28 dic 2026",
+    // Modular architecture, Flow sessions & Insights
+    val flowSessions: List<FlowSession> = emptyList(),
+    val disabledModules: Set<String> = emptySet(),
     // First-launch onboarding, custom avatar, and Firebase Cloud sync state
     val onboardingCompleted: Boolean = false,
     val userFirstName: String = "",
@@ -185,8 +200,35 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var updateDownloadJob: Job? = null
     private var youtubeSearchJob: Job? = null
     private var profileObserverJob: Job? = null
+    private var fadeJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
+    private var equalizer: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var loadedLocalUri: String? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioManager by lazy {
+        getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pauseMediaPlayer()
+                _state.update { it.copy(playing = false) }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                pauseMediaPlayer()
+                _state.update { it.copy(playing = false) }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                val duck = (_state.value.volume * 0.35f).coerceIn(0f, 1f)
+                runCatching { mediaPlayer?.setVolume(duck, duck) }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                val vol = _state.value.volume
+                runCatching { mediaPlayer?.setVolume(vol, vol) }
+            }
+        }
+    }
 
     init {
         startTicker()
@@ -284,8 +326,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 dismissedUpdateVersion = p.dismissedUpdateVersion,
                 updateManifestUrl = p.customUpdateUrl?.takeIf { it.isNotBlank() } ?: UpdaterApi.DEFAULT_MANIFEST_URL,
                 githubUpdateToken = p.githubUpdateToken.orEmpty(),
+                updateChannel = UpdateChannel.fromKey(p.updateChannel),
                 lastUpdateCheck = p.lastUpdateCheck,
-                lastUpdatedDate = p.lastUpdatedDate
+                lastUpdatedDate = p.lastUpdatedDate,
+                flowSessions = p.flowSessions,
+                disabledModules = p.disabledModules.toSet()
             )
         }.getOrDefault(
             EssntUiState(
@@ -338,8 +383,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 dismissedUpdateVersion = s.dismissedUpdateVersion,
                 customUpdateUrl = s.updateManifestUrl.takeIf { it != UpdaterApi.DEFAULT_MANIFEST_URL },
                 githubUpdateToken = s.githubUpdateToken.takeIf { it.isNotBlank() },
+                updateChannel = s.updateChannel.key,
                 lastUpdateCheck = s.lastUpdateCheck,
-                lastUpdatedDate = s.lastUpdatedDate
+                lastUpdatedDate = s.lastUpdatedDate,
+                flowSessions = s.flowSessions,
+                disabledModules = s.disabledModules.toList()
             )
             runCatching {
                 prefs.edit().putString("state_json", json.encodeToString(payload)).apply()
@@ -380,6 +428,87 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                    .also { audioFocusRequest = it }
+                am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) ==
+                    AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        }
+    }
+
+    private fun applyAudioEffects(sessionId: Int) {
+        releaseAudioEffects()
+        runCatching {
+            val eq = Equalizer(0, sessionId)
+            applyEqualizerPreset(eq, _state.value.getSettingString("calidad", "ecualizador"))
+            eq.enabled = true
+            equalizer = eq
+        }
+        runCatching {
+            val enhancer = LoudnessEnhancer(sessionId)
+            val normalize = _state.value.getSettingBool("calidad", "normalizar")
+            enhancer.setTargetGain(if (normalize) 220 else 0)
+            enhancer.enabled = normalize
+            loudnessEnhancer = enhancer
+        }
+    }
+
+    private fun applyEqualizerPreset(eq: Equalizer, preset: String) {
+        val bands = eq.numberOfBands.toInt()
+        if (bands <= 0) return
+        val range = eq.bandLevelRange
+        val min = range[0].toInt()
+        val max = range[1].toInt()
+        val ratios = when (preset) {
+            "bass" -> listOf(0.85f, 0.55f, 0.0f, 0.1f, 0.15f)
+            "vocal" -> listOf(-0.15f, 0.15f, 0.65f, 0.55f, 0.15f)
+            "acoustic" -> listOf(0.35f, 0.25f, 0.1f, 0.35f, 0.4f)
+            "club" -> listOf(0.8f, 0.45f, -0.1f, 0.35f, 0.65f)
+            else -> listOf(0f, 0f, 0f, 0f, 0f)
+        }
+        for (i in 0 until bands) {
+            val ratio = ratios.getOrElse(i) { 0f }
+            val level = (if (ratio >= 0f) max * ratio else -min * ratio).toInt().coerceIn(min, max).toShort()
+            runCatching { eq.setBandLevel(i.toShort(), level) }
+        }
+    }
+
+    private fun releaseAudioEffects() {
+        runCatching { equalizer?.release() }
+        equalizer = null
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
+    }
+
     private fun syncAudioEngine(track: Track?, play: Boolean, seekToSec: Int? = null) {
         val uriStr = track?.localUri
         if (uriStr == null) {
@@ -387,10 +516,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             return
         }
         try {
+            var isFreshLoad = false
             if (loadedLocalUri != uriStr || mediaPlayer == null) {
                 releaseMediaPlayer()
                 val ctx = getApplication<Application>()
                 val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
                     setDataSource(ctx, Uri.parse(uriStr))
                     prepare()
                     setVolume(_state.value.volume, _state.value.volume)
@@ -398,12 +534,42 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 }
                 mediaPlayer = mp
                 loadedLocalUri = uriStr
+                applyAudioEffects(mp.audioSessionId)
+                isFreshLoad = true
             }
             mediaPlayer?.let { mp ->
-                mp.setVolume(_state.value.volume, _state.value.volume)
+                val targetVol = _state.value.volume
                 if (seekToSec != null) mp.seekTo((seekToSec * 1000).coerceAtLeast(0))
-                if (play && !mp.isPlaying) mp.start()
-                else if (!play && mp.isPlaying) mp.pause()
+                if (play) {
+                    requestAudioFocus()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        runCatching {
+                            mp.playbackParams = mp.playbackParams.setSpeed(_state.value.playbackSpeed)
+                        }
+                    }
+                    val crossfadeSec = _state.value.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
+                    if (isFreshLoad && crossfadeSec > 0) {
+                        fadeJob?.cancel()
+                        mp.setVolume(0f, 0f)
+                        if (!mp.isPlaying) mp.start()
+                        fadeJob = viewModelScope.launch {
+                            val steps = 12
+                            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(60L, 450L)
+                            for (step in 1..steps) {
+                                delay(stepDelay)
+                                val v = targetVol * (step.toFloat() / steps.toFloat())
+                                runCatching { mediaPlayer?.setVolume(v, v) }
+                            }
+                        }
+                    } else {
+                        mp.setVolume(targetVol, targetVol)
+                        if (!mp.isPlaying) mp.start()
+                    }
+                } else {
+                    fadeJob?.cancel()
+                    if (mp.isPlaying) mp.pause()
+                    abandonAudioFocus()
+                }
             }
         } catch (_: Exception) {
             releaseMediaPlayer()
@@ -412,13 +578,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     private fun pauseMediaPlayer() {
+        fadeJob?.cancel()
         runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
+        abandonAudioFocus()
     }
 
     private fun releaseMediaPlayer() {
+        fadeJob?.cancel()
+        fadeJob = null
+        releaseAudioEffects()
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
         loadedLocalUri = null
+        abandonAudioFocus()
     }
 
     private fun appendHistory(current: List<HistoryEntry>, trackId: String): List<HistoryEntry> {
@@ -1835,11 +2007,111 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         _state.update { s ->
             s.copy(settings = s.settings + (SettingsSchema.settingKey(section, key) to value))
         }
+        if (section == "calidad" && key == "ecualizador") {
+            equalizer?.let { eq -> runCatching { applyEqualizerPreset(eq, value) } }
+        } else if (section == "calidad" && key == "normalizar") {
+            val enabled = value.toBooleanStrictOrNull() ?: true
+            loudnessEnhancer?.let { le ->
+                runCatching {
+                    le.setTargetGain(if (enabled) 220 else 0)
+                    le.enabled = enabled
+                }
+            }
+        }
         persistLater()
     }
 
     fun setSetting(section: String, key: String, value: Boolean) {
         setSetting(section, key, value.toString())
+    }
+
+    // Internal Modules (ESSNT 4.0)
+    fun toggleModule(moduleId: String, enabled: Boolean) {
+        _state.update { s ->
+            val next = if (enabled) s.disabledModules - moduleId else s.disabledModules + moduleId
+            s.copy(disabledModules = next)
+        }
+        persistLater()
+    }
+
+    // ESSNT Flow Sessions
+    fun saveCurrentQueueAsFlowSession(name: String, mood: String): Boolean {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return false
+        val s = _state.value
+        val hasYt = s.ytQueue.isNotEmpty() || s.activeYouTubeTrack != null
+        val ytList = if (s.ytQueue.isNotEmpty()) s.ytQueue else listOfNotNull(s.activeYouTubeTrack)
+        val localList = if (!hasYt) s.queue else emptyList()
+        if (ytList.isEmpty() && localList.isEmpty()) {
+            showToast("Reproduce o arma una cola primero para guardarla en Flow")
+            return false
+        }
+        val session = FlowSession(
+            id = "flow-${System.currentTimeMillis()}",
+            name = cleanName.take(60),
+            mood = mood.trim().ifBlank { "Libre" }.take(24),
+            createdAtMs = System.currentTimeMillis(),
+            localTrackIds = localList,
+            ytTracks = ytList.take(50)
+        )
+        _state.update { it.copy(flowSessions = listOf(session) + it.flowSessions.take(49)) }
+        persistLater()
+        showToast("Sesión Flow guardada")
+        return true
+    }
+
+    fun deleteFlowSession(sessionId: String) {
+        _state.update { s -> s.copy(flowSessions = s.flowSessions.filterNot { it.id == sessionId }) }
+        persistLater()
+        showToast("Sesión eliminada")
+    }
+
+    fun playFlowSession(session: FlowSession) {
+        if (session.ytTracks.isNotEmpty()) {
+            playYouTubeQueue(session.ytTracks, 0, "Flow · ${session.name}")
+        } else if (session.localTrackIds.isNotEmpty()) {
+            playTracks(session.localTrackIds, 0, "Flow · ${session.name}")
+        }
+    }
+
+    // ESSNT Smart Library cleanup
+    fun cleanDuplicateLocalTracks() {
+        val (kept, removed) = SmartLibraryAnalyzer.removeDuplicateLocalTracks(_state.value.localTracks)
+        if (removed == 0) {
+            showToast("No se encontraron duplicados locales")
+            return
+        }
+        _state.update { it.copy(localTracks = kept) }
+        persistLater()
+        showToast("$removed pista(s) duplicada(s) eliminada(s)")
+    }
+
+    // ESSNT Safe Backup & Restore (excludes credentials/tokens)
+    fun exportBackupJson(): String = EssntBackupManager.exportJson(_state.value)
+
+    fun restoreBackupJson(rawJson: String): Result<String> {
+        val parsed = EssntBackupManager.parseBackup(rawJson)
+        return parsed.map { backup ->
+            _state.update { s ->
+                s.copy(
+                    userFirstName = backup.firstName.ifBlank { s.userFirstName },
+                    userLastName = backup.lastName.ifBlank { s.userLastName },
+                    favoriteGenres = backup.favoriteGenres.ifEmpty { s.favoriteGenres },
+                    favoriteArtists = backup.favoriteArtists.ifEmpty { s.favoriteArtists },
+                    userAvatar = backup.avatar,
+                    settings = s.settings + backup.settings,
+                    playlists = (backup.playlists + s.playlists).distinctBy { it.id },
+                    flowSessions = (backup.flowSessions + s.flowSessions).distinctBy { it.id },
+                    liked = (backup.likedIds + s.liked).distinct(),
+                    ytLiked = (backup.ytLiked + s.ytLiked).distinctBy { it.videoId },
+                    disabledModules = backup.disabledModules.toSet()
+                )
+            }
+            persistLater()
+            val summary = "Copia restaurada (${backup.playlists.size} listas, ${backup.flowSessions.size} sesiones Flow)"
+            showToast(summary)
+            summary
+        }
     }
 
     // Official ESSNT Updater — 100% real HTTPS GitHub Releases check
@@ -1854,16 +2126,33 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         persistLater()
     }
 
+    fun setUpdateChannel(channel: UpdateChannel) {
+        _state.update {
+            it.copy(
+                updateChannel = channel,
+                availableUpdate = null,
+                updaterError = null,
+                updaterStatusMessage = "Canal ${channel.label} seleccionado"
+            )
+        }
+        persistLater()
+    }
+
     fun checkForUpdates(manual: Boolean = false) {
         if (_state.value.updaterChecking && !manual) return
         updateCheckJob?.cancel()
         updateCheckJob = viewModelScope.launch {
+            val channel = _state.value.updateChannel
             _state.update {
-                it.copy(updaterChecking = true, updaterError = null, updaterStatusMessage = "Comprobando GitHub Releases…")
+                it.copy(
+                    updaterChecking = true,
+                    updaterError = null,
+                    updaterStatusMessage = "Comprobando canal ${channel.label} en GitHub Releases…"
+                )
             }
             val url = _state.value.updateManifestUrl
             val token = _state.value.githubUpdateToken
-            val outcome = UpdaterApi.checkForUpdates(endpointUrl = url, githubToken = token)
+            val outcome = UpdaterApi.checkForUpdates(endpointUrl = url, githubToken = token, channel = channel)
             val stamp = SimpleDateFormat("d MMM · HH:mm", Locale.forLanguageTag("es-ES")).format(Date())
 
             when (outcome) {
@@ -1967,14 +2256,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 context = getApplication(),
                 apkUrl = apkUrl,
                 githubToken = token,
+                expectedSha256 = manifest.sha256,
                 onProgress = { progress -> _state.update { it.copy(updateProgress = progress) } }
             )
             result.onSuccess { file ->
-                _state.update { it.copy(updateDownloading = false) }
+                val computedSha = runCatching { UpdaterApi.computeSha256(file) }.getOrNull()
+                _state.update { it.copy(updateDownloading = false, lastVerifiedSha256 = computedSha) }
                 when (val launch = UpdaterApi.launchApkInstaller(getApplication(), file)) {
                     InstallLaunchResult.Launched -> {
                         _state.update { it.copy(showUpdateDialog = false) }
-                        showToast("Abriendo instalador oficial de Android…")
+                        showToast(
+                            if (!manifest.sha256.isNullOrBlank()) "SHA-256 verificado · Abriendo instalador…"
+                            else "Abriendo instalador oficial de Android…"
+                        )
                     }
                     InstallLaunchResult.NeedsUnknownSourcesPermission -> {
                         _state.update { it.copy(updateDownloadError = "Permite instalar apps de este origen en Ajustes y vuelve a pulsar Instalar ahora.") }

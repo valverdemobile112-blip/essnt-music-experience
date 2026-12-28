@@ -135,4 +135,111 @@ class StoreTest {
         assertEquals("Columbia - Quevedo", parsed.first().title)
         assertEquals("https://i.ytimg.com/vi/QlZNGcVfeF0/hqdefault.jpg", parsed.first().thumbnailUrl)
     }
+
+    @Test
+    fun updater_filtersPrereleaseByChannelAndVerifiesSha256() {
+        val releasesJson = """
+            [
+              {
+                "tag_name": "v4.1.0-beta.1",
+                "name": "ESSNT MUSIC v4.1.0-beta.1",
+                "draft": false,
+                "prerelease": true,
+                "body": "versionCode: 410\nSHA-256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "assets": [
+                  {
+                    "name": "ESSNT-MUSIC-v4.1.0-beta.1.apk",
+                    "browser_download_url": "https://github.com/owner/repo/releases/download/v4.1.0-beta.1/ESSNT-MUSIC-v4.1.0-beta.1.apk",
+                    "size": 25000000
+                  }
+                ]
+              },
+              {
+                "tag_name": "v4.0.0",
+                "name": "ESSNT MUSIC v4.0.0",
+                "draft": false,
+                "prerelease": false,
+                "body": "versionCode: 400",
+                "assets": [
+                  {
+                    "name": "ESSNT-MUSIC-v4.0.0.apk",
+                    "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "browser_download_url": "https://github.com/owner/repo/releases/download/v4.0.0/ESSNT-MUSIC-v4.0.0.apk",
+                    "size": 24000000
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+
+        val stable = UpdaterApi.parseHighestGitHubReleaseFromJson(releasesJson, channel = com.example.data.UpdateChannel.STABLE)
+        val beta = UpdaterApi.parseHighestGitHubReleaseFromJson(releasesJson, channel = com.example.data.UpdateChannel.BETA)
+
+        assertEquals("4.0.0", stable?.version)
+        assertEquals(400, stable?.versionCode)
+        assertEquals("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", stable?.sha256)
+        assertEquals("4.1.0", beta?.version)
+        assertTrue(beta?.isPrerelease == true)
+        assertTrue(UpdaterApi.verifyFileSha256("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", stable?.sha256))
+        assertFalse(UpdaterApi.verifyFileSha256("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", stable?.sha256))
+    }
+
+    @Test
+    fun modules_enforcesCompatibilityAndIsolatesFailures() {
+        val resolved = com.example.core.EssntModuleRegistry.resolveModules("4.0.0", setOf("essnt.stats"))
+        val stats = resolved.first { it.id == "essnt.stats" }
+        val flow = resolved.first { it.id == "essnt.flow" }
+        assertEquals(com.example.core.ModuleStatus.DISABLED, stats.status)
+        assertEquals(com.example.core.ModuleStatus.ACTIVE, flow.status)
+
+        val oldCompat = com.example.core.EssntModuleRegistry.resolveModules("3.0.0", emptySet())
+        val backupOld = oldCompat.first { it.id == "essnt.backup" }
+        assertEquals(com.example.core.ModuleStatus.INCOMPATIBLE, backupOld.status)
+
+        val recovered = com.example.core.EssntModuleRegistry.runSafely(
+            com.example.core.EssntModuleId.FLOW,
+            fallback = "ok"
+        ) {
+            error("simulated isolated crash")
+        }
+        assertEquals("ok", recovered)
+    }
+
+    @Test
+    fun smartLibrary_detectsDuplicatesAndIncompleteMetadata() {
+        val local = listOf(
+            com.example.data.Track("1", "Mi Canción", emptyList(), "local", 180, localArtist = "Artista A", localAlbum = "Álbum 1"),
+            com.example.data.Track("2", "Mi Canción (Live)", emptyList(), "local", 180, localArtist = "Artista A", localAlbum = "Música local")
+        )
+        val report = com.example.core.SmartLibraryAnalyzer.analyze(local, emptyList())
+        assertEquals(1, report.duplicateLocalCount)
+        assertEquals(1, report.incompleteCount)
+
+        val (cleaned, removed) = com.example.core.SmartLibraryAnalyzer.removeDuplicateLocalTracks(local)
+        assertEquals(1, cleaned.size)
+        assertEquals(1, removed)
+    }
+
+    @Test
+    fun backup_stripsSensitiveTokensAndRoundTripsFlowSessions() {
+        val state = EssntUiState(
+            userFirstName = "Sofía",
+            githubUpdateToken = "ghp_should_never_export",
+            settings = mapOf(
+                "apariencia.tema" to "dark",
+                "custom.api_token" to "secret_should_never_export"
+            ),
+            flowSessions = listOf(
+                com.example.data.FlowSession(id = "f1", name = "Noche", mood = "Relax", localTrackIds = listOf("t1"))
+            )
+        )
+        val json = com.example.core.EssntBackupManager.exportJson(state)
+        assertFalse(json.contains("ghp_should_never_export"))
+        assertFalse(json.contains("secret_should_never_export"))
+        val restored = com.example.core.EssntBackupManager.parseBackup(json).getOrThrow()
+        assertEquals("Sofía", restored.firstName)
+        assertEquals("dark", restored.settings["apariencia.tema"])
+        assertEquals(1, restored.flowSessions.size)
+        assertEquals("Noche", restored.flowSessions.first().name)
+    }
 }
