@@ -16,8 +16,15 @@ data class YouTubeAccountProfile(
     val channelId: String,
     val title: String,
     val handle: String,
-    val avatarUrl: String? = null
+    val avatarUrl: String? = null,
+    val likesPlaylistId: String? = null
 )
+
+class YouTubeApiException(
+    val httpCode: Int,
+    val reason: String,
+    override val message: String
+) : IllegalStateException(message)
 
 @Serializable
 data class YouTubePlaylist(
@@ -144,23 +151,34 @@ object YouTubeAccountApi {
 
     suspend fun fetchMyChannel(accessToken: String): Result<YouTubeAccountProfile> = withContext(Dispatchers.IO) {
         try {
-            val (code, body) = httpGetAuth("$YT_API_BASE/channels?part=snippet&mine=true", accessToken)
+            val (code, body) = httpGetAuth("$YT_API_BASE/channels?part=snippet,contentDetails&mine=true", accessToken)
             if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(extractApiError(code, body)))
+                return@withContext Result.failure(buildApiException(code, body))
             }
             val items = JSONObject(body).optJSONArray("items")
             val first = items?.optJSONObject(0)
-                ?: return@withContext Result.failure(IllegalStateException("No se encontró un canal de YouTube en esta cuenta."))
+                ?: return@withContext Result.failure(
+                    YouTubeApiException(
+                        httpCode = 404,
+                        reason = "channelNotFound",
+                        message = "Esta cuenta de Google aún no tiene un canal de YouTube creado."
+                    )
+                )
             val snippet = first.optJSONObject("snippet") ?: JSONObject()
             val thumbs = snippet.optJSONObject("thumbnails")
             val avatar = thumbs?.optJSONObject("medium")?.optString("url")
                 ?: thumbs?.optJSONObject("default")?.optString("url")
+            val likesPlaylistId = first.optJSONObject("contentDetails")
+                ?.optJSONObject("relatedPlaylists")
+                ?.optString("likes")
+                ?.takeIf { it.isNotBlank() && it != "null" }
             Result.success(
                 YouTubeAccountProfile(
                     channelId = first.optString("id"),
                     title = snippet.optString("title", "Mi cuenta de YouTube"),
                     handle = snippet.optString("customUrl", "").ifBlank { "@youtube" },
-                    avatarUrl = avatar
+                    avatarUrl = avatar,
+                    likesPlaylistId = likesPlaylistId
                 )
             )
         } catch (e: Exception) {
@@ -170,34 +188,47 @@ object YouTubeAccountApi {
 
     suspend fun fetchMyPlaylists(accessToken: String): Result<List<YouTubePlaylist>> = withContext(Dispatchers.IO) {
         try {
-            val (code, body) = httpGetAuth("$YT_API_BASE/playlists?part=snippet,contentDetails&mine=true&maxResults=25", accessToken)
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(extractApiError(code, body)))
-            }
-            val items = JSONObject(body).optJSONArray("items")
             val list = mutableListOf<YouTubePlaylist>()
-            if (items != null) {
-                for (i in 0 until items.length()) {
-                    val obj = items.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val snippet = obj.optJSONObject("snippet") ?: continue
-                    val thumbs = snippet.optJSONObject("thumbnails")
-                    val thumb = thumbs?.optJSONObject("high")?.optString("url")
-                        ?: thumbs?.optJSONObject("medium")?.optString("url")
-                        ?: thumbs?.optJSONObject("default")?.optString("url")
-                    val count = obj.optJSONObject("contentDetails")?.optInt("itemCount", 0) ?: 0
-                    list.add(
-                        YouTubePlaylist(
-                            id = id,
-                            title = snippet.optString("title", "Playlist"),
-                            description = snippet.optString("description", ""),
-                            itemCount = count,
-                            thumbnailUrl = thumb
-                        )
-                    )
+            var pageToken: String? = null
+            var pages = 0
+            while (pages < 3) {
+                val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${enc(pageToken)}" else ""
+                val (code, body) = httpGetAuth(
+                    "$YT_API_BASE/playlists?part=snippet,contentDetails&mine=true&maxResults=50$tokenParam",
+                    accessToken
+                )
+                if (code !in 200..299) {
+                    if (list.isNotEmpty()) break
+                    return@withContext Result.failure(buildApiException(code, body))
                 }
+                val root = JSONObject(body)
+                val items = root.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                        val snippet = obj.optJSONObject("snippet") ?: continue
+                        val thumbs = snippet.optJSONObject("thumbnails")
+                        val thumb = thumbs?.optJSONObject("high")?.optString("url")
+                            ?: thumbs?.optJSONObject("medium")?.optString("url")
+                            ?: thumbs?.optJSONObject("default")?.optString("url")
+                        val count = obj.optJSONObject("contentDetails")?.optInt("itemCount", 0) ?: 0
+                        list.add(
+                            YouTubePlaylist(
+                                id = id,
+                                title = snippet.optString("title", "Playlist"),
+                                description = snippet.optString("description", ""),
+                                itemCount = count,
+                                thumbnailUrl = thumb
+                            )
+                        )
+                    }
+                }
+                pageToken = root.optString("nextPageToken", "").takeIf { it.isNotBlank() && it != "null" }
+                pages++
+                if (pageToken == null) break
             }
-            Result.success(list)
+            Result.success(list.distinctBy { it.id })
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -206,39 +237,49 @@ object YouTubeAccountApi {
     suspend fun fetchPlaylistItems(accessToken: String, playlistId: String): Result<List<YouTubeTrack>> =
         withContext(Dispatchers.IO) {
             try {
-                val url = "$YT_API_BASE/playlistItems?part=snippet,contentDetails&playlistId=${enc(playlistId)}&maxResults=50"
-                val (code, body) = httpGetAuth(url, accessToken)
-                if (code !in 200..299) {
-                    return@withContext Result.failure(IllegalStateException(extractApiError(code, body)))
-                }
-                val items = JSONObject(body).optJSONArray("items")
                 val tracks = mutableListOf<YouTubeTrack>()
-                if (items != null) {
-                    for (i in 0 until items.length()) {
-                        val obj = items.optJSONObject(i) ?: continue
-                        val snippet = obj.optJSONObject("snippet") ?: continue
-                        val videoId = obj.optJSONObject("contentDetails")?.optString("videoId")
-                            ?.takeIf { it.isNotBlank() }
-                            ?: snippet.optJSONObject("resourceId")?.optString("videoId")?.takeIf { it.isNotBlank() }
-                            ?: continue
-                        val title = snippet.optString("title", "Sin título")
-                        if (title == "Deleted video" || title == "Private video") continue
-                        val channel = snippet.optString("videoOwnerChannelTitle")
-                            .ifBlank { snippet.optString("channelTitle", "YouTube") }
-                        val thumbs = snippet.optJSONObject("thumbnails")
-                        val thumb = thumbs?.optJSONObject("high")?.optString("url")
-                            ?: thumbs?.optJSONObject("medium")?.optString("url")
-                            ?: thumbs?.optJSONObject("default")?.optString("url")
-                        tracks.add(
-                            YouTubeTrack(
-                                videoId = videoId,
-                                title = title,
-                                channelTitle = channel,
-                                thumbnailUrl = thumb,
-                                url = "https://www.youtube.com/watch?v=$videoId"
-                            )
-                        )
+                var pageToken: String? = null
+                var pages = 0
+                while (pages < 5) {
+                    val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${enc(pageToken)}" else ""
+                    val url = "$YT_API_BASE/playlistItems?part=snippet,contentDetails&playlistId=${enc(playlistId)}&maxResults=50$tokenParam"
+                    val (code, body) = httpGetAuth(url, accessToken)
+                    if (code !in 200..299) {
+                        if (tracks.isNotEmpty()) break
+                        return@withContext Result.failure(buildApiException(code, body))
                     }
+                    val root = JSONObject(body)
+                    val items = root.optJSONArray("items")
+                    if (items != null) {
+                        for (i in 0 until items.length()) {
+                            val obj = items.optJSONObject(i) ?: continue
+                            val snippet = obj.optJSONObject("snippet") ?: continue
+                            val videoId = obj.optJSONObject("contentDetails")?.optString("videoId")
+                                ?.takeIf { it.isNotBlank() }
+                                ?: snippet.optJSONObject("resourceId")?.optString("videoId")?.takeIf { it.isNotBlank() }
+                                ?: continue
+                            val title = snippet.optString("title", "Sin título")
+                            if (title == "Deleted video" || title == "Private video") continue
+                            val channel = snippet.optString("videoOwnerChannelTitle")
+                                .ifBlank { snippet.optString("channelTitle", "YouTube") }
+                            val thumbs = snippet.optJSONObject("thumbnails")
+                            val thumb = thumbs?.optJSONObject("high")?.optString("url")
+                                ?: thumbs?.optJSONObject("medium")?.optString("url")
+                                ?: thumbs?.optJSONObject("default")?.optString("url")
+                            tracks.add(
+                                YouTubeTrack(
+                                    videoId = videoId,
+                                    title = title,
+                                    channelTitle = channel,
+                                    thumbnailUrl = thumb,
+                                    url = "https://www.youtube.com/watch?v=$videoId"
+                                )
+                            )
+                        }
+                    }
+                    pageToken = root.optString("nextPageToken", "").takeIf { it.isNotBlank() && it != "null" }
+                    pages++
+                    if (pageToken == null) break
                 }
                 Result.success(tracks.distinctBy { it.videoId })
             } catch (e: Exception) {
@@ -248,31 +289,44 @@ object YouTubeAccountApi {
 
     suspend fun fetchMyLikedVideos(accessToken: String): Result<List<YouTubeTrack>> = withContext(Dispatchers.IO) {
         try {
-            val (code, body) = httpGetAuth("$YT_API_BASE/videos?part=snippet&myRating=like&maxResults=25", accessToken)
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(extractApiError(code, body)))
-            }
-            val items = JSONObject(body).optJSONArray("items")
             val tracks = mutableListOf<YouTubeTrack>()
-            if (items != null) {
-                for (i in 0 until items.length()) {
-                    val obj = items.optJSONObject(i) ?: continue
-                    val videoId = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val snippet = obj.optJSONObject("snippet") ?: continue
-                    val thumbs = snippet.optJSONObject("thumbnails")
-                    val thumb = thumbs?.optJSONObject("high")?.optString("url")
-                        ?: thumbs?.optJSONObject("medium")?.optString("url")
-                        ?: thumbs?.optJSONObject("default")?.optString("url")
-                    tracks.add(
-                        YouTubeTrack(
-                            videoId = videoId,
-                            title = snippet.optString("title", "Sin título"),
-                            channelTitle = snippet.optString("channelTitle", "YouTube"),
-                            thumbnailUrl = thumb,
-                            url = "https://www.youtube.com/watch?v=$videoId"
-                        )
-                    )
+            var pageToken: String? = null
+            var pages = 0
+            while (pages < 4) {
+                val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${enc(pageToken)}" else ""
+                val (code, body) = httpGetAuth(
+                    "$YT_API_BASE/videos?part=snippet&myRating=like&maxResults=50$tokenParam",
+                    accessToken
+                )
+                if (code !in 200..299) {
+                    if (tracks.isNotEmpty()) break
+                    return@withContext Result.failure(buildApiException(code, body))
                 }
+                val root = JSONObject(body)
+                val items = root.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val videoId = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                        val snippet = obj.optJSONObject("snippet") ?: continue
+                        val thumbs = snippet.optJSONObject("thumbnails")
+                        val thumb = thumbs?.optJSONObject("high")?.optString("url")
+                            ?: thumbs?.optJSONObject("medium")?.optString("url")
+                            ?: thumbs?.optJSONObject("default")?.optString("url")
+                        tracks.add(
+                            YouTubeTrack(
+                                videoId = videoId,
+                                title = snippet.optString("title", "Sin título"),
+                                channelTitle = snippet.optString("channelTitle", "YouTube"),
+                                thumbnailUrl = thumb,
+                                url = "https://www.youtube.com/watch?v=$videoId"
+                            )
+                        )
+                    }
+                }
+                pageToken = root.optString("nextPageToken", "").takeIf { it.isNotBlank() && it != "null" }
+                pages++
+                if (pageToken == null) break
             }
             Result.success(tracks.distinctBy { it.videoId })
         } catch (e: Exception) {
@@ -297,7 +351,7 @@ object YouTubeAccountApi {
             }.toString()
             val (code, body) = httpPostJsonAuth("$YT_API_BASE/playlistItems?part=snippet", accessToken, payload)
             if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException(extractApiError(code, body)))
+                return@withContext Result.failure(buildApiException(code, body))
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -305,11 +359,31 @@ object YouTubeAccountApi {
         }
     }
 
-    private fun extractApiError(code: Int, body: String): String {
-        val msg = runCatching {
-            JSONObject(body).optJSONObject("error")?.optString("message")
-        }.getOrNull()?.takeIf { it.isNotBlank() }
-        return msg ?: "Error HTTP $code de YouTube Data API"
+    private fun buildApiException(code: Int, body: String): YouTubeApiException {
+        val parsed = runCatching {
+            val errObj = JSONObject(body).optJSONObject("error")
+            val rawMsg = errObj?.optString("message").orEmpty()
+            val reason = errObj?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason").orEmpty()
+            reason to rawMsg
+        }.getOrDefault("" to "")
+        val reason = parsed.first
+        val rawMsg = parsed.second
+
+        val friendly = when {
+            code == 401 || reason.equals("authError", true) || rawMsg.contains("invalid authentication", true) ->
+                "La sesión de YouTube expiró. Toca Sincronizar o Reconectar para renovarla."
+            reason.equals("accessNotConfigured", true) || rawMsg.contains("has not been used in project", true) || rawMsg.contains("is disabled", true) ->
+                "YouTube Data API v3 no está activa en Google Cloud (proyecto 909743592597). Actívala y vuelve a intentar."
+            reason.equals("insufficientPermissions", true) || reason.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true) || rawMsg.contains("insufficient authentication scopes", true) ->
+                "Faltan permisos de YouTube. Toca Reconectar y acepta el acceso a YouTube."
+            reason.equals("quotaExceeded", true) || reason.equals("dailyLimitExceeded", true) ->
+                "Se agotó la cuota diaria de YouTube Data API v3. Intenta más tarde."
+            reason.equals("channelNotFound", true) ->
+                "Esta cuenta de Google aún no tiene un canal de YouTube."
+            rawMsg.isNotBlank() -> "YouTube ($code): $rawMsg"
+            else -> "Error HTTP $code de YouTube Data API."
+        }
+        return YouTubeApiException(httpCode = code, reason = reason, message = friendly)
     }
 
     private fun generateCodeVerifier(): String {
@@ -328,9 +402,9 @@ object YouTubeAccountApi {
     private fun httpGetAuth(urlString: String, accessToken: String): Pair<Int, String> {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 8000
-            setRequestProperty("Authorization", "Bearer $accessToken")
+            connectTimeout = 10000
+            readTimeout = 12000
+            setRequestProperty("Authorization", "Bearer ${accessToken.trim()}")
             setRequestProperty("Accept", "application/json")
         }
         return try {
@@ -346,8 +420,8 @@ object YouTubeAccountApi {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 8000
-            readTimeout = 8000
+            connectTimeout = 10000
+            readTimeout = 12000
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             setRequestProperty("Accept", "application/json")
         }
@@ -365,9 +439,9 @@ object YouTubeAccountApi {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 8000
-            readTimeout = 8000
-            setRequestProperty("Authorization", "Bearer $accessToken")
+            connectTimeout = 10000
+            readTimeout = 12000
+            setRequestProperty("Authorization", "Bearer ${accessToken.trim()}")
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
         }

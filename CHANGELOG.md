@@ -1,5 +1,31 @@
 # Changelog — ESSNT MUSIC
 
+## [5.1.1] — 2026-12-28 (versionCode 511)
+### Corregido
+- **Sincronización real de cuenta de YouTube (playlists y favoritas)**:
+  - Renovación automática y silenciosa del token OAuth mediante `AuthorizationClient` cuando caduca o YouTube responde `401` (ya que Google entrega tokens temporales de ~1 hora sin `refresh_token`), con reintento automático en sincronización, apertura de playlists y guardado de canciones.
+  - Respaldo automático al ID `relatedPlaylists.likes` / `"LL"` cuando `myRating=like` no devuelve canciones favoritas.
+  - Persistencia local de `ytAccountLiked` (hasta 200 canciones) para conservar tus favoritas de YouTube entre sesiones.
+  - Eliminados los respaldos ficticios en `openYouTubePlaylist` (antes mostraba éxitos globales si fallaba la API) y el aviso falso de éxito en `addVideoToYouTubePlaylist`; ahora se muestran errores claros y reales (incluidos `401`, `403 accessNotConfigured`, `insufficientPermissions`, `quotaExceeded` y `404`).
+  - Actualizada la tarjeta **Cuenta de YouTube** en Biblioteca y la ventana OAuth con conteo de playlists y favoritas, estado de sincronización, botón **Sincronizar ahora** y botón **Reconectar con Google**.
+
+## [5.0.0] — 2026-12-28 (versionCode 500)
+### Novedades principales
+- **Dispositivos conectados y permiso Bluetooth**:
+  - Declarados los permisos mínimos `BLUETOOTH_CONNECT` (Android 12+) y `BLUETOOTH` (hasta Android 11) en `AndroidManifest.xml`, solicitándolos al entrar a la app y desde el reproductor.
+  - Nuevo administrador `AudioOutputManager` con detección en tiempo real (`AudioDeviceCallback`) de salidas de audio activas (Bluetooth A2DP/BLE, auriculares con cable, USB y altavoz del teléfono) y dispositivos Bluetooth vinculados (`BluetoothProfile.A2DP`).
+  - Rediseñada la ventana **Dispositivos conectados** en el reproductor con acceso directo a los ajustes Bluetooth del sistema.
+- **Letras en vivo sincronizadas (YouTube y música local)**:
+  - Corregido el modo de letras en vivo dentro del reproductor (`PlayerMode.LYRICS`) para canciones de YouTube y locales: el botón de letra ahora abre las letras en vivo corriendo y auto-desplazándose en tiempo real según el segundo exacto de reproducción, con salto al tocar cualquier verso.
+  - Mejorada la limpieza y búsqueda por etapas en `LyricsApi` (LRCLIB) para encontrar letras sincronizadas en títulos de YouTube.
+  - Actualizado el sondeo de progreso de YouTube (`350 ms` + `infoDelivery` continuo) y la burbuja de letras de búsqueda con lista acotada y resaltado en vivo cuando coincide con la canción actual.
+- **Portada real de la canción en notificaciones y cápsulas multimedia**:
+  - `EssntPlaybackService` ahora descarga en segundo plano la portada de alta resolución de cada canción (YouTube o carátula incrustada local), la recorta cuadrada (hasta `512×512`) y la asigna a `setLargeIcon` y a `MediaMetadata` (`ALBUM_ART`, `ART`, `DISPLAY_ICON`, `ALBUM`, `DURATION`) junto al progreso real, reemplazando el logo de la app en pantalla de bloqueo, notificaciones y cápsulas tipo Honor/Android.
+  - Nuevo icono monocromático de barra de estado `ic_stat_music`.
+- **Límite ampliado de canciones de YouTube**:
+  - `YouTubeApi` y `YouTubeAccountApi` ahora paginan mediante `nextPageToken` (API oficial hasta `50` resultados por página) y enriquecen búsquedas sin clave con consultas complementarias para devolver **35–50+ canciones reales** por inicio, exploración, género y búsqueda (y hasta **150 playlists / 250 canciones por playlist / 200 favoritas** en cuentas conectadas).
+  - Ampliado el historial local de YouTube a 100 canciones y favoritas a 300.
+
 ## [4.1.2] — 2026-12-28 (versionCode 412)
 ### Corregido
 - **Inicio de sesión con YouTube (Error 400 `Custom scheme URIs are not allowed for 'WEB' client type`)**:

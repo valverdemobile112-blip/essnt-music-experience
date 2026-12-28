@@ -81,6 +81,7 @@ fun LibraryScreen(
     onOpenPlaylist: (String) -> Unit,
     onOpenYouTubePlaylist: (YouTubePlaylist) -> Unit,
     onConnectYouTube: () -> Unit,
+    onReconnectYouTube: () -> Unit = onConnectYouTube,
     onSyncYouTube: () -> Unit,
     onDisconnectYouTube: () -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
@@ -108,7 +109,11 @@ fun LibraryScreen(
         Triple(
             "YOUTUBE CONECTADO",
             if (state.isYouTubeConnected) "${state.ytUserPlaylists.size} playlists" else "Sin conectar",
-            if (state.isYouTubeConnected) state.ytProfile?.title ?: "Cuenta activa" else "Toca la tarjeta de abajo"
+            if (state.isYouTubeConnected) {
+                "${state.ytAccountLiked.size} favoritas · ${state.ytProfile?.title ?: "Cuenta activa"}"
+            } else {
+                "Toca la tarjeta de abajo"
+            }
         )
     )
 
@@ -230,7 +235,9 @@ fun LibraryScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = state.ytProfile?.handle ?: "${state.ytUserPlaylists.size} playlists sincronizadas",
+                                text = state.ytProfile?.handle?.let {
+                                    "$it · ${state.ytUserPlaylists.size} playlists · ${state.ytAccountLiked.size} favoritas"
+                                } ?: "${state.ytUserPlaylists.size} playlists · ${state.ytAccountLiked.size} favoritas",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = visuals.mutedForeground
                             )
@@ -246,18 +253,34 @@ fun LibraryScreen(
                     state.ytAccountError?.let { err ->
                         Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
                     }
+                    if (state.ytUserPlaylists.isEmpty() && state.ytAccountError == null && !state.ytAccountLoading) {
+                        Text(
+                            text = "No encontramos playlists en esta cuenta todavía. Toca Sincronizar para volver a consultar YouTube.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                    if (state.ytNeedsReconnect || state.ytAccountError != null) {
+                        Button(
+                            onClick = onReconnectYouTube,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.accent, contentColor = visuals.background),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("library_reconnect_youtube_button")
+                        ) { Text("Reconectar con Google") }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = onSyncYouTube,
+                            enabled = !state.ytAccountLoading,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("library_sync_youtube_button")
                         ) { Text("Sincronizar") }
                         Button(
                             onClick = onDisconnectYouTube,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = visuals.surfaceElevated, contentColor = visuals.foreground),
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("library_disconnect_youtube_button")
                         ) { Text("Desconectar") }
                     }
                 }

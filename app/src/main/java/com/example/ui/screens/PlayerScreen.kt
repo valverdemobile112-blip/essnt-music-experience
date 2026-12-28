@@ -1,8 +1,18 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -51,11 +61,14 @@ import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -69,10 +82,12 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -112,6 +127,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.example.audio.AudioDeviceKind
+import com.example.audio.AudioOutputManager
+import com.example.audio.ConnectedAudioDevice
 import com.example.data.Catalog
 import com.example.data.EssntUiState
 import com.example.data.RepeatMode
@@ -160,6 +178,7 @@ fun PlayerScreen(
     onOpenAlbum: (String) -> Unit,
     onOpenQualitySettings: () -> Unit,
     onLoadLyrics: (Track) -> Unit,
+    onLoadYouTubeTrackLyrics: (YouTubeTrack, Boolean) -> Unit = { _, _ -> },
     onLoadYouTubeLyrics: (String, String) -> Unit,
     onFindYouTubeVideo: (Track) -> Unit,
     ytPlaybackError: String? = null,
@@ -198,7 +217,7 @@ fun PlayerScreen(
     BackHandler { animateClose() }
 
     LaunchedEffect(activeYt?.videoId) {
-        if (activeYt != null && isPureYt) {
+        if (activeYt != null && isPureYt && mode == PlayerMode.QUEUE) {
             mode = PlayerMode.COVER
         }
     }
@@ -229,8 +248,13 @@ fun PlayerScreen(
         return
     }
 
-    LaunchedEffect(track?.id, mode) {
-        if (mode == PlayerMode.LYRICS && track != null) onLoadLyrics(track)
+    LaunchedEffect(track?.id, activeYt?.videoId, mode) {
+        if (mode == PlayerMode.LYRICS) {
+            when {
+                !isPureYt && track != null -> onLoadLyrics(track)
+                activeYt != null -> onLoadYouTubeTrackLyrics(activeYt, false)
+            }
+        }
     }
 
     val tinted = state.getSettingBool("apariencia", "fondo")
@@ -729,19 +753,15 @@ fun PlayerScreen(
                                         }
                                         IconButton(
                                             onClick = {
-                                                val (artist, title) = if (!isPureYt && track != null) {
-                                                    Catalog.artistNames(track) to track.title
-                                                } else {
-                                                    YouTubeApi.extractArtistAndTitle(activeYt.title, activeYt.channelTitle)
-                                                }
-                                                onLoadYouTubeLyrics(title, artist)
+                                                mode = PlayerMode.LYRICS
+                                                onLoadYouTubeTrackLyrics(activeYt, false)
                                             },
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .background(OnArt.fill)
                                                 .testTag("player_yt_lyrics_button")
                                         ) {
-                                            Icon(Icons.Rounded.Lyrics, contentDescription = "Ver letra en LRCLIB", tint = OnArt.fg)
+                                            Icon(Icons.Rounded.Lyrics, contentDescription = "Ver letra en vivo", tint = OnArt.fg)
                                         }
                                         Spacer(modifier = Modifier.width(6.dp))
                                         IconButton(
@@ -814,23 +834,36 @@ fun PlayerScreen(
 
                         PlayerMode.LYRICS -> {
                             Column(modifier = Modifier.fillMaxSize()) {
-                                if (track != null) {
+                                if (track != null && !isPureYt) {
                                     CompactTrackHeader(track, state, onBackToCover = { mode = PlayerMode.COVER }, onToggleLike, onOpenMenu)
                                     LyricsView(
-                                        track = track,
+                                        lyricsKey = track.id,
+                                        positionSec = state.position,
+                                        sampleTrackId = track.id,
                                         state = state,
                                         onSeek = onSeek,
                                         onRetry = { onLoadLyrics(track) }
                                     )
-                                } else {
-                                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "Usa el botón de letra LRCLIB junto al título para ver letras en vivo.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = OnArt.dim,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
+                                } else if (activeYt != null) {
+                                    CompactYouTubeHeader(
+                                        yt = activeYt,
+                                        liked = state.ytLiked.any { it.videoId == activeYt.videoId },
+                                        onBackToCover = { mode = PlayerMode.COVER },
+                                        onToggleLike = { onToggleYtLike(activeYt) },
+                                        onOpenExternal = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
+                                            }
+                                        }
+                                    )
+                                    LyricsView(
+                                        lyricsKey = "yt:${activeYt.videoId}",
+                                        positionSec = state.ytPosition,
+                                        sampleTrackId = null,
+                                        state = state,
+                                        onSeek = onSeek,
+                                        onRetry = { onLoadYouTubeTrackLyrics(activeYt, true) }
+                                    )
                                 }
                             }
                         }
@@ -1083,7 +1116,7 @@ fun PlayerScreen(
                             Icon(Icons.Rounded.Speed, contentDescription = "Velocidad y temporizador", tint = OnArt.dim, modifier = Modifier.size(22.dp))
                         }
                         IconButton(onClick = { showOutputSheet = true }) {
-                            Icon(Icons.Rounded.Cast, contentDescription = "Salida de audio", tint = OnArt.dim, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Rounded.Headphones, contentDescription = "Dispositivos conectados", tint = OnArt.dim, modifier = Modifier.size(22.dp))
                         }
                     }
                 }
@@ -1101,30 +1134,185 @@ fun PlayerScreen(
         }
     }
 
-    // Audio Output Push Bubble
+    // Connected Audio & Bluetooth Devices Push Bubble
     if (showOutputSheet) {
+        var hasBtPerm by remember { mutableStateOf(AudioOutputManager.hasBluetoothPermission(context)) }
+        var activeOutputs by remember { mutableStateOf(AudioOutputManager.getActiveAudioOutputs(context)) }
+        var pairedBt by remember { mutableStateOf<List<ConnectedAudioDevice>>(emptyList()) }
+        var refreshTick by remember { mutableIntStateOf(0) }
+
+        val btPermissionLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            hasBtPerm = granted || AudioOutputManager.hasBluetoothPermission(context)
+            refreshTick++
+        }
+
+        DisposableEffect(context) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshTick++
+                }
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    refreshTick++
+                }
+            }
+            runCatching { am?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
+            onDispose {
+                runCatching { am?.unregisterAudioDeviceCallback(callback) }
+            }
+        }
+
+        LaunchedEffect(hasBtPerm, refreshTick) {
+            val active = AudioOutputManager.getActiveAudioOutputs(context)
+            activeOutputs = active
+            if (hasBtPerm) {
+                val activeNames = active.filter { it.kind == AudioDeviceKind.BLUETOOTH }.map { it.name }.toSet()
+                AudioOutputManager.loadPairedBluetoothAudioDevices(context, activeNames) { btList ->
+                    pairedBt = btList
+                }
+            } else {
+                pairedBt = emptyList()
+            }
+        }
+
+        val activeBtNames = activeOutputs.filter { it.kind == AudioDeviceKind.BLUETOOTH }.map { it.name.lowercase() }.toSet()
+        val extraPairedBt = pairedBt.filter { it.name.lowercase() !in activeBtNames }
+
         GlassBubbleDialog(onDismissRequest = { showOutputSheet = false }) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(20.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .padding(20.dp)
+                    .testTag("audio_output_sheet")
             ) {
-                Text("Salida de audio", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(visuals.surfaceElevated)
-                        .padding(16.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = visuals.foreground)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Este teléfono", style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
-                        Text("Reproduciendo aquí", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    Text("Dispositivos conectados", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
+                    IconButton(onClick = { AudioOutputManager.openBluetoothSettings(context) }) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Ajustes Bluetooth", tint = visuals.mutedForeground)
                     }
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = visuals.accent)
                 }
+
+                // Active real audio outputs (Bluetooth A2DP/BLE, wired, USB, speaker)
+                activeOutputs.forEach { device ->
+                    val icon = when (device.kind) {
+                        AudioDeviceKind.BLUETOOTH -> Icons.Rounded.BluetoothConnected
+                        AudioDeviceKind.WIRED -> Icons.Rounded.Headphones
+                        AudioDeviceKind.USB -> Icons.Rounded.Usb
+                        else -> Icons.Rounded.PhoneAndroid
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (device.isActiveOutput) visuals.surfaceElevated else visuals.surfaceElevated.copy(alpha = 0.6f)
+                            )
+                            .clickable {
+                                if (device.kind == AudioDeviceKind.BLUETOOTH) {
+                                    AudioOutputManager.openBluetoothSettings(context)
+                                } else {
+                                    AudioOutputManager.openMediaOutputSwitcher(context)
+                                }
+                            }
+                            .padding(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (device.isActiveOutput) visuals.accent else visuals.foreground
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = device.name,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = if (device.isActiveOutput) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = visuals.foreground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(device.subtitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                        }
+                        if (device.isActiveOutput) {
+                            Icon(Icons.Rounded.Check, contentDescription = "Activo", tint = visuals.accent)
+                        }
+                    }
+                }
+
+                // Bluetooth permission prompt on Android 12+
+                if (!hasBtPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(visuals.accent.copy(alpha = 0.14f))
+                            .border(0.8.dp, visuals.accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                            .clickable { btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) }
+                            .padding(14.dp)
+                            .testTag("grant_bluetooth_permission_button")
+                    ) {
+                        Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = visuals.accent)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Permitir dispositivos cercanos",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                "Toca para ver y administrar tus auriculares o parlantes Bluetooth.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                    }
+                } else if (extraPairedBt.isNotEmpty()) {
+                    Text(
+                        text = "BLUETOOTH VINCULADOS",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                        color = visuals.mutedForeground,
+                        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                    )
+                    extraPairedBt.take(4).forEach { device ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(visuals.surfaceElevated.copy(alpha = 0.55f))
+                                .clickable { AudioOutputManager.openBluetoothSettings(context) }
+                                .padding(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (device.isConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
+                                contentDescription = null,
+                                tint = if (device.isConnected) visuals.accent else visuals.mutedForeground
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    device.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = visuals.foreground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(device.subtitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                            }
+                        }
+                    }
+                }
+
+                // Quick volume slider
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -1142,38 +1330,40 @@ fun PlayerScreen(
                         modifier = Modifier.weight(1f).padding(start = 12.dp)
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(visuals.surfaceElevated.copy(alpha = 0.5f))
-                        .padding(16.dp)
-                ) {
-                    Icon(Icons.Rounded.Cast, contentDescription = null, tint = visuals.mutedForeground)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text("Google Cast y AirPlay", style = MaterialTheme.typography.titleMedium, color = visuals.mutedForeground)
-                        Text("Disponible con integración externa", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(visuals.surfaceElevated)
+                            .clickable { AudioOutputManager.openBluetoothSettings(context) }
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Bluetooth", style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
                     }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(visuals.surfaceElevated)
-                        .clickable {
-                            showOutputSheet = false
-                            onOpenQualitySettings()
-                        }
-                        .padding(16.dp)
-                ) {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = visuals.foreground)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Calidad de audio", style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
-                        Text("Wi-Fi: ${state.getSettingString("calidad", "wifi")}", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(visuals.surfaceElevated)
+                            .clickable {
+                                showOutputSheet = false
+                                onOpenQualitySettings()
+                            }
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Audio", style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
                     }
                 }
             }
@@ -1269,13 +1459,61 @@ private fun CompactTrackHeader(
 }
 
 @Composable
+private fun CompactYouTubeHeader(
+    yt: YouTubeTrack,
+    liked: Boolean,
+    onBackToCover: () -> Unit,
+    onToggleLike: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        RemoteCoverImage(
+            url = yt.thumbnailUrl,
+            highResVideoId = yt.videoId,
+            size = 50.dp,
+            radius = 10.dp,
+            contentDescription = yt.title,
+            modifier = Modifier.clickable(onClick = onBackToCover)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                yt.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = OnArt.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                yt.channelTitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = OnArt.dim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        StarBounceButton(liked = liked, onClick = onToggleLike, onArt = true)
+        IconButton(onClick = onOpenExternal) {
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir en YouTube", tint = OnArt.fg)
+        }
+    }
+}
+
+@Composable
 private fun LyricsView(
-    track: Track,
+    lyricsKey: String,
+    positionSec: Int,
+    sampleTrackId: String?,
     state: EssntUiState,
     onSeek: (Int) -> Unit,
     onRetry: () -> Unit
 ) {
-    val lyrics = state.lyricsMap[track.id] ?: Catalog.sampleLyricsFor(track.id)
+    val lyrics = state.lyricsMap[lyricsKey] ?: sampleTrackId?.let { Catalog.sampleLyricsFor(it) }
     val fontSize = when (state.getSettingString("accesibilidad", "tamanoLetra")) {
         "s" -> 22.sp
         "l" -> 32.sp
@@ -1287,7 +1525,7 @@ private fun LyricsView(
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(color = OnArt.fg)
-                Text("Buscando letras en LRCLIB…", style = MaterialTheme.typography.bodyMedium, color = OnArt.dim)
+                Text("Buscando letras en vivo en LRCLIB…", style = MaterialTheme.typography.bodyMedium, color = OnArt.dim)
             }
         }
         return
@@ -1295,7 +1533,7 @@ private fun LyricsView(
 
     val synced = lyrics?.synced
     if (synced != null && synced.isNotEmpty()) {
-        val activeIdx = synced.indexOfLast { it.at <= state.position.toFloat() }
+        val activeIdx = synced.indexOfLast { it.at <= positionSec.toFloat() }
         LaunchedEffect(activeIdx) {
             if (activeIdx >= 0) {
                 listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))

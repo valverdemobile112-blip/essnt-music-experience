@@ -170,21 +170,29 @@ fun EssntApp(
     val currentRoute = backStack.lastOrNull() ?: Route.Tabs
     var showPlayer by remember { mutableStateOf(false) }
     var showAvatarEditor by remember { mutableStateOf(false) }
-    var requestedNotifPermission by remember { mutableStateOf(false) }
+    var requestedStartupPermissions by remember { mutableStateOf(false) }
 
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
+    val startupPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { /* Graceful regardless of grant/deny */ }
 
     LaunchedEffect(state.onboardingCompleted) {
-        if (state.onboardingCompleted && !requestedNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                requestedNotifPermission = true
-                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (state.onboardingCompleted && !requestedStartupPermissions) {
+            val missing = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            }
+            if (missing.isNotEmpty()) {
+                requestedStartupPermissions = true
+                startupPermissionsLauncher.launch(missing.toTypedArray())
             }
         }
     }
@@ -383,7 +391,8 @@ fun EssntApp(
                                     push(Route.YouTubePlaylist(pl.id))
                                 },
                                 onConnectYouTube = { store.setYouTubeAuthBubbleVisible(true) },
-                                onSyncYouTube = { store.syncYouTubeAccount() },
+                                onReconnectYouTube = { store.setYouTubeAuthBubbleVisible(true) },
+                                onSyncYouTube = { store.syncYouTubeAccount(showFeedback = true) },
                                 onDisconnectYouTube = { store.disconnectYouTubeAccount() },
                                 onPlayYouTubeQueue = { list, i, src ->
                                     store.playYouTubeQueue(list, i, src)
@@ -714,6 +723,7 @@ fun EssntApp(
                 onOpenAlbum = { showPlayer = false; push(Route.Album(it)) },
                 onOpenQualitySettings = { showPlayer = false; push(Route.SettingsSection("calidad")) },
                 onLoadLyrics = { store.loadLyricsFor(it) },
+                onLoadYouTubeTrackLyrics = { yt, force -> store.loadLyricsForYouTube(yt, force) },
                 onLoadYouTubeLyrics = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onFindYouTubeVideo = { store.findYouTubeVideoForTrack(it) },
                 ytPlaybackError = ytPlaybackError,
@@ -822,6 +832,7 @@ fun EssntApp(
             onOpenYouTubeAuthBubble = { store.setYouTubeAuthBubbleVisible(true) },
             onGetYouTubeOAuthUrl = { store.startYouTubeOAuthUrl() },
             onConnectYouTubeWithInput = { store.connectYouTubeWithTokenOrCode(it) },
+            onSyncYouTube = { store.syncYouTubeAccount(showFeedback = true) },
             onDisconnectYouTube = { store.disconnectYouTubeAccount() },
             onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },
             onAddVideoToYouTubePlaylist = { pl, yt -> store.addVideoToYouTubePlaylist(pl, yt) },

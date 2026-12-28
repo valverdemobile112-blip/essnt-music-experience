@@ -510,10 +510,10 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                   var msg = JSON.parse(event.data);
                   if (msg.event === 'onError' && typeof msg.info === 'number') {
                     window.EssntYtBridge.onPlayerError(msg.info);
-                  } else if (!ytReady && msg.event === 'onStateChange' && typeof msg.info === 'number') {
-                    window.EssntYtBridge.onStateChange(msg.info);
-                  } else if (!ytReady && msg.event === 'infoDelivery' && msg.info) {
-                    if (typeof msg.info.playerState === 'number') {
+                  } else if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
+                    if (!ytReady) window.EssntYtBridge.onStateChange(msg.info);
+                  } else if (msg.event === 'infoDelivery' && msg.info) {
+                    if (!ytReady && typeof msg.info.playerState === 'number') {
                       window.EssntYtBridge.onStateChange(msg.info.playerState);
                     }
                     if (typeof msg.info.currentTime === 'number' && typeof msg.info.duration === 'number' && msg.info.duration > 0) {
@@ -586,7 +586,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                     if (d > 0) window.EssntYtBridge.onTimeUpdate(c, d);
                   }
                 } catch (_) {}
-              }, 750);
+              }, 350);
             </script>
           </body>
         </html>

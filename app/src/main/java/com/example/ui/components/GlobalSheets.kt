@@ -19,9 +19,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
@@ -59,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -119,6 +124,7 @@ fun GlobalSheetsHost(
     onOpenYouTubeAuthBubble: () -> Unit,
     onGetYouTubeOAuthUrl: () -> String,
     onConnectYouTubeWithInput: (String) -> Unit,
+    onSyncYouTube: () -> Unit = {},
     onDisconnectYouTube: () -> Unit,
     onCloseYouTubePlaylistPicker: () -> Unit,
     onAddVideoToYouTubePlaylist: (YouTubePlaylist, YouTubeTrack) -> Unit,
@@ -701,24 +707,50 @@ fun GlobalSheetsHost(
                     }
                     !state.liveLyricsResult?.synced.isNullOrEmpty() -> {
                         val lines = state.liveLyricsResult?.synced.orEmpty()
+                        val listState = rememberLazyListState()
+                        val matchesPlaying = state.activeYouTubeTrack?.let { yt ->
+                            yt.title.contains(state.liveLyricsTitle, ignoreCase = true) ||
+                                state.liveLyricsTitle.contains(YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle).second, ignoreCase = true)
+                        } ?: false
+                        val activePos = if (matchesPlaying) state.ytPosition else -1
+                        val activeIdx = if (activePos >= 0) lines.indexOfLast { it.at <= activePos.toFloat() } else -1
+                        LaunchedEffect(activeIdx) {
+                            if (activeIdx >= 0) {
+                                listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+                            }
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Letras sincronizadas · LRCLIB",
+                                text = if (matchesPlaying) "Letra en vivo · LRCLIB" else "Letras sincronizadas · LRCLIB",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = visuals.accent
                             )
-                            lines.forEach { line ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(
-                                        text = Catalog.formatTime(line.at.toInt()),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = visuals.mutedForeground
-                                    )
-                                    Text(
-                                        text = line.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = visuals.foreground
-                                    )
+                            LazyColumn(
+                                state = listState,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp)
+                            ) {
+                                itemsIndexed(lines) { idx, line ->
+                                    val isCurrent = idx == activeIdx
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = Catalog.formatTime(line.at.toInt()),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isCurrent) visuals.accent else visuals.mutedForeground
+                                        )
+                                        Text(
+                                            text = line.text,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
+                                            ),
+                                            color = if (isCurrent || activeIdx < 0) visuals.foreground else visuals.mutedForeground
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -730,11 +762,19 @@ fun GlobalSheetsHost(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = visuals.mutedForeground
                             )
-                            Text(
-                                text = state.liveLyricsResult?.plain.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = visuals.foreground
-                            )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp)
+                            ) {
+                                item {
+                                    Text(
+                                        text = state.liveLyricsResult?.plain.orEmpty(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = visuals.foreground
+                                    )
+                                }
+                            }
                         }
                     }
                     else -> {
@@ -991,6 +1031,46 @@ fun GlobalSheetsHost(
             }
         }
 
+        val launchNativeGoogleAuth: () -> Unit = {
+            nativeAuthError = null
+            nativeAuthBusy = true
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(Scope(YouTubeAccountApi.SCOPE_YOUTUBE_SSL)))
+                .build()
+            Identity.getAuthorizationClient(context)
+                .authorize(request)
+                .addOnSuccessListener { authResult ->
+                    if (authResult.hasResolution()) {
+                        val pending = authResult.pendingIntent
+                        if (pending != null) {
+                            runCatching {
+                                ytAuthLauncher.launch(
+                                    IntentSenderRequest.Builder(pending.intentSender).build()
+                                )
+                            }.onFailure { err ->
+                                nativeAuthBusy = false
+                                nativeAuthError = err.message ?: "No se pudo abrir la ventana de Google."
+                            }
+                        } else {
+                            nativeAuthBusy = false
+                            nativeAuthError = "Google Play Services no devolvió el selector de cuentas."
+                        }
+                    } else {
+                        nativeAuthBusy = false
+                        val token = authResult.accessToken
+                        if (!token.isNullOrBlank()) {
+                            onConnectYouTubeWithInput(token)
+                        } else {
+                            nativeAuthError = "No se obtuvo acceso a YouTube."
+                        }
+                    }
+                }
+                .addOnFailureListener { err ->
+                    nativeAuthBusy = false
+                    nativeAuthError = err.message ?: "Error al iniciar la autorización nativa con Google."
+                }
+        }
+
         GlassBubbleDialog(onDismissRequest = onCloseYouTubeAuthBubble) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1025,10 +1105,47 @@ fun GlobalSheetsHost(
 
                 if (state.isYouTubeConnected) {
                     Text(
-                        text = "Sesión activa como ${state.ytProfile?.title ?: "tu cuenta de Google"}. Tus playlists reales (${state.ytUserPlaylists.size}) están sincronizadas en Inicio y Biblioteca.",
+                        text = "Sesión activa como ${state.ytProfile?.title ?: "tu cuenta de Google"}. ${state.ytUserPlaylists.size} playlists · ${state.ytAccountLiked.size} favoritas sincronizadas.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = visuals.mutedForeground
                     )
+                    if (state.ytAccountLoading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        ) {
+                            CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            Text("Sincronizando con YouTube…", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                        }
+                    }
+                    state.ytAccountError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
+                    }
+                    nativeAuthError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
+                    }
+                    Button(
+                        onClick = onSyncYouTube,
+                        enabled = !state.ytAccountLoading && !nativeAuthBusy,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("youtube_oauth_sync_now")
+                    ) {
+                        Text(if (state.ytAccountLoading) "Sincronizando…" else "Sincronizar ahora")
+                    }
+                    Button(
+                        onClick = launchNativeGoogleAuth,
+                        enabled = !nativeAuthBusy && !state.ytAccountLoading,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.ytNeedsReconnect || state.ytAccountError != null) visuals.accent else visuals.surfaceElevated,
+                            contentColor = if (state.ytNeedsReconnect || state.ytAccountError != null) visuals.background else visuals.foreground
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("youtube_oauth_reconnect")
+                    ) {
+                        Text(if (nativeAuthBusy) "Abriendo Google…" else "Reconectar con Google")
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = {
@@ -1042,7 +1159,7 @@ fun GlobalSheetsHost(
                         Button(
                             onClick = onCloseYouTubeAuthBubble,
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.surfaceElevated, contentColor = visuals.foreground),
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) { Text("Listo") }
                     }
@@ -1055,45 +1172,7 @@ fun GlobalSheetsHost(
 
                     Button(
                         enabled = !nativeAuthBusy && !state.ytAccountLoading,
-                        onClick = {
-                            nativeAuthError = null
-                            nativeAuthBusy = true
-                            val request = AuthorizationRequest.builder()
-                                .setRequestedScopes(listOf(Scope(YouTubeAccountApi.SCOPE_YOUTUBE_SSL)))
-                                .build()
-                            Identity.getAuthorizationClient(context)
-                                .authorize(request)
-                                .addOnSuccessListener { authResult ->
-                                    if (authResult.hasResolution()) {
-                                        val pending = authResult.pendingIntent
-                                        if (pending != null) {
-                                            runCatching {
-                                                ytAuthLauncher.launch(
-                                                    IntentSenderRequest.Builder(pending.intentSender).build()
-                                                )
-                                            }.onFailure { err ->
-                                                nativeAuthBusy = false
-                                                nativeAuthError = err.message ?: "No se pudo abrir la ventana de Google."
-                                            }
-                                        } else {
-                                            nativeAuthBusy = false
-                                            nativeAuthError = "Google Play Services no devolvió el selector de cuentas."
-                                        }
-                                    } else {
-                                        nativeAuthBusy = false
-                                        val token = authResult.accessToken
-                                        if (!token.isNullOrBlank()) {
-                                            onConnectYouTubeWithInput(token)
-                                        } else {
-                                            nativeAuthError = "No se obtuvo acceso a YouTube."
-                                        }
-                                    }
-                                }
-                                .addOnFailureListener { err ->
-                                    nativeAuthBusy = false
-                                    nativeAuthError = err.message ?: "Error al iniciar la autorización nativa con Google."
-                                }
-                        },
+                        onClick = launchNativeGoogleAuth,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("youtube_oauth_open_browser")

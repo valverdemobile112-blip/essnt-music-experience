@@ -130,12 +130,13 @@ object YouTubeApi {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<YouTubeTrack>>?): Boolean = size > 40
     }
 
-    suspend fun searchOfficialAudio(query: String, maxResults: Int = 10): Result<List<YouTubeTrack>> =
+    suspend fun searchOfficialAudio(query: String, maxResults: Int = 35): Result<List<YouTubeTrack>> =
         withContext(Dispatchers.IO) {
             val cleanQuery = query.trim()
             if (cleanQuery.isEmpty()) return@withContext Result.success(emptyList())
+            val desired = maxResults.coerceIn(1, 100)
 
-            val cacheKey = "search::${cleanQuery.lowercase()}::$maxResults"
+            val cacheKey = "search::${cleanQuery.lowercase()}::$desired"
             synchronized(searchCache) {
                 searchCache[cacheKey]?.let { return@withContext Result.success(it) }
             }
@@ -146,33 +147,68 @@ object YouTubeApi {
                 "$cleanQuery official audio"
             }
 
-            // 1. Try official YouTube Data API v3 only if user configured a real key
+            // 1. Try official YouTube Data API v3 with pagination (up to 50/page, max 2 pages)
             if (hasRealApiKey) {
                 val encodedQ = URLEncoder.encode(searchQuery, "UTF-8")
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-                val endpoint = "https://www.googleapis.com/youtube/v3/search" +
-                    "?part=snippet" +
-                    "&type=video" +
-                    "&videoCategoryId=10" +
-                    "&videoEmbeddable=true" +
-                    "&maxResults=${maxResults.coerceIn(1, 20)}" +
-                    "&q=$encodedQ" +
-                    "&key=$encodedKey"
+                val apiTracks = mutableListOf<YouTubeTrack>()
+                var pageToken: String? = null
+                var pages = 0
+                while (apiTracks.size < desired && pages < 2) {
+                    val pageSize = (desired - apiTracks.size).coerceIn(1, 50)
+                    val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}" else ""
+                    val endpoint = "https://www.googleapis.com/youtube/v3/search" +
+                        "?part=snippet" +
+                        "&type=video" +
+                        "&videoCategoryId=10" +
+                        "&videoEmbeddable=true" +
+                        "&maxResults=$pageSize" +
+                        "&q=$encodedQ" +
+                        tokenParam +
+                        "&key=$encodedKey"
 
-                val apiTracks = runCatching {
-                    val (code, body) = httpGet(endpoint)
-                    if (code in 200..299) parseSearchItems(body).distinctBy { it.videoId } else emptyList()
-                }.getOrDefault(emptyList())
+                    val pageResult = runCatching {
+                        val (code, body) = httpGet(endpoint)
+                        if (code in 200..299) {
+                            parseSearchItems(body) to extractNextPageToken(body)
+                        } else {
+                            emptyList<YouTubeTrack>() to null
+                        }
+                    }.getOrNull() ?: break
 
-                if (apiTracks.isNotEmpty()) {
-                    synchronized(searchCache) { searchCache[cacheKey] = apiTracks }
-                    return@withContext Result.success(apiTracks)
+                    apiTracks.addAll(pageResult.first)
+                    pageToken = pageResult.second
+                    pages++
+                    if (pageToken.isNullOrBlank() || pageResult.first.isEmpty()) break
+                }
+
+                val uniqueApi = apiTracks.distinctBy { it.videoId }.take(desired)
+                if (uniqueApi.isNotEmpty()) {
+                    synchronized(searchCache) { searchCache[cacheKey] = uniqueApi }
+                    return@withContext Result.success(uniqueApi)
                 }
             }
 
-            // 2. Live keyless YouTube web search fallback (real tracks + real thumbnails)
+            // 2. Live keyless YouTube web search fallback with secondary query enrichment
             return@withContext try {
-                val webTracks = fetchFromYouTubeWebSearch(searchQuery, maxResults)
+                val collected = mutableListOf<YouTubeTrack>()
+                val primary = fetchFromYouTubeWebSearch(searchQuery, desired)
+                collected.addAll(primary)
+
+                if (collected.distinctBy { it.videoId }.size < desired) {
+                    val secondaryQueries = listOf(
+                        "$cleanQuery lyric video",
+                        "$cleanQuery music"
+                    )
+                    for (sq in secondaryQueries) {
+                        if (collected.distinctBy { it.videoId }.size >= desired) break
+                        if (sq.equals(searchQuery, ignoreCase = true)) continue
+                        val extra = runCatching { fetchFromYouTubeWebSearch(sq, desired) }.getOrDefault(emptyList())
+                        collected.addAll(extra)
+                    }
+                }
+
+                val webTracks = collected.distinctBy { it.videoId }.take(desired)
                 if (webTracks.isNotEmpty()) {
                     synchronized(searchCache) { searchCache[cacheKey] = webTracks }
                     Result.success(webTracks)
@@ -188,39 +224,52 @@ object YouTubeApi {
         }
 
     /**
-     * Fetches popular music videos from YouTube Data API v3 (if key is present) or live YouTube Music search.
+     * Fetches popular music videos from YouTube Data API v3 (up to 100 via pagination)
+     * or live multi-query YouTube Music search (up to ~60 unique tracks).
      */
-    suspend fun fetchPopularMusic(maxResults: Int = 16): Result<List<YouTubeTrack>> =
+    suspend fun fetchPopularMusic(maxResults: Int = 50): Result<List<YouTubeTrack>> =
         withContext(Dispatchers.IO) {
+            val desired = maxResults.coerceIn(1, 100)
             val region = Locale.getDefault().country.uppercase().takeIf { it.length == 2 } ?: "US"
-            val cacheKey = "chart::$region::$maxResults"
+            val cacheKey = "chart::$region::$desired"
             synchronized(searchCache) {
                 searchCache[cacheKey]?.let { return@withContext Result.success(it) }
             }
 
             if (hasRealApiKey) {
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-                val endpoint = "https://www.googleapis.com/youtube/v3/videos" +
-                    "?part=snippet,status" +
-                    "&chart=mostPopular" +
-                    "&videoCategoryId=10" +
-                    "&regionCode=$region" +
-                    "&maxResults=${maxResults.coerceIn(1, 25)}" +
-                    "&key=$encodedKey"
-
-                val apiTracks = runCatching {
-                    val (code, body) = httpGet(endpoint)
-                    if (code in 200..299) {
-                        parseVideoItems(body).distinctBy { it.videoId }
-                    } else {
-                        val usEndpoint = "https://www.googleapis.com/youtube/v3/videos" +
-                            "?part=snippet,status&chart=mostPopular&videoCategoryId=10&regionCode=US" +
-                            "&maxResults=${maxResults.coerceIn(1, 25)}&key=$encodedKey"
-                        val (usCode, usBody) = httpGet(usEndpoint)
-                        if (usCode in 200..299) parseVideoItems(usBody).distinctBy { it.videoId } else emptyList()
+                fun fetchChartRegion(regionCode: String): List<YouTubeTrack> {
+                    val out = mutableListOf<YouTubeTrack>()
+                    var pageToken: String? = null
+                    var pages = 0
+                    while (out.size < desired && pages < 2) {
+                        val pageSize = (desired - out.size).coerceIn(1, 50)
+                        val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${URLEncoder.encode(pageToken, "UTF-8")}" else ""
+                        val endpoint = "https://www.googleapis.com/youtube/v3/videos" +
+                            "?part=snippet,status" +
+                            "&chart=mostPopular" +
+                            "&videoCategoryId=10" +
+                            "&regionCode=$regionCode" +
+                            "&maxResults=$pageSize" +
+                            tokenParam +
+                            "&key=$encodedKey"
+                        val page = runCatching {
+                            val (code, body) = httpGet(endpoint)
+                            if (code in 200..299) {
+                                parseVideoItems(body) to extractNextPageToken(body)
+                            } else {
+                                emptyList<YouTubeTrack>() to null
+                            }
+                        }.getOrNull() ?: break
+                        out.addAll(page.first)
+                        pageToken = page.second
+                        pages++
+                        if (pageToken.isNullOrBlank() || page.first.isEmpty()) break
                     }
-                }.getOrDefault(emptyList())
+                    return out.distinctBy { it.videoId }.take(desired)
+                }
 
+                val apiTracks = fetchChartRegion(region).ifEmpty { fetchChartRegion("US") }
                 if (apiTracks.isNotEmpty()) {
                     synchronized(searchCache) { searchCache[cacheKey] = apiTracks }
                     return@withContext Result.success(apiTracks)
@@ -228,8 +277,18 @@ object YouTubeApi {
             }
 
             return@withContext try {
-                val webCharts = fetchFromYouTubeWebSearch("top musica hits 2026 official", maxResults)
-                val finalTracks = if (webCharts.isNotEmpty()) webCharts else DEFAULT_LICENSED_TRACKS
+                val chartQueries = listOf(
+                    "top musica hits 2026 official",
+                    "exitos del momento 2026 audio",
+                    "global top hits music 2026"
+                )
+                val collected = mutableListOf<YouTubeTrack>()
+                for (q in chartQueries) {
+                    if (collected.distinctBy { it.videoId }.size >= desired) break
+                    val page = runCatching { fetchFromYouTubeWebSearch(q, desired) }.getOrDefault(emptyList())
+                    collected.addAll(page)
+                }
+                val finalTracks = collected.distinctBy { it.videoId }.take(desired).ifEmpty { DEFAULT_LICENSED_TRACKS }
                 synchronized(searchCache) { searchCache[cacheKey] = finalTracks }
                 Result.success(finalTracks)
             } catch (_: Exception) {
@@ -237,7 +296,7 @@ object YouTubeApi {
             }
         }
 
-    suspend fun fetchGenreMusic(genreName: String, maxResults: Int = 12): Result<List<YouTubeTrack>> =
+    suspend fun fetchGenreMusic(genreName: String, maxResults: Int = 36): Result<List<YouTubeTrack>> =
         searchOfficialAudio("$genreName top hits", maxResults = maxResults)
 
     suspend fun findAlternateEmbeddable(
@@ -350,6 +409,13 @@ object YouTubeApi {
         val runs = obj["runs"] as? JsonArray ?: return null
         val joined = runs.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }.joinToString("")
         return joined.takeIf { it.isNotBlank() }
+    }
+
+    private fun extractNextPageToken(body: String): String? {
+        return runCatching {
+            jsonParser.parseToJsonElement(body).jsonObject["nextPageToken"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() && it != "null" }
+        }.getOrNull()
     }
 
     private fun parseSearchItems(body: String): List<YouTubeTrack> {

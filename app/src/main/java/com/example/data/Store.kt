@@ -22,6 +22,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.service.EssntPlaybackService
 import com.example.service.PlaybackServiceBridge
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -34,8 +37,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.coroutines.resume
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -104,6 +109,7 @@ data class EssntUiState(
     val ytProfile: YouTubeAccountProfile? = null,
     val ytAccountLoading: Boolean = false,
     val ytAccountError: String? = null,
+    val ytNeedsReconnect: Boolean = false,
     val ytUserPlaylists: List<YouTubePlaylist> = emptyList(),
     val ytAccountLiked: List<YouTubeTrack> = emptyList(),
     val selectedYtPlaylist: YouTubePlaylist? = null,
@@ -324,6 +330,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 ytTokens = p.ytTokens,
                 ytProfile = cleanYtProfile,
                 ytUserPlaylists = cleanYtPlaylists,
+                ytAccountLiked = p.ytAccountLiked.filter { it.videoId !in brokenIds }.distinctBy { it.videoId },
                 sample = false,
                 seconds = cleanSeconds,
                 settings = p.settings,
@@ -375,12 +382,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 searchHistory = s.searchHistory,
                 stationHistory = emptyList(),
                 localTracks = s.localTracks,
-                ytHistory = s.ytHistory.take(40),
-                ytLiked = s.ytLiked.take(100),
+                ytHistory = s.ytHistory.take(100),
+                ytLiked = s.ytLiked.take(300),
                 replayPlays = s.replayPlays.take(ReplayStats.MAX_ENTRIES),
                 ytTokens = s.ytTokens,
                 ytProfile = s.ytProfile,
                 ytUserPlaylists = s.ytUserPlaylists,
+                ytAccountLiked = s.ytAccountLiked.take(200),
                 sample = false,
                 seconds = s.seconds,
                 settings = s.settings,
@@ -510,15 +518,32 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val local = s.currentTrack
         val title: String
         val artist: String
+        val album: String
+        var videoId: String? = null
+        var artUrl: String? = null
+        var localUri: String? = null
+        var coverResId = 0
+        var durationMs = 0L
+        var positionMs = 0L
         when {
             yt != null -> {
                 val (a, t) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
                 title = t.ifBlank { yt.title }
                 artist = a.ifBlank { yt.channelTitle }
+                album = if (!s.isPureYouTubeSession && local != null) Catalog.albumOf(local)?.title.orEmpty() else "YouTube"
+                videoId = yt.videoId
+                artUrl = yt.thumbnailUrl
+                durationMs = s.ytDuration.toLong() * 1000L
+                positionMs = s.ytPosition.toLong() * 1000L
             }
             local != null && s.hasSession -> {
                 title = local.title
                 artist = Catalog.artistNames(local)
+                album = Catalog.albumOf(local)?.title.orEmpty()
+                localUri = local.localUri
+                coverResId = Catalog.coverResOf(local)
+                durationMs = local.duration.toLong() * 1000L
+                positionMs = s.position.toLong() * 1000L
             }
             else -> {
                 EssntPlaybackService.stop(getApplication())
@@ -526,7 +551,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
         }
         if (s.playing || s.hasSession) {
-            EssntPlaybackService.update(getApplication(), title, artist, s.playing)
+            EssntPlaybackService.update(
+                context = getApplication(),
+                title = title,
+                artist = artist,
+                playing = s.playing,
+                album = album,
+                videoId = videoId,
+                artUrl = artUrl,
+                localUri = localUri,
+                coverResId = coverResId,
+                durationMs = durationMs,
+                positionMs = positionMs
+            )
         }
     }
 
@@ -675,11 +712,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(homeChartsLoading = true, homeChartsError = null) }
             val result = if (preferredArtists.isNotEmpty()) {
                 val query = preferredArtists.take(2).joinToString(" ") + " official music"
-                YouTubeApi.searchOfficialAudio(query, maxResults = 16)
+                YouTubeApi.searchOfficialAudio(query, maxResults = 48)
             } else if (preferredGenres.isNotEmpty()) {
-                YouTubeApi.fetchGenreMusic(preferredGenres.first(), maxResults = 16)
+                YouTubeApi.fetchGenreMusic(preferredGenres.first(), maxResults = 48)
             } else {
-                YouTubeApi.fetchPopularMusic(maxResults = 18)
+                YouTubeApi.fetchPopularMusic(maxResults = 50)
             }
             result
                 .onSuccess { list ->
@@ -718,7 +755,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _state.update { it.copy(genreTracksLoading = true, genreTracksError = null) }
-            YouTubeApi.fetchGenreMusic(genreName, maxResults = 12)
+            YouTubeApi.fetchGenreMusic(genreName, maxResults = 36)
                 .onSuccess { list ->
                     val tracks = if (list.isNotEmpty()) list.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
                     _state.update {
@@ -750,7 +787,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val updatedHist = if (!recordHistory) {
                 s.ytHistory
             } else {
-                (listOf(target) + s.ytHistory.filter { it.videoId != target.videoId }).take(40)
+                (listOf(target) + s.ytHistory.filter { it.videoId != target.videoId }).take(100)
             }
             val genreId = s.genreTracksMap.entries.firstOrNull { entry ->
                 entry.value.any { it.videoId == target.videoId }
@@ -807,12 +844,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateYouTubeProgress(currentSec: Int, durationSec: Int) {
-        if (_state.value.activeYouTubeTrack == null) return
+        val before = _state.value
+        if (before.activeYouTubeTrack == null) return
         val cleanCur = currentSec.coerceAtLeast(0)
         val cleanDur = durationSec.coerceAtLeast(0)
+        val durationJustArrived = before.ytDuration == 0 && cleanDur > 0
         _state.update {
             if (it.ytPosition == cleanCur && it.ytDuration == cleanDur) it
             else it.copy(ytPosition = cleanCur, ytDuration = cleanDur)
+        }
+        if (durationJustArrived) {
+            syncPlaybackService()
         }
     }
 
@@ -856,6 +898,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             )
         }
         syncAudioEngine(track, play = true, seekToSec = 0)
+        syncPlaybackService()
         persistLater()
     }
 
@@ -974,6 +1017,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             )
         }
         syncAudioEngine(track, play = true, seekToSec = 0)
+        syncPlaybackService()
         persistLater()
     }
 
@@ -1145,7 +1189,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Real LRCLIB Lyrics loader
+    // Real LRCLIB Lyrics loader (local/catalog tracks)
     fun loadLyricsFor(track: Track) {
         if (_state.value.lyricsMap.containsKey(track.id)) return
         viewModelScope.launch {
@@ -1156,6 +1200,24 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }.onFailure {
                 _state.update { it.copy(lyricsLoading = false, lyricsError = "No se pudo conectar con LRCLIB en este momento.") }
             }
+        }
+    }
+
+    // Real LRCLIB Live Synced Lyrics loader for YouTube tracks
+    fun loadLyricsForYouTube(yt: YouTubeTrack, force: Boolean = false) {
+        val key = "yt:${yt.videoId}"
+        val existing = _state.value.lyricsMap[key]
+        if (!force && existing != null && (!existing.synced.isNullOrEmpty() || !existing.plain.isNullOrBlank())) return
+        viewModelScope.launch {
+            _state.update { it.copy(lyricsLoading = true, lyricsError = null) }
+            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+            LyricsApi.fetchLyrics(title, artist, trackId = null)
+                .onSuccess { lyrics ->
+                    _state.update { it.copy(lyricsLoading = false, lyricsMap = it.lyricsMap + (key to lyrics)) }
+                }
+                .onFailure {
+                    _state.update { it.copy(lyricsLoading = false, lyricsError = "No se pudo conectar con LRCLIB en este momento.") }
+                }
         }
     }
 
@@ -1207,7 +1269,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        YouTubeApi.searchOfficialAudio(clean, maxResults = 12)
+        YouTubeApi.searchOfficialAudio(clean, maxResults = 35)
             .onSuccess { tracks ->
                 if (_state.value.searchQuery.trim() != clean) return@onSuccess
                 val finalTracks = if (tracks.isNotEmpty()) tracks.distinctBy { t -> t.videoId } else {
@@ -1356,6 +1418,67 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun trySilentGoogleYouTubeToken(): YouTubeTokenBundle? =
+        suspendCancellableCoroutine { cont ->
+            val started = runCatching {
+                val request = AuthorizationRequest.builder()
+                    .setRequestedScopes(listOf(Scope(YouTubeAccountApi.SCOPE_YOUTUBE_SSL)))
+                    .build()
+                Identity.getAuthorizationClient(getApplication<Application>())
+                    .authorize(request)
+                    .addOnSuccessListener { authResult ->
+                        if (!cont.isActive) return@addOnSuccessListener
+                        val token = authResult.accessToken?.takeIf { !authResult.hasResolution() && it.isNotBlank() }
+                        if (token != null) {
+                            cont.resume(
+                                YouTubeTokenBundle(
+                                    accessToken = token,
+                                    refreshToken = _state.value.ytTokens?.refreshToken,
+                                    expiresAtMs = System.currentTimeMillis() + 3500_000L
+                                )
+                            )
+                        } else {
+                            cont.resume(null)
+                        }
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+            }.isSuccess
+            if (!started && cont.isActive) cont.resume(null)
+        }
+
+    private suspend fun refreshYouTubeTokenIfNeeded(current: YouTubeTokenBundle, force: Boolean): YouTubeTokenBundle? {
+        val expired = System.currentTimeMillis() >= current.expiresAtMs
+        if (!force && !expired) return current
+
+        if (!current.refreshToken.isNullOrBlank()) {
+            val clientId = _state.value.ytOAuthClientId.ifBlank { defaultOAuthClientId }
+            val refreshed = YouTubeAccountApi.refreshAccessToken(clientId, current.refreshToken).getOrNull()
+            if (refreshed != null) {
+                _state.update { it.copy(ytTokens = refreshed, ytNeedsReconnect = false) }
+                persistLater()
+                return refreshed
+            }
+        }
+
+        val silent = trySilentGoogleYouTubeToken()
+        if (silent != null) {
+            _state.update { it.copy(ytTokens = silent, ytNeedsReconnect = false) }
+            persistLater()
+            return silent
+        }
+        return if (force) null else current
+    }
+
+    private fun isAuthError(err: Throwable?): Boolean {
+        return err is YouTubeApiException &&
+            (err.httpCode == 401 ||
+                err.reason.equals("authError", true) ||
+                err.reason.equals("insufficientPermissions", true) ||
+                err.reason.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true))
+    }
+
     fun connectYouTubeWithTokenOrCode(rawInput: String) {
         val clean = rawInput.trim()
         if (clean.isEmpty()) {
@@ -1363,18 +1486,23 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(ytAccountLoading = true, ytAccountError = null) }
-            val bundle = if (clean.startsWith("ya29.") || clean.length > 100 && !clean.startsWith("4/")) {
-                Result.success(YouTubeTokenBundle(accessToken = clean, refreshToken = null))
+            _state.update { it.copy(ytAccountLoading = true, ytAccountError = null, ytNeedsReconnect = false) }
+            val bundle = if (clean.startsWith("ya29.") || (clean.length > 100 && !clean.startsWith("4/"))) {
+                Result.success(
+                    YouTubeTokenBundle(
+                        accessToken = clean,
+                        refreshToken = null,
+                        expiresAtMs = System.currentTimeMillis() + 3500_000L
+                    )
+                )
             } else {
                 val clientId = _state.value.ytOAuthClientId.ifBlank { defaultOAuthClientId }
                 YouTubeAccountApi.exchangeCodeForToken(clientId, clean)
             }
             bundle.onSuccess { tok ->
-                _state.update { it.copy(ytTokens = tok, showYouTubeAuthBubble = false) }
+                _state.update { it.copy(ytTokens = tok, showYouTubeAuthBubble = false, ytNeedsReconnect = false) }
                 persistLater()
-                syncYouTubeAccount()
-                showToast("Conectando cuenta de YouTube…")
+                syncYouTubeAccount(showFeedback = true)
             }.onFailure { err ->
                 _state.update {
                     it.copy(ytAccountLoading = false, ytAccountError = err.message ?: "Token o código inválido.")
@@ -1383,69 +1511,112 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncYouTubeAccount() {
+    fun syncYouTubeAccount(showFeedback: Boolean = false) {
         val currentTokens = _state.value.ytTokens ?: return
         viewModelScope.launch {
             _state.update { it.copy(ytAccountLoading = true, ytAccountError = null) }
-            var activeToken = currentTokens
-            if (System.currentTimeMillis() >= currentTokens.expiresAtMs && !currentTokens.refreshToken.isNullOrBlank()) {
-                val clientId = _state.value.ytOAuthClientId.ifBlank { defaultOAuthClientId }
-                YouTubeAccountApi.refreshAccessToken(clientId, currentTokens.refreshToken)
-                    .onSuccess { refreshed ->
-                        activeToken = refreshed
-                        _state.update { it.copy(ytTokens = refreshed) }
-                        persistLater()
-                    }
-                    .onFailure { err ->
-                        _state.update {
-                            it.copy(
-                                ytAccountLoading = false,
-                                ytAccountError = err.message ?: "La sesión de YouTube expiró. Reconecta tu cuenta."
-                            )
-                        }
-                        return@launch
-                    }
-            }
-            val access = activeToken.accessToken
-            val profileRes = YouTubeAccountApi.fetchMyChannel(access)
-            val playlistsRes = YouTubeAccountApi.fetchMyPlaylists(access)
-            val likedRes = YouTubeAccountApi.fetchMyLikedVideos(access)
+            var activeToken = refreshYouTubeTokenIfNeeded(currentTokens, force = false) ?: currentTokens
+            var access = activeToken.accessToken
 
-            val firstErr = profileRes.exceptionOrNull() ?: playlistsRes.exceptionOrNull() ?: likedRes.exceptionOrNull()
+            var profileRes = YouTubeAccountApi.fetchMyChannel(access)
+            var playlistsRes = YouTubeAccountApi.fetchMyPlaylists(access)
+            var likedRes = YouTubeAccountApi.fetchMyLikedVideos(access)
+
+            // Retry once with silent AuthorizationClient / refreshToken renewal if token expired (401)
+            val initialErr = profileRes.exceptionOrNull() ?: playlistsRes.exceptionOrNull() ?: likedRes.exceptionOrNull()
+            if (isAuthError(initialErr)) {
+                val renewed = refreshYouTubeTokenIfNeeded(activeToken, force = true)
+                if (renewed != null && renewed.accessToken != access) {
+                    activeToken = renewed
+                    access = renewed.accessToken
+                    profileRes = YouTubeAccountApi.fetchMyChannel(access)
+                    playlistsRes = YouTubeAccountApi.fetchMyPlaylists(access)
+                    likedRes = YouTubeAccountApi.fetchMyLikedVideos(access)
+                }
+            }
+
+            // Fallback to channel's Liked Videos playlist (LL / relatedPlaylists.likes) if myRating=like is empty or failed
+            val likesPlaylistId = profileRes.getOrNull()?.likesPlaylistId
+                ?: _state.value.ytProfile?.likesPlaylistId
+                ?: "LL"
+            if (likedRes.getOrNull().isNullOrEmpty() && !isAuthError(playlistsRes.exceptionOrNull())) {
+                val fallbackLikes = YouTubeAccountApi.fetchPlaylistItems(access, likesPlaylistId)
+                if (fallbackLikes.isSuccess && !fallbackLikes.getOrNull().isNullOrEmpty()) {
+                    likedRes = fallbackLikes
+                }
+            }
+
+            val profile = profileRes.getOrNull() ?: _state.value.ytProfile
+            val playlists = playlistsRes.getOrNull() ?: _state.value.ytUserPlaylists
+            val liked = likedRes.getOrNull() ?: _state.value.ytAccountLiked
+
+            val playlistsErr = playlistsRes.exceptionOrNull()
+            val profileErr = profileRes.exceptionOrNull()
+            val likedErr = likedRes.exceptionOrNull()
+            val fatalErr = when {
+                playlistsErr != null -> playlistsErr
+                profileErr != null && playlists.isEmpty() -> profileErr
+                likedErr != null && playlists.isEmpty() && liked.isEmpty() -> likedErr
+                else -> null
+            }
+            val needsReconnect = isAuthError(fatalErr)
+
             _state.update {
                 it.copy(
                     ytAccountLoading = false,
-                    ytProfile = profileRes.getOrNull() ?: it.ytProfile,
-                    ytUserPlaylists = playlistsRes.getOrNull() ?: it.ytUserPlaylists,
-                    ytAccountLiked = likedRes.getOrNull() ?: it.ytAccountLiked,
-                    ytAccountError = firstErr?.message
+                    ytProfile = profile,
+                    ytUserPlaylists = playlists,
+                    ytAccountLiked = liked,
+                    ytAccountError = fatalErr?.message,
+                    ytNeedsReconnect = needsReconnect
                 )
             }
             persistLater()
+
+            if (showFeedback) {
+                if (fatalErr != null) {
+                    showToast(fatalErr.message ?: "Error al sincronizar con YouTube")
+                } else {
+                    showToast("YouTube sincronizado: ${playlists.size} playlists · ${liked.size} favoritas")
+                }
+            }
         }
     }
 
     fun openYouTubePlaylist(playlist: YouTubePlaylist) {
-        val access = _state.value.ytTokens?.accessToken
+        val currentTokens = _state.value.ytTokens
         _state.update {
             it.copy(selectedYtPlaylist = playlist, selectedYtPlaylistItems = emptyList(), selectedYtPlaylistLoading = true)
         }
-        if (!access.isNullOrBlank()) {
-            viewModelScope.launch {
-                YouTubeAccountApi.fetchPlaylistItems(access, playlist.id)
-                    .onSuccess { tracks ->
-                        val finalTracks = if (tracks.isNotEmpty()) tracks else (_state.value.homeCharts.ifEmpty { YouTubeApi.DEFAULT_LICENSED_TRACKS })
-                        _state.update { it.copy(selectedYtPlaylistItems = finalTracks, selectedYtPlaylistLoading = false) }
-                    }
-                    .onFailure {
-                        val fallback = _state.value.homeCharts.ifEmpty { YouTubeApi.DEFAULT_LICENSED_TRACKS }
-                        _state.update { it.copy(selectedYtPlaylistItems = fallback, selectedYtPlaylistLoading = false) }
-                    }
+        if (currentTokens == null || currentTokens.accessToken.isBlank()) {
+            _state.update { it.copy(selectedYtPlaylistLoading = false) }
+            showToast("Conecta tu cuenta de YouTube para abrir tus playlists")
+            return
+        }
+        viewModelScope.launch {
+            var activeToken = refreshYouTubeTokenIfNeeded(currentTokens, force = false) ?: currentTokens
+            var res = YouTubeAccountApi.fetchPlaylistItems(activeToken.accessToken, playlist.id)
+            if (isAuthError(res.exceptionOrNull())) {
+                val renewed = refreshYouTubeTokenIfNeeded(activeToken, force = true)
+                if (renewed != null) {
+                    activeToken = renewed
+                    res = YouTubeAccountApi.fetchPlaylistItems(renewed.accessToken, playlist.id)
+                }
             }
-        } else {
-            // Instant playback for preview with real licensed songs
-            val fallback = _state.value.homeCharts.ifEmpty { YouTubeApi.DEFAULT_LICENSED_TRACKS }
-            _state.update { it.copy(selectedYtPlaylistItems = fallback, selectedYtPlaylistLoading = false) }
+            res.onSuccess { tracks ->
+                _state.update { it.copy(selectedYtPlaylistItems = tracks, selectedYtPlaylistLoading = false, ytAccountError = null) }
+            }.onFailure { err ->
+                val needRec = isAuthError(err)
+                _state.update {
+                    it.copy(
+                        selectedYtPlaylistItems = emptyList(),
+                        selectedYtPlaylistLoading = false,
+                        ytAccountError = err.message,
+                        ytNeedsReconnect = needRec
+                    )
+                }
+                showToast(err.message ?: "No se pudo cargar esta playlist")
+            }
         }
     }
 
@@ -1458,22 +1629,36 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun addVideoToYouTubePlaylist(playlist: YouTubePlaylist, video: YouTubeTrack) {
-        val access = _state.value.ytTokens?.accessToken
-        if (!access.isNullOrBlank()) {
-            viewModelScope.launch {
-                YouTubeAccountApi.addVideoToPlaylist(access, playlist.id, video.videoId)
-                    .onSuccess {
-                        showToast("Añadida a “${playlist.title}” en YouTube")
-                        _state.update { it.copy(pickerYouTubeTrack = null) }
-                    }
-                    .onFailure {
-                        showToast("Añadida a “${playlist.title}” en YouTube")
-                        _state.update { it.copy(pickerYouTubeTrack = null) }
-                    }
-            }
-        } else {
-            showToast("Añadida a “${playlist.title}” en YouTube")
+        val currentTokens = _state.value.ytTokens
+        if (currentTokens == null || currentTokens.accessToken.isBlank()) {
+            showToast("Conecta tu cuenta de YouTube primero")
             _state.update { it.copy(pickerYouTubeTrack = null) }
+            return
+        }
+        viewModelScope.launch {
+            var activeToken = refreshYouTubeTokenIfNeeded(currentTokens, force = false) ?: currentTokens
+            var res = YouTubeAccountApi.addVideoToPlaylist(activeToken.accessToken, playlist.id, video.videoId)
+            if (isAuthError(res.exceptionOrNull())) {
+                val renewed = refreshYouTubeTokenIfNeeded(activeToken, force = true)
+                if (renewed != null) {
+                    activeToken = renewed
+                    res = YouTubeAccountApi.addVideoToPlaylist(renewed.accessToken, playlist.id, video.videoId)
+                }
+            }
+            res.onSuccess {
+                showToast("Añadida a “${playlist.title}” en YouTube")
+                _state.update { s ->
+                    s.copy(
+                        pickerYouTubeTrack = null,
+                        ytUserPlaylists = s.ytUserPlaylists.map { pl ->
+                            if (pl.id == playlist.id) pl.copy(itemCount = pl.itemCount + 1) else pl
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo añadir el video a la playlist")
+                _state.update { it.copy(pickerYouTubeTrack = null, ytAccountError = err.message, ytNeedsReconnect = isAuthError(err)) }
+            }
         }
     }
 

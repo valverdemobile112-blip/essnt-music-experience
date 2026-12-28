@@ -35,55 +35,101 @@ object LyricsApi {
         return out
     }
 
+    private fun cleanForLyrics(raw: String): String {
+        return raw
+            .replace(Regex("""\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|version|remastered)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*[\(\[]?(feat\.?|ft\.?|with)\s+[^)\]|]+[\)\]]?""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*[\|•].*$"""), "")
+            .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    private fun pickBestRecord(arr: JSONArray): JSONObject? {
+        var bestSynced: JSONObject? = null
+        var bestPlain: JSONObject? = null
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val rawSynced = item.optString("syncedLyrics", "")
+            val rawPlain = item.optString("plainLyrics", "")
+            val hasSynced = rawSynced.isNotBlank() && rawSynced != "null"
+            val hasPlain = rawPlain.isNotBlank() && rawPlain != "null"
+            if (hasSynced) {
+                bestSynced = item
+                break
+            }
+            if (hasPlain && bestPlain == null) bestPlain = item
+        }
+        return bestSynced ?: bestPlain
+    }
+
+    private fun recordToResult(record: JSONObject): LyricsResult? {
+        val rawSynced = record.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+        val rawPlain = record.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+        val synced = rawSynced?.let { parseLrc(it) }?.takeIf { it.isNotEmpty() }
+        if (synced == null && rawPlain == null) return null
+        return LyricsResult(synced = synced, plain = rawPlain?.trim(), source = "LRCLIB")
+    }
+
     suspend fun fetchLyrics(title: String, artist: String, trackId: String? = null): Result<LyricsResult> =
         withContext(Dispatchers.IO) {
-            val cacheKey = "${title.lowercase().trim()}::${artist.lowercase().trim()}"
+            val cleanTitle = cleanForLyrics(title).ifBlank { title.trim() }
+            val primaryArtist = cleanForLyrics(artist)
+                .split(",", "&", "/", " x ", " X ")
+                .firstOrNull()?.trim().orEmpty()
+                .ifBlank { cleanForLyrics(artist) }
+            val cacheKey = "${cleanTitle.lowercase()}::${primaryArtist.lowercase()}"
             synchronized(cache) {
                 cache[cacheKey]?.let { return@withContext Result.success(it) }
             }
 
             try {
-                val encTitle = URLEncoder.encode(title.trim(), "UTF-8")
-                val encArtist = URLEncoder.encode(artist.trim(), "UTF-8")
-                val exactUrl = "https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist"
-                val exactResponse = httpGet(exactUrl)
+                val encTitle = URLEncoder.encode(cleanTitle, "UTF-8")
+                val encArtist = URLEncoder.encode(primaryArtist, "UTF-8")
                 var record: JSONObject? = null
 
+                // 1. Exact match
+                val exactResponse = httpGet("https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist")
                 if (exactResponse.first == 200) {
                     record = JSONObject(exactResponse.second)
-                } else if (exactResponse.first == 404) {
-                    val searchUrl = "https://lrclib.net/api/search?track_name=$encTitle&artist_name=$encArtist"
-                    val searchResponse = httpGet(searchUrl)
-                    if (searchResponse.first == 200) {
-                        val arr = JSONArray(searchResponse.second)
-                        var fallback: JSONObject? = null
-                        for (i in 0 until arr.length()) {
-                            val item = arr.optJSONObject(i) ?: continue
-                            val hasSynced = !item.optString("syncedLyrics", "").isNullOrBlank() && item.optString("syncedLyrics") != "null"
-                            val hasPlain = !item.optString("plainLyrics", "").isNullOrBlank() && item.optString("plainLyrics") != "null"
-                            if (hasSynced) {
-                                record = item
-                                break
-                            }
-                            if (hasPlain && fallback == null) fallback = item
+                }
+
+                // 2. Structured search by track + artist (prefer synced LRC)
+                if (record == null || recordToResult(record)?.synced.isNullOrEmpty()) {
+                    val searchResp = httpGet("https://lrclib.net/api/search?track_name=$encTitle&artist_name=$encArtist")
+                    if (searchResp.first == 200) {
+                        val candidate = pickBestRecord(JSONArray(searchResp.second))
+                        if (candidate != null && (record == null || !recordToResult(candidate)?.synced.isNullOrEmpty())) {
+                            record = candidate
                         }
-                        if (record == null) record = fallback
                     }
                 }
 
-                if (record != null) {
-                    val rawSynced = record.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-                    val rawPlain = record.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-                    val synced = rawSynced?.let { parseLrc(it) }?.takeIf { it.isNotEmpty() }
-                    if (synced != null || rawPlain != null) {
-                        val result = LyricsResult(
-                            synced = synced,
-                            plain = rawPlain?.trim(),
-                            source = "LRCLIB"
-                        )
-                        synchronized(cache) { cache[cacheKey] = result }
-                        return@withContext Result.success(result)
+                // 3. Broad free-text query fallback (handles "Artist - Title" YouTube variations)
+                if (record == null || recordToResult(record)?.synced.isNullOrEmpty()) {
+                    val q = URLEncoder.encode("$primaryArtist $cleanTitle".trim(), "UTF-8")
+                    val qResp = httpGet("https://lrclib.net/api/search?q=$q")
+                    if (qResp.first == 200) {
+                        val candidate = pickBestRecord(JSONArray(qResp.second))
+                        if (candidate != null && (record == null || !recordToResult(candidate)?.synced.isNullOrEmpty())) {
+                            record = candidate
+                        }
                     }
+                }
+
+                // 4. Title-only fallback if artist was a channel name / mismatch
+                if (record == null && cleanTitle.length >= 3) {
+                    val tResp = httpGet("https://lrclib.net/api/search?q=$encTitle")
+                    if (tResp.first == 200) {
+                        record = pickBestRecord(JSONArray(tResp.second))
+                    }
+                }
+
+                val result = record?.let { recordToResult(it) }
+                if (result != null) {
+                    synchronized(cache) { cache[cacheKey] = result }
+                    return@withContext Result.success(result)
                 }
 
                 // Fall back to bundled sample lyrics for sample tracks when lrclib has no match
