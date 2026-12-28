@@ -326,7 +326,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 localTracks = s.localTracks,
                 ytHistory = s.ytHistory.take(40),
                 ytLiked = s.ytLiked.take(100),
-                replayPlays = s.replayPlays.take(REPLAY_PLAYS_LIMIT),
+                replayPlays = s.replayPlays.take(ReplayStats.MAX_ENTRIES),
                 ytTokens = s.ytTokens,
                 ytProfile = s.ytProfile,
                 ytUserPlaylists = s.ytUserPlaylists,
@@ -526,20 +526,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             } else {
                 (listOf(target) + s.ytHistory.filter { it.videoId != target.videoId }).take(40)
             }
-            val updatedPlays = if (!recordHistory) {
-                s.replayPlays
-            } else {
-                val previous = s.replayPlays.firstOrNull { it.track.videoId == target.videoId }
-                val genreId = previous?.genreId
-                    ?: s.genreTracksMap.entries.firstOrNull { entry -> entry.value.any { it.videoId == target.videoId } }?.key
-                val entry = ReplayPlay(
-                    track = target,
-                    count = (previous?.count ?: 0) + 1,
-                    lastAt = System.currentTimeMillis(),
-                    genreId = genreId
-                )
-                (listOf(entry) + s.replayPlays.filter { it.track.videoId != target.videoId }).take(REPLAY_PLAYS_LIMIT)
-            }
+            val genreId = s.genreTracksMap.entries.firstOrNull { entry ->
+                entry.value.any { it.videoId == target.videoId }
+            }?.key
+            val updatedPlays = ReplayStats.record(
+                s.replayPlays, target, System.currentTimeMillis(), genreId, recordHistory
+            )
             s.copy(
                 replayPlays = updatedPlays,
                 activeYouTubeTrack = target,
@@ -557,6 +549,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             )
         }
         persistLater()
+        if (recordHistory) {
+            viewModelScope.launch {
+                val (artist, title) = YouTubeApi.extractArtistAndTitle(target.title, target.channelTitle)
+                val album = LyricsApi.fetchAlbumName(title, artist) ?: return@launch
+                _state.update { current ->
+                    current.copy(replayPlays = current.replayPlays.map { entry ->
+                        if (entry.track.videoId == target.videoId) entry.copy(albumName = album) else entry
+                    })
+                }
+                persistLater()
+            }
+        }
         if (recordHistory && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
             viewModelScope.launch {
                 cloudRepo.upsertSavedTrack(target, bucket = "history")

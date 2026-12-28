@@ -108,7 +108,9 @@ data class ReplayPlay(
     val track: YouTubeTrack,
     val count: Int = 1,
     val lastAt: Long = 0L,
-    val genreId: String? = null
+    val genreId: String? = null,
+    val year: Int = 0,
+    val albumName: String? = null
 )
 
 enum class RepeatMode { OFF, ALL, ONE }
