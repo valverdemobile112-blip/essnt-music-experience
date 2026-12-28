@@ -14,8 +14,8 @@ android {
         applicationId = "com.aistudio.essntmusic.xqkwmr"
         minSdk = 24
         targetSdk = 36
-        versionCode = 400
-        versionName = "4.0.0"
+        versionCode = 412
+        versionName = "4.1.2"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -90,6 +90,7 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services)
     implementation(libs.googleid)
+    implementation(libs.play.services.auth)
 
     testImplementation("junit:junit:4.13.2")
     debugImplementation(libs.androidx.compose.ui.tooling)

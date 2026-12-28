@@ -208,6 +208,16 @@ object SettingsSchema {
                             )
                         ),
                         SettingItem.Toggle("normalizar", "Normalizar volumen", "Equilibra el nivel entre canciones", true),
+                        SettingItem.Choice(
+                            "refuerzoVolumen",
+                            "Refuerzo de potencia",
+                            default = "alto",
+                            options = listOf(
+                                ChoiceOption("off", "Estándar (100%)"),
+                                ChoiceOption("alto", "Potente (+6 dB)"),
+                                ChoiceOption("max", "Máximo (+12 dB)")
+                            )
+                        ),
                         SettingItem.Info("formatos", "Formatos compatibles", "MP3, AAC, M4A, WAV, FLAC, OGG")
                     )
                 )

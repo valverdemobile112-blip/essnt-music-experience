@@ -1,7 +1,15 @@
 package com.example.ui.components
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.example.data.YouTubeAccountApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -953,9 +961,36 @@ fun GlobalSheetsHost(
         }
     }
 
-    // Google OAuth 2.0 YouTube Account Connect Push Bubble
+    // Native Google OAuth 2.0 YouTube Account Connect Push Bubble (Android AuthorizationClient)
     if (state.showYouTubeAuthBubble) {
         var tokenOrCode by remember { mutableStateOf("") }
+        var nativeAuthError by remember { mutableStateOf<String?>(null) }
+        var nativeAuthBusy by remember { mutableStateOf(false) }
+
+        val ytAuthLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.StartIntentSenderForResult()
+        ) { result ->
+            nativeAuthBusy = false
+            if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                runCatching {
+                    Identity.getAuthorizationClient(context)
+                        .getAuthorizationResultFromIntent(result.data)
+                }.onSuccess { authResult ->
+                    val token = authResult.accessToken
+                    if (!token.isNullOrBlank()) {
+                        nativeAuthError = null
+                        onConnectYouTubeWithInput(token)
+                    } else {
+                        nativeAuthError = "Google no devolvió un token de acceso para YouTube."
+                    }
+                }.onFailure { err ->
+                    nativeAuthError = err.message ?: "No se pudo completar la autorización con Google."
+                }
+            } else {
+                nativeAuthError = "Autorización cancelada."
+            }
+        }
+
         GlassBubbleDialog(onDismissRequest = onCloseYouTubeAuthBubble) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1019,20 +1054,58 @@ fun GlobalSheetsHost(
                     )
 
                     Button(
+                        enabled = !nativeAuthBusy && !state.ytAccountLoading,
                         onClick = {
-                            val url = onGetYouTubeOAuthUrl()
-                            val launched = runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            }.isSuccess
-                            if (!launched) {
-                                onToast("No se pudo abrir el navegador")
-                            }
+                            nativeAuthError = null
+                            nativeAuthBusy = true
+                            val request = AuthorizationRequest.builder()
+                                .setRequestedScopes(listOf(Scope(YouTubeAccountApi.SCOPE_YOUTUBE_SSL)))
+                                .build()
+                            Identity.getAuthorizationClient(context)
+                                .authorize(request)
+                                .addOnSuccessListener { authResult ->
+                                    if (authResult.hasResolution()) {
+                                        val pending = authResult.pendingIntent
+                                        if (pending != null) {
+                                            runCatching {
+                                                ytAuthLauncher.launch(
+                                                    IntentSenderRequest.Builder(pending.intentSender).build()
+                                                )
+                                            }.onFailure { err ->
+                                                nativeAuthBusy = false
+                                                nativeAuthError = err.message ?: "No se pudo abrir la ventana de Google."
+                                            }
+                                        } else {
+                                            nativeAuthBusy = false
+                                            nativeAuthError = "Google Play Services no devolvió el selector de cuentas."
+                                        }
+                                    } else {
+                                        nativeAuthBusy = false
+                                        val token = authResult.accessToken
+                                        if (!token.isNullOrBlank()) {
+                                            onConnectYouTubeWithInput(token)
+                                        } else {
+                                            nativeAuthError = "No se obtuvo acceso a YouTube."
+                                        }
+                                    }
+                                }
+                                .addOnFailureListener { err ->
+                                    nativeAuthBusy = false
+                                    nativeAuthError = err.message ?: "Error al iniciar la autorización nativa con Google."
+                                }
                         },
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("youtube_oauth_open_browser")
                     ) {
-                        Text("Abrir Google OAuth en navegador", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            if (nativeAuthBusy) "Abriendo Google…" else "Conectar con cuenta de Google",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    nativeAuthError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
                     }
 
                     HorizontalDivider(color = visuals.border, thickness = 0.6.dp)

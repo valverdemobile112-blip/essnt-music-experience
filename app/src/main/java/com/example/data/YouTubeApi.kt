@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -200,7 +201,7 @@ object YouTubeApi {
             if (hasRealApiKey) {
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
                 val endpoint = "https://www.googleapis.com/youtube/v3/videos" +
-                    "?part=snippet" +
+                    "?part=snippet,status" +
                     "&chart=mostPopular" +
                     "&videoCategoryId=10" +
                     "&regionCode=$region" +
@@ -213,7 +214,7 @@ object YouTubeApi {
                         parseVideoItems(body).distinctBy { it.videoId }
                     } else {
                         val usEndpoint = "https://www.googleapis.com/youtube/v3/videos" +
-                            "?part=snippet&chart=mostPopular&videoCategoryId=10&regionCode=US" +
+                            "?part=snippet,status&chart=mostPopular&videoCategoryId=10&regionCode=US" +
                             "&maxResults=${maxResults.coerceIn(1, 25)}&key=$encodedKey"
                         val (usCode, usBody) = httpGet(usEndpoint)
                         if (usCode in 200..299) parseVideoItems(usBody).distinctBy { it.videoId } else emptyList()
@@ -238,6 +239,29 @@ object YouTubeApi {
 
     suspend fun fetchGenreMusic(genreName: String, maxResults: Int = 12): Result<List<YouTubeTrack>> =
         searchOfficialAudio("$genreName top hits", maxResults = maxResults)
+
+    suspend fun findAlternateEmbeddable(
+        track: YouTubeTrack,
+        excludeVideoIds: Set<String>
+    ): YouTubeTrack? = withContext(Dispatchers.IO) {
+        val (artist, title) = extractArtistAndTitle(track.title, track.channelTitle)
+        val baseQuery = "$artist $title".trim().ifEmpty { track.title }
+        val candidates = searchOfficialAudio("$baseQuery lyric audio", maxResults = 12)
+            .getOrDefault(emptyList())
+            .filter { it.videoId !in excludeVideoIds && it.videoId != track.videoId }
+        if (candidates.isEmpty()) return@withContext null
+        candidates.maxByOrNull { c ->
+            val t = c.title.lowercase()
+            val ch = c.channelTitle.lowercase()
+            var score = 0
+            if ("lyric" in t || "letra" in t) score += 3
+            if ("audio" in t) score += 2
+            if ("topic" in ch) score += 3
+            if ("visualizer" in t) score += 1
+            if ("video oficial" in t || "official video" in t) score -= 1
+            score
+        }
+    }
 
     private fun fetchFromYouTubeWebSearch(query: String, maxResults: Int): List<YouTubeTrack> {
         val encodedQ = URLEncoder.encode(query, "UTF-8")
@@ -360,6 +384,8 @@ object YouTubeApi {
         val results = mutableListOf<YouTubeTrack>()
         for (el in items) {
             val item = el as? JsonObject ?: continue
+            val status = item["status"] as? JsonObject
+            if (status != null && status["embeddable"]?.jsonPrimitive?.booleanOrNull == false) continue
             val videoId = item["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: continue
             val snippet = item["snippet"] as? JsonObject ?: continue
             val title = decodeHtmlEntities(snippet["title"]?.jsonPrimitive?.contentOrNull ?: "Sin título")

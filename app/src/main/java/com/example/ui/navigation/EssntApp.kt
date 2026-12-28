@@ -1,5 +1,12 @@
 package com.example.ui.navigation
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -43,7 +50,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,11 +60,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -68,6 +85,7 @@ import com.example.ui.components.GlassBubbleDialog
 import com.example.ui.components.GlobalSheetsHost
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.PersistentYouTubePlayerCard
 import com.example.ui.screens.AlbumScreen
 import com.example.ui.screens.ArtistScreen
 import com.example.ui.screens.BackupScreen
@@ -147,9 +165,43 @@ fun EssntApp(
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     val backStack = remember { mutableStateListOf<Route>(Route.Tabs) }
+    val context = LocalContext.current
+    val density = LocalDensity.current
     val currentRoute = backStack.lastOrNull() ?: Route.Tabs
     var showPlayer by remember { mutableStateOf(false) }
     var showAvatarEditor by remember { mutableStateOf(false) }
+    var requestedNotifPermission by remember { mutableStateOf(false) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Graceful regardless of grant/deny */ }
+
+    LaunchedEffect(state.onboardingCompleted) {
+        if (state.onboardingCompleted && !requestedNotifPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                requestedNotifPermission = true
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val activeYt = state.activeYouTubeTrack
+    var ytPlaybackError by remember(activeYt?.videoId) { mutableStateOf<String?>(null) }
+    var ytReloadSignal by remember(activeYt?.videoId) { mutableIntStateOf(0) }
+    var triedYtIds by remember(state.currentTrack?.id ?: state.source) { mutableStateOf<Set<String>>(emptySet()) }
+    var searchingAltYt by remember(activeYt?.videoId) { mutableStateOf(false) }
+    var videoSlotBounds by remember { mutableStateOf<Rect?>(null) }
+
+    val boostFactor = when (state.getSettingString("calidad", "refuerzoVolumen")) {
+        "max" -> 1.85f
+        "alto" -> 1.45f
+        else -> 1.0f
+    }
+    val keepBgAlive = state.getSettingBool("reproduccion", "segundoPlano")
 
     fun push(route: Route) {
         if (route is Route.Player) {
@@ -189,6 +241,66 @@ fun EssntApp(
             .fillMaxSize()
             .background(visuals.background)
     ) {
+        // Persistent root-level YouTube player host: closing PlayerScreen NEVER stops audio!
+        if (activeYt != null) {
+            val showOverlayVideo = showPlayer && videoSlotBounds != null
+            val bounds = videoSlotBounds
+            val hostModifier = if (showOverlayVideo && bounds != null) {
+                val widthDp = with(density) { bounds.width.toDp() }
+                val heightDp = with(density) { bounds.height.toDp() }
+                Modifier
+                    .zIndex(5f)
+                    .offset { IntOffset(bounds.left.toInt(), bounds.top.toInt()) }
+                    .size(widthDp, heightDp)
+            } else {
+                Modifier
+                    .zIndex(-1f)
+                    .align(Alignment.TopStart)
+                    .size(220.dp, 124.dp)
+                    .graphicsLayer { alpha = 0.01f }
+            }
+            PersistentYouTubePlayerCard(
+                video = activeYt,
+                playing = state.playing,
+                volume = state.volume,
+                volumeBoostFactor = boostFactor,
+                playbackSpeed = state.playbackSpeed,
+                keepAliveInBackground = keepBgAlive,
+                seekSerial = state.ytSeekSerial,
+                seekTargetSec = state.ytSeekTargetSec,
+                externalReloadSignal = ytReloadSignal,
+                interactive = showOverlayVideo,
+                onPlayingSynced = { store.syncYouTubePlaying(it) },
+                onProgress = { cur, dur -> store.updateYouTubeProgress(cur, dur) },
+                onPlaybackError = { errMsg ->
+                    ytPlaybackError = errMsg
+                    if (errMsg != null) {
+                        triedYtIds = triedYtIds + activeYt.videoId
+                        store.syncYouTubePlaying(false)
+                    }
+                },
+                searchingAlt = searchingAltYt,
+                onFindAlternate = {
+                    if (!searchingAltYt) {
+                        searchingAltYt = true
+                        val excluded = triedYtIds + activeYt.videoId
+                        store.switchToAlternateYouTubeVersion(activeYt, excluded) { found ->
+                            searchingAltYt = false
+                            if (found) ytPlaybackError = null
+                        }
+                    }
+                },
+                onEnded = { store.next() },
+                onOpenExternal = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
+                    }
+                },
+                cornerRadius = 22.dp,
+                modifier = hostModifier
+            )
+        }
+
         // Active Screen Content with fluid transitions (stays visible underneath PlayerScreen swipe-down)
         AnimatedContent(
             targetState = currentRoute,
@@ -604,8 +716,25 @@ fun EssntApp(
                 onLoadLyrics = { store.loadLyricsFor(it) },
                 onLoadYouTubeLyrics = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onFindYouTubeVideo = { store.findYouTubeVideoForTrack(it) },
-                onSyncYouTubePlaying = { store.syncYouTubePlaying(it) },
-                onYouTubeProgress = { cur, dur -> store.updateYouTubeProgress(cur, dur) },
+                ytPlaybackError = ytPlaybackError,
+                searchingAltYt = searchingAltYt,
+                onRetryYouTube = {
+                    ytPlaybackError = null
+                    ytReloadSignal++
+                    store.syncYouTubePlaying(true)
+                },
+                onFindAlternateYouTube = {
+                    val yt = state.activeYouTubeTrack
+                    if (yt != null && !searchingAltYt) {
+                        searchingAltYt = true
+                        val excluded = triedYtIds + yt.videoId
+                        store.switchToAlternateYouTubeVersion(yt, excluded) { found ->
+                            searchingAltYt = false
+                            if (found) ytPlaybackError = null
+                        }
+                    }
+                },
+                onVideoSlotBoundsChanged = { videoSlotBounds = it },
                 onOpenSearch = {
                     showPlayer = false
                     backStack.clear()
@@ -619,6 +748,7 @@ fun EssntApp(
         state.toast?.let { toast ->
             Box(
                 modifier = Modifier
+                    .zIndex(10f)
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = if (showBottomBar && showMiniPlayer) 168.dp else if (showBottomBar || showMiniPlayer) 96.dp else 28.dp)

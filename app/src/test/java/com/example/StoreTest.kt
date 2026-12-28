@@ -242,4 +242,19 @@ class StoreTest {
         assertEquals(1, restored.flowSessions.size)
         assertEquals("Noche", restored.flowSessions.first().name)
     }
+
+    @Test
+    fun updater_detectsSameMajorMinorAndPatchVersions() {
+        assertTrue(com.example.data.UpdaterApi.isNewerVersion("4.0.1", "4.0.0"))
+        assertTrue(com.example.data.UpdaterApi.isNewerVersion("4.1", "4.0.0"))
+        assertTrue(com.example.data.UpdaterApi.isNewerVersion("4.1.0", "4.0.0"))
+        assertTrue(com.example.data.UpdaterApi.isNewerVersion("4.1.1", "4.0.0"))
+        assertTrue(com.example.data.UpdaterApi.isNewerVersion("4.1.1", "4.1"))
+        assertTrue(com.example.data.UpdaterApi.isNewerVersion("4.1.1", "4.1.0"))
+        assertTrue(com.example.data.UpdaterApi.isNewerVersion("v4.1", "4.0.9"))
+        assertFalse(com.example.data.UpdaterApi.isNewerVersion("4.1", "4.1.0"))
+        assertFalse(com.example.data.UpdaterApi.isNewerVersion("4.1.1", "4.1.1"))
+        assertFalse(com.example.data.UpdaterApi.isNewerVersion("4.0.9", "4.1.1"))
+        assertEquals(0, com.example.data.UpdaterApi.compareVersions("v4.1", "4.1.0"))
+    }
 }

@@ -124,7 +124,7 @@ object UpdaterApi {
         currentVersionCode: Int
     ): UpdateCheckOutcome {
         val newerByCode = manifest.versionCode > 0 && manifest.versionCode > currentVersionCode
-        val newerBySemver = isNewerVersion(manifest.version, currentVersion)
+        val newerBySemver = compareVersions(manifest.version, currentVersion) > 0
 
         return if (newerByCode || newerBySemver) {
             UpdateCheckOutcome.UpdateAvailable(manifest)
@@ -153,7 +153,7 @@ object UpdaterApi {
         channel: UpdateChannel = UpdateChannel.STABLE
     ): Result<UpdateManifest?> {
         val hasToken = !token.isNullOrBlank()
-        val listUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=20"
+        val listUrl = "https://api.github.com/repos/${repo.owner}/${repo.repo}/releases?per_page=30"
         val (listCode, listBody) = httpGet(listUrl, isGitHubApi = true, token = token)
         if (listCode in 200..299) {
             val arr = runCatching { jsonParser.parseToJsonElement(listBody).jsonArray }.getOrNull()
@@ -284,9 +284,8 @@ object UpdaterApi {
             if (isDraft) continue
             if (channel == UpdateChannel.STABLE && isPrerelease) continue
             val candidate = parseGitHubRelease(obj, hasAuthToken) ?: continue
-            if (best == null || isNewerVersion(candidate.version, best.version) ||
-                (candidate.version == best.version && candidate.versionCode > best.versionCode)
-            ) {
+            val cmp = if (best == null) 1 else compareVersions(candidate.version, best.version)
+            if (best == null || cmp > 0 || (cmp == 0 && candidate.versionCode > best.versionCode)) {
                 best = candidate
             }
         }
@@ -492,17 +491,26 @@ object UpdaterApi {
         return null
     }
 
-    fun isNewerVersion(remote: String, local: String): Boolean {
-        val rParts = remote.split(".").map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
-        val lParts = local.split(".").map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+    fun compareVersions(remote: String, local: String): Int {
+        val rParts = remote.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-').substringBefore('+')
+            .split(".")
+            .map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+        val lParts = local.trim().removePrefix("v").removePrefix("V")
+            .substringBefore('-').substringBefore('+')
+            .split(".")
+            .map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
         val maxLen = maxOf(rParts.size, lParts.size)
         for (i in 0 until maxLen) {
             val r = rParts.getOrElse(i) { 0 }
             val l = lParts.getOrElse(i) { 0 }
-            if (r > l) return true
-            if (r < l) return false
+            if (r != l) return r.compareTo(l)
         }
-        return false
+        return 0
+    }
+
+    fun isNewerVersion(remote: String, local: String): Boolean {
+        return compareVersions(remote, local) > 0
     }
 
     fun computeSha256(file: File): String {

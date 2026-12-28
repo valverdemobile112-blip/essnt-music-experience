@@ -1,0 +1,594 @@
+package com.example.ui.components
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.YouTubeTrack
+import com.example.ui.theme.OnArt
+
+private const val YT_EMBED_ORIGIN = "https://com.aistudio.essntmusic.xqkwmr"
+private const val YT_EMBED_BASE_URL = "https://com.aistudio.essntmusic.xqkwmr/"
+
+/**
+ * WebView subclass that keeps playback timers active when the app moves to the background
+ * or the screen locks, so audio continues alongside EssntPlaybackService.
+ */
+private class BackgroundFriendlyWebView(context: Context) : WebView(context) {
+    @Volatile
+    var keepAliveInBackground: Boolean = true
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+}
+
+fun describeYouTubePlaybackError(code: Int): String = when (code) {
+    2 -> "El identificador de este video no es válido (código 2)."
+    5 -> "El reproductor web no pudo decodificar este video (código 5)."
+    100 -> "Este video no está disponible o es privado (código 100)."
+    101, 150 -> "YouTube bloqueó la reproducción integrada (código $code). Puede deberse a restricciones del video o verificación antibot de la red."
+    152, 153 -> "YouTube bloqueó la configuración integrada (código $code)."
+    else -> "No se pudo reproducir este video integrado (código $code)."
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun PersistentYouTubePlayerCard(
+    video: YouTubeTrack,
+    playing: Boolean,
+    volume: Float,
+    volumeBoostFactor: Float,
+    playbackSpeed: Float,
+    keepAliveInBackground: Boolean,
+    seekSerial: Long,
+    seekTargetSec: Int,
+    externalReloadSignal: Int,
+    interactive: Boolean,
+    onPlayingSynced: (Boolean) -> Unit,
+    onProgress: (Int, Int) -> Unit,
+    onPlaybackError: (String?) -> Unit,
+    searchingAlt: Boolean,
+    onFindAlternate: () -> Unit,
+    onEnded: () -> Unit,
+    onOpenExternal: () -> Unit,
+    cornerRadius: Dp = 22.dp,
+    modifier: Modifier = Modifier
+) {
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var webViewRef by remember { mutableStateOf<BackgroundFriendlyWebView?>(null) }
+    var playerErrorCode by remember(video.videoId) { mutableIntStateOf(0) }
+    var embedAttempt by remember(video.videoId) { mutableIntStateOf(0) }
+    var reloadNonce by remember(video.videoId) { mutableIntStateOf(0) }
+    var lastHandledSeek by remember(video.videoId) { mutableStateOf(0L) }
+    var lastReloadSignal by remember(video.videoId) { mutableIntStateOf(externalReloadSignal) }
+
+    val latestOnPlayingSynced by rememberUpdatedState(onPlayingSynced)
+    val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
+    val latestOnEnded by rememberUpdatedState(onEnded)
+    val latestOnOpenExternal by rememberUpdatedState(onOpenExternal)
+    val latestPlaying by rememberUpdatedState(playing)
+    val latestVolume by rememberUpdatedState(volume)
+    val latestBoost by rememberUpdatedState(volumeBoostFactor)
+    val latestSpeed by rememberUpdatedState(playbackSpeed)
+
+    val useNoCookie = embedAttempt >= 1
+    val html = remember(video.videoId, reloadNonce, useNoCookie) {
+        buildYouTubePlayerHtml(video.videoId, useNoCookie = useNoCookie)
+    }
+
+    LaunchedEffect(keepAliveInBackground, webViewRef) {
+        webViewRef?.keepAliveInBackground = keepAliveInBackground
+    }
+
+    LaunchedEffect(externalReloadSignal) {
+        if (externalReloadSignal != lastReloadSignal) {
+            lastReloadSignal = externalReloadSignal
+            playerErrorCode = 0
+            embedAttempt = 0
+            reloadNonce++
+            latestOnPlaybackError(null)
+        }
+    }
+
+    LaunchedEffect(playing, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.evaluateJavascript("window.essntSetPlaying(${if (playing) "true" else "false"});", null)
+    }
+
+    LaunchedEffect(volume, volumeBoostFactor, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val pct = (volume * 100f).toInt().coerceIn(0, 100)
+        wv.evaluateJavascript("window.essntSetVolume($pct, $volumeBoostFactor);", null)
+    }
+
+    LaunchedEffect(playbackSpeed, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        wv.evaluateJavascript("window.essntSetSpeed($playbackSpeed);", null)
+    }
+
+    LaunchedEffect(seekSerial, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (seekSerial != lastHandledSeek && seekSerial > 0L) {
+            lastHandledSeek = seekSerial
+            wv.evaluateJavascript("window.essntSeekTo($seekTargetSec);", null)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(Color.Black)
+            .border(0.8.dp, OnArt.fg.copy(alpha = 0.24f), RoundedCornerShape(cornerRadius))
+            .testTag("player_youtube_iframe")
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                BackgroundFriendlyWebView(ctx).apply {
+                    this.keepAliveInBackground = keepAliveInBackground
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    val defaultUa = settings.userAgentString.orEmpty()
+                    if (defaultUa.isNotBlank()) {
+                        settings.userAgentString = defaultUa
+                            .replace("; wv", "")
+                            .replace(Regex("Version/\\d+\\.\\d+\\s+"), "")
+                    }
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val reqUri = request?.url ?: return false
+                            val host = reqUri.host.orEmpty().lowercase()
+                            val path = reqUri.path.orEmpty().lowercase()
+                            val isEmbedHost = host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")
+                            val isInternalEmbed = host == "com.aistudio.essntmusic.xqkwmr" ||
+                                (isEmbedHost && path.startsWith("/embed/"))
+                            if (isInternalEmbed) return false
+                            if (request.isForMainFrame) {
+                                latestOnOpenExternal()
+                                return true
+                            }
+                            return false
+                        }
+                    }
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onReady() {
+                                mainHandler.post {
+                                    playerErrorCode = 0
+                                    latestOnPlaybackError(null)
+                                    val pct = (latestVolume * 100f).toInt().coerceIn(0, 100)
+                                    evaluateJavascript(
+                                        "window.essntInitState(${if (latestPlaying) "true" else "false"}, $pct, $latestSpeed, $latestBoost);",
+                                        null
+                                    )
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onStateChange(ytState: Int) {
+                                mainHandler.post {
+                                    when (ytState) {
+                                        1 -> {
+                                            playerErrorCode = 0
+                                            latestOnPlaybackError(null)
+                                            latestOnPlayingSynced(true)
+                                        }
+                                        2 -> latestOnPlayingSynced(false)
+                                        0 -> latestOnEnded()
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onTimeUpdate(curSec: Int, durSec: Int) {
+                                mainHandler.post {
+                                    latestOnProgress(curSec, durSec)
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onPlayerError(code: Int) {
+                                mainHandler.post {
+                                    val canFallbackNoCookie = embedAttempt == 0 &&
+                                        (code == 153 || code == 152 || code == 150 || code == 101 || code == 5)
+                                    if (canFallbackNoCookie) {
+                                        embedAttempt = 1
+                                        reloadNonce++
+                                        playerErrorCode = 0
+                                        latestOnPlaybackError(null)
+                                    } else {
+                                        playerErrorCode = code
+                                        latestOnPlaybackError(describeYouTubePlaybackError(code))
+                                    }
+                                }
+                            }
+                        },
+                        "EssntYtBridge"
+                    )
+                    tag = "${video.videoId}::$embedAttempt::$reloadNonce"
+                    webViewRef = this
+                    loadDataWithBaseURL(YT_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
+                }
+            },
+            update = { webView ->
+                webViewRef = webView
+                webView.keepAliveInBackground = keepAliveInBackground
+                val expectedTag = "${video.videoId}::$embedAttempt::$reloadNonce"
+                if (webView.tag != expectedTag) {
+                    webView.tag = expectedTag
+                    webView.loadDataWithBaseURL(YT_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
+                }
+            },
+            onRelease = { webView ->
+                webViewRef = null
+                runCatching {
+                    webView.removeJavascriptInterface("EssntYtBridge")
+                    webView.stopLoading()
+                    webView.loadUrl("about:blank")
+                    webView.destroy()
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (interactive && playerErrorCode != 0) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0A0A0D))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(28.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = describeYouTubePlaybackError(playerErrorCode),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnArt.dim,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(OnArt.fill)
+                            .clickable(enabled = !searchingAlt, onClick = onFindAlternate)
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        if (searchingAlt) {
+                            CircularProgressIndicator(
+                                color = OnArt.fg,
+                                strokeWidth = 1.8.dp,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            if (searchingAlt) "Buscando…" else "Otra versión",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = OnArt.fg,
+                            maxLines = 1
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(OnArt.fill)
+                            .clickable {
+                                playerErrorCode = 0
+                                embedAttempt = 0
+                                reloadNonce++
+                                latestOnPlaybackError(null)
+                                latestOnPlayingSynced(true)
+                            }
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(16.dp))
+                        Text("Reintentar", style = MaterialTheme.typography.labelMedium, color = OnArt.fg, maxLines = 1)
+                    }
+                    IconButton(
+                        onClick = onOpenExternal,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(OnArt.fill)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Abrir en YouTube",
+                            tint = OnArt.fg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): String {
+    val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+    val host = if (useNoCookie) "https://www.youtube-nocookie.com" else "https://www.youtube.com"
+    val encodedOrigin = Uri.encode(YT_EMBED_ORIGIN)
+    val iframeSrc = "$host/embed/$safeId?enablejsapi=1&autoplay=1&playsinline=1&controls=0&rel=0&modestbranding=1&origin=$encodedOrigin&widget_referrer=$encodedOrigin"
+    return """
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+            <meta name="referrer" content="strict-origin-when-cross-origin">
+            <style>
+              html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; }
+              #yt-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+            </style>
+          </head>
+          <body>
+            <iframe
+              id="yt-frame"
+              src="$iframeSrc"
+              allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+              referrerpolicy="strict-origin-when-cross-origin"
+              frameborder="0"
+              allowfullscreen>
+            </iframe>
+            <script>
+              var ytPlayer = null;
+              var ytReady = false;
+              var desiredPlaying = true;
+              var desiredVolume = 100;
+              var desiredBoost = 1.4;
+              var desiredSpeed = 1.0;
+
+              function sendCmd(func, args) {
+                var frame = document.getElementById('yt-frame');
+                if (!frame || !frame.contentWindow) return;
+                try {
+                  frame.contentWindow.postMessage(JSON.stringify({
+                    event: 'command',
+                    func: func,
+                    args: args || ''
+                  }), '*');
+                } catch (_) {}
+              }
+
+              function applyBoostBestEffort(boost) {
+                try {
+                  var frame = document.getElementById('yt-frame');
+                  if (!frame || !frame.contentDocument) return;
+                  var media = frame.contentDocument.querySelector('video, audio');
+                  if (!media) return;
+                  if (!media.__essntGain) {
+                    var Ctx = window.AudioContext || window.webkitAudioContext;
+                    if (!Ctx) return;
+                    var ctx = new Ctx();
+                    var src = ctx.createMediaElementSource(media);
+                    var gain = ctx.createGain();
+                    src.connect(gain);
+                    gain.connect(ctx.destination);
+                    media.__essntGain = gain;
+                    media.__essntCtx = ctx;
+                  }
+                  if (media.__essntCtx && media.__essntCtx.state === 'suspended') {
+                    media.__essntCtx.resume();
+                  }
+                  media.__essntGain.gain.value = Math.max(0.5, Math.min(2.2, boost || 1.0));
+                } catch (_) {}
+              }
+
+              function applyDesiredState() {
+                try {
+                  if (ytPlayer && typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                  else sendCmd('unMute', []);
+                  if (ytPlayer && typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(desiredVolume);
+                  else sendCmd('setVolume', [desiredVolume]);
+                  if (ytPlayer && typeof ytPlayer.setPlaybackRate === 'function') ytPlayer.setPlaybackRate(desiredSpeed);
+                  else sendCmd('setPlaybackRate', [desiredSpeed]);
+                  applyBoostBestEffort(desiredBoost);
+                  if (desiredPlaying) {
+                    if (ytPlayer && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+                    else sendCmd('playVideo', []);
+                  } else {
+                    if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+                    else sendCmd('pauseVideo', []);
+                  }
+                } catch (_) {}
+              }
+
+              var tag = document.createElement('script');
+              tag.src = "https://www.youtube.com/iframe_api";
+              document.head.appendChild(tag);
+
+              function onYouTubeIframeAPIReady() {
+                ytPlayer = new YT.Player('yt-frame', {
+                  events: {
+                    onReady: function() {
+                      ytReady = true;
+                      if (window.EssntYtBridge) window.EssntYtBridge.onReady();
+                      applyDesiredState();
+                    },
+                    onStateChange: function(e) {
+                      if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(e.data);
+                    },
+                    onError: function(e) {
+                      if (window.EssntYtBridge) window.EssntYtBridge.onPlayerError(e.data || 150);
+                    }
+                  }
+                });
+              }
+
+              window.addEventListener('message', function(event) {
+                if (!window.EssntYtBridge || !event || typeof event.data !== 'string') return;
+                if (event.origin && event.origin.indexOf('youtube') === -1) return;
+                try {
+                  var msg = JSON.parse(event.data);
+                  if (msg.event === 'onError' && typeof msg.info === 'number') {
+                    window.EssntYtBridge.onPlayerError(msg.info);
+                  } else if (!ytReady && msg.event === 'onStateChange' && typeof msg.info === 'number') {
+                    window.EssntYtBridge.onStateChange(msg.info);
+                  } else if (!ytReady && msg.event === 'infoDelivery' && msg.info) {
+                    if (typeof msg.info.playerState === 'number') {
+                      window.EssntYtBridge.onStateChange(msg.info.playerState);
+                    }
+                    if (typeof msg.info.currentTime === 'number' && typeof msg.info.duration === 'number' && msg.info.duration > 0) {
+                      window.EssntYtBridge.onTimeUpdate(Math.floor(msg.info.currentTime), Math.floor(msg.info.duration));
+                    }
+                  }
+                } catch (_) {}
+              });
+
+              window.essntInitState = function(shouldPlay, volPct, speed, boost) {
+                desiredPlaying = shouldPlay;
+                desiredVolume = volPct;
+                desiredSpeed = speed;
+                desiredBoost = boost || 1.0;
+                applyDesiredState();
+              };
+
+              window.essntSetPlaying = function(shouldPlay) {
+                desiredPlaying = shouldPlay;
+                try {
+                  if (ytPlayer && ytReady) {
+                    var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
+                    if (shouldPlay && st !== 1 && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+                    else if (!shouldPlay && st === 1 && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+                  } else {
+                    sendCmd(shouldPlay ? 'playVideo' : 'pauseVideo', []);
+                  }
+                } catch (_) {
+                  sendCmd(shouldPlay ? 'playVideo' : 'pauseVideo', []);
+                }
+              };
+
+              window.essntSetVolume = function(volPct, boost) {
+                desiredVolume = volPct;
+                if (typeof boost === 'number') desiredBoost = boost;
+                try {
+                  if (ytPlayer && ytReady && typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(volPct);
+                  else sendCmd('setVolume', [volPct]);
+                } catch (_) {
+                  sendCmd('setVolume', [volPct]);
+                }
+                applyBoostBestEffort(desiredBoost);
+              };
+
+              window.essntSetSpeed = function(speed) {
+                desiredSpeed = speed;
+                try {
+                  if (ytPlayer && ytReady && typeof ytPlayer.setPlaybackRate === 'function') ytPlayer.setPlaybackRate(speed);
+                  else sendCmd('setPlaybackRate', [speed]);
+                } catch (_) {
+                  sendCmd('setPlaybackRate', [speed]);
+                }
+              };
+
+              window.essntSeekTo = function(sec) {
+                try {
+                  if (ytPlayer && ytReady && typeof ytPlayer.seekTo === 'function') ytPlayer.seekTo(sec, true);
+                  else sendCmd('seekTo', [sec, true]);
+                } catch (_) {
+                  sendCmd('seekTo', [sec, true]);
+                }
+              };
+
+              setInterval(function() {
+                if (!ytPlayer || !ytReady || !window.EssntYtBridge) return;
+                try {
+                  if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
+                    var c = Math.floor(ytPlayer.getCurrentTime() || 0);
+                    var d = Math.floor(ytPlayer.getDuration() || 0);
+                    if (d > 0) window.EssntYtBridge.onTimeUpdate(c, d);
+                  }
+                } catch (_) {}
+              }, 750);
+            </script>
+          </body>
+        </html>
+    """.trimIndent()
+}

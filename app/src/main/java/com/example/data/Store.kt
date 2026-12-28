@@ -20,6 +20,8 @@ import com.example.core.SmartLibraryAnalyzer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.service.EssntPlaybackService
+import com.example.service.PlaybackServiceBridge
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -48,7 +50,7 @@ data class EssntUiState(
     val repeat: RepeatMode = RepeatMode.OFF,
     val autoplay: Boolean = true,
     val playbackSpeed: Float = 1f,
-    val volume: Float = 0.8f,
+    val volume: Float = 1.0f,
     val source: String = "YouTube",
     val sleepAt: Long? = null,
     val liked: List<String> = emptyList(),
@@ -231,6 +233,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        PlaybackServiceBridge.onTogglePlay = { togglePlay() }
+        PlaybackServiceBridge.onNext = { next() }
+        PlaybackServiceBridge.onPrevious = { previous() }
+        PlaybackServiceBridge.onStop = { stopPlaybackAndService() }
         startTicker()
         loadHomeCharts(force = false)
         if (_state.value.ytTokens != null) {
@@ -465,6 +471,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun computeLoudnessGainMb(): Int {
+        val s = _state.value
+        val normalizeBonus = if (s.getSettingBool("calidad", "normalizar")) 300 else 0
+        val boostBonus = when (s.getSettingString("calidad", "refuerzoVolumen")) {
+            "max" -> 1200
+            "alto" -> 600
+            else -> 0
+        }
+        return (normalizeBonus + boostBonus).coerceIn(0, 1500)
+    }
+
     private fun applyAudioEffects(sessionId: Int) {
         releaseAudioEffects()
         runCatching {
@@ -475,11 +492,48 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         runCatching {
             val enhancer = LoudnessEnhancer(sessionId)
-            val normalize = _state.value.getSettingBool("calidad", "normalizar")
-            enhancer.setTargetGain(if (normalize) 220 else 0)
-            enhancer.enabled = normalize
+            val gainMb = computeLoudnessGainMb()
+            enhancer.setTargetGain(gainMb)
+            enhancer.enabled = gainMb > 0
             loudnessEnhancer = enhancer
         }
+    }
+
+    private fun syncPlaybackService() {
+        val s = _state.value
+        val allowBg = s.getSettingBool("reproduccion", "segundoPlano")
+        if (!allowBg) {
+            EssntPlaybackService.stop(getApplication())
+            return
+        }
+        val yt = s.activeYouTubeTrack
+        val local = s.currentTrack
+        val title: String
+        val artist: String
+        when {
+            yt != null -> {
+                val (a, t) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                title = t.ifBlank { yt.title }
+                artist = a.ifBlank { yt.channelTitle }
+            }
+            local != null && s.hasSession -> {
+                title = local.title
+                artist = Catalog.artistNames(local)
+            }
+            else -> {
+                EssntPlaybackService.stop(getApplication())
+                return
+            }
+        }
+        if (s.playing || s.hasSession) {
+            EssntPlaybackService.update(getApplication(), title, artist, s.playing)
+        }
+    }
+
+    fun stopPlaybackAndService() {
+        pauseMediaPlayer()
+        _state.update { it.copy(playing = false) }
+        EssntPlaybackService.stop(getApplication())
     }
 
     private fun applyEqualizerPreset(eq: Equalizer, preset: String) {
@@ -720,6 +774,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 source = source
             )
         }
+        syncPlaybackService()
         persistLater()
         if (recordHistory) {
             viewModelScope.launch {
@@ -747,6 +802,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun syncYouTubePlaying(isPlaying: Boolean) {
         if (_state.value.activeYouTubeTrack != null && _state.value.playing != isPlaying) {
             _state.update { it.copy(playing = isPlaying) }
+            syncPlaybackService()
         }
     }
 
@@ -819,16 +875,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         if (s.activeYouTubeTrack != null) {
             _state.update { it.copy(playing = !it.playing) }
+            syncPlaybackService()
             return
         }
         if (!s.hasSession && s.queue.isNotEmpty()) {
             _state.update { it.copy(hasSession = true, playing = true) }
             syncAudioEngine(s.currentTrack, play = true)
+            syncPlaybackService()
             return
         }
         val nextPlaying = !s.playing
         _state.update { it.copy(playing = nextPlaying) }
         syncAudioEngine(s.currentTrack, play = nextPlaying)
+        syncPlaybackService()
     }
 
     fun seek(seconds: Int) {
@@ -1055,6 +1114,34 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun clearActiveYouTubeTrack() {
         _state.update {
             it.copy(activeYouTubeTrack = null, activeYtForTrackId = null, activeYtLoading = false, activeYtError = null)
+        }
+    }
+
+    fun switchToAlternateYouTubeVersion(
+        failedTrack: YouTubeTrack,
+        excludeVideoIds: Set<String>,
+        onComplete: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val alt = YouTubeApi.findAlternateEmbeddable(failedTrack, excludeVideoIds)
+            if (alt == null) {
+                showToast("No encontramos otra versión reproducible de esta canción")
+                onComplete(false)
+                return@launch
+            }
+            _state.update { s ->
+                if (s.activeYouTubeTrack?.videoId != failedTrack.videoId) return@update s
+                val updatedQueue = s.ytQueue.map { if (it.videoId == failedTrack.videoId) alt else it }
+                s.copy(
+                    activeYouTubeTrack = alt,
+                    ytQueue = updatedQueue,
+                    ytPosition = 0,
+                    ytDuration = 0,
+                    activeYtError = null,
+                    playing = true
+                )
+            }
+            onComplete(true)
         }
     }
 
@@ -2009,14 +2096,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         if (section == "calidad" && key == "ecualizador") {
             equalizer?.let { eq -> runCatching { applyEqualizerPreset(eq, value) } }
-        } else if (section == "calidad" && key == "normalizar") {
-            val enabled = value.toBooleanStrictOrNull() ?: true
+        } else if (section == "calidad" && (key == "normalizar" || key == "refuerzoVolumen")) {
+            val gainMb = computeLoudnessGainMb()
             loudnessEnhancer?.let { le ->
                 runCatching {
-                    le.setTargetGain(if (enabled) 220 else 0)
-                    le.enabled = enabled
+                    le.setTargetGain(gainMb)
+                    le.enabled = gainMb > 0
                 }
             }
+        } else if (section == "reproduccion" && key == "segundoPlano") {
+            syncPlaybackService()
         }
         persistLater()
     }
@@ -2317,6 +2406,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         profileObserverJob?.cancel()
+        PlaybackServiceBridge.onTogglePlay = null
+        PlaybackServiceBridge.onNext = null
+        PlaybackServiceBridge.onPrevious = null
+        PlaybackServiceBridge.onStop = null
+        EssntPlaybackService.stop(getApplication())
         releaseMediaPlayer()
     }
 }
