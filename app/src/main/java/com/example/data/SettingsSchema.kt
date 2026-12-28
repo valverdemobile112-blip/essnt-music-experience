@@ -152,7 +152,7 @@ object SettingsSchema {
                         SettingItem.Choice(
                             "crossfade",
                             "Fundido entre canciones",
-                            default = "0",
+                            default = "3",
                             options = listOf(
                                 ChoiceOption("0", "Desactivado"),
                                 ChoiceOption("3", "3 segundos"),
@@ -211,11 +211,12 @@ object SettingsSchema {
                         SettingItem.Choice(
                             "refuerzoVolumen",
                             "Refuerzo de potencia",
-                            default = "alto",
+                            default = "max",
                             options = listOf(
                                 ChoiceOption("off", "Estándar (100%)"),
-                                ChoiceOption("alto", "Potente (+6 dB)"),
-                                ChoiceOption("max", "Máximo (+12 dB)")
+                                ChoiceOption("alto", "Potente (+10 dB)"),
+                                ChoiceOption("max", "Turbo (+18 dB)"),
+                                ChoiceOption("ultra", "Ultra (+24 dB)")
                             )
                         ),
                         SettingItem.Info("formatos", "Formatos compatibles", "MP3, AAC, M4A, WAV, FLAC, OGG")

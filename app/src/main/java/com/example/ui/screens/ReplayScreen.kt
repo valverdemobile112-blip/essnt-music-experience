@@ -106,8 +106,15 @@ fun ReplayScreen(state: EssntUiState, onClose: () -> Unit,
                                     .clickable { play(rank) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("${index + 1}", color = OnArt.dim, style = MaterialTheme.typography.titleLarge,
                                         modifier = Modifier.width(28.dp))
-                                    RemoteCoverImage(url = rank.track.thumbnailUrl, highResVideoId = rank.track.videoId,
-                                        size = 56.dp, radius = if(current == 1) 28.dp else 12.dp, contentDescription = rank.name)
+                                    RemoteCoverImage(
+                                        url = rank.track.thumbnailUrl,
+                                        highResVideoId = rank.track.videoId,
+                                        trackTitle = if (current == 1) null else rank.track.title,
+                                        artistName = if (current == 1) null else rank.track.channelTitle,
+                                        size = 56.dp,
+                                        radius = if (current == 1) 28.dp else 12.dp,
+                                        contentDescription = rank.name
+                                    )
                                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                         Text(rank.name, color = OnArt.fg, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                             style = MaterialTheme.typography.titleMedium)

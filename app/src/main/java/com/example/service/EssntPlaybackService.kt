@@ -26,6 +26,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.MusicMetadataApi
+import kotlinx.coroutines.runBlocking
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -105,7 +107,7 @@ class EssntPlaybackService : Service() {
                     currentArtKey = newArtKey
                     currentArtBitmap = null
                     if (newArtKey.isNotEmpty()) {
-                        loadArtworkAsync(newArtKey, videoId, artUrl, localUri, coverResId)
+                        loadArtworkAsync(newArtKey, currentTitle, currentArtist, videoId, artUrl, localUri, coverResId)
                     }
                 }
 
@@ -141,6 +143,8 @@ class EssntPlaybackService : Service() {
 
     private fun loadArtworkAsync(
         requestKey: String,
+        title: String,
+        artist: String,
         videoId: String?,
         artUrl: String?,
         localUri: String?,
@@ -151,7 +155,7 @@ class EssntPlaybackService : Service() {
                 when {
                     localUri != null -> loadLocalEmbeddedArt(localUri)
                         ?: if (coverResId != 0) BitmapFactory.decodeResource(resources, coverResId) else null
-                    videoId != null || artUrl != null -> downloadBestArtwork(videoId, artUrl)
+                    videoId != null || artUrl != null -> downloadBestArtwork(title, artist, videoId, artUrl)
                     coverResId != 0 -> BitmapFactory.decodeResource(resources, coverResId)
                     else -> null
                 }
@@ -182,8 +186,15 @@ class EssntPlaybackService : Service() {
         }
     }
 
-    private fun downloadBestArtwork(videoId: String?, artUrl: String?): Bitmap? {
+    private fun downloadBestArtwork(title: String, artist: String, videoId: String?, artUrl: String?): Bitmap? {
+        val officialCoverUrl = if (!videoId.isNullOrBlank() && title.isNotBlank() && title != "ESSNT MUSIC") {
+            runCatching {
+                runBlocking { MusicMetadataApi.resolveTrackCoverUrl(title, artist) }
+            }.getOrNull()
+        } else null
+
         val candidates = buildList {
+            if (!officialCoverUrl.isNullOrBlank()) add(officialCoverUrl)
             if (!videoId.isNullOrBlank()) {
                 add("https://i.ytimg.com/vi/$videoId/maxresdefault.jpg")
                 add("https://i.ytimg.com/vi/$videoId/sddefault.jpg")

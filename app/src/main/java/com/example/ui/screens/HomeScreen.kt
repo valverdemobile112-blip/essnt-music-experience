@@ -36,6 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,12 +47,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.MusicMetadataApi
 import com.example.data.YouTubeApi
 import com.example.data.YouTubePlaylist
 import com.example.data.YouTubeTrack
@@ -81,13 +86,32 @@ fun HomeScreen(
     onRetryHomeCharts: () -> Unit,
     onOpenTrackMenu: (String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
+    onOpenArtistProfile: (String) -> Unit = {},
+    onOpenGenre: (String) -> Unit = {}
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
     val showReplayChip = state.getSettingBool("apariencia", "mostrarReplay")
     val heroCharts = state.homeCharts.take(6)
-    val discoverCharts = state.homeCharts.drop(6).ifEmpty { state.homeCharts }
+    val discoverCharts = state.homeCharts.drop(6).take(10).ifEmpty { state.homeCharts.take(10) }
+    val moreForYouCharts = state.homeCharts.drop(16)
+    val rankedCharts = state.homeCharts.take(10)
+    val featuredArtists = remember(state.homeCharts, state.ytHistory) {
+        (state.homeCharts + state.ytHistory)
+            .map { yt ->
+                val (artist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                artist
+                    .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+                    .split(",", "&", "/", " x ", " X ")
+                    .firstOrNull()?.trim().orEmpty()
+            }
+            .filter { it.length in 2..32 }
+            .distinctBy { it.lowercase() }
+            .take(12)
+    }
+    val homeGenres = remember { Catalog.genres.take(8) }
     val recentYt = state.ytHistory.take(5)
     val recentLocal = state.history.take(3).mapNotNull { Catalog.getTrack(it.id, state.localTracks) }
 
@@ -213,6 +237,8 @@ fun HomeScreen(
                                 RemoteCoverImage(
                                     url = yt.thumbnailUrl,
                                     highResVideoId = yt.videoId,
+                                    trackTitle = yt.title,
+                                    artistName = yt.channelTitle,
                                     radius = 0.dp,
                                     contentDescription = yt.title,
                                     modifier = Modifier.fillMaxSize()
@@ -327,7 +353,15 @@ fun HomeScreen(
                         .clickable(onClick = onOpenPlayer)
                         .padding(14.dp)
                 ) {
-                    RemoteCoverImage(url = activeYt.thumbnailUrl, highResVideoId = activeYt.videoId, size = 58.dp, radius = 12.dp, contentDescription = activeYt.title)
+                    RemoteCoverImage(
+                        url = activeYt.thumbnailUrl,
+                        highResVideoId = activeYt.videoId,
+                        trackTitle = activeYt.title,
+                        artistName = activeYt.channelTitle,
+                        size = 58.dp,
+                        radius = 12.dp,
+                        contentDescription = activeYt.title
+                    )
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(activeYt.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -473,6 +507,44 @@ fun HomeScreen(
             }
         }
 
+        // Artistas destacados (circular avatars loaded from real YouTube channels / iTunes)
+        if (featuredArtists.isNotEmpty()) {
+            item {
+                SectionTitle(title = "Artistas destacados")
+                ShelfRow(items = featuredArtists) { artistName ->
+                    val avatarUrl by produceState<String?>(initialValue = null, key1 = artistName) {
+                        value = MusicMetadataApi.resolveArtistAvatar(artistName)
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(92.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onOpenArtistProfile(artistName) }
+                            .padding(vertical = 4.dp)
+                            .testTag("home_artist_${artistName.lowercase().replace(' ', '_')}")
+                    ) {
+                        RemoteCoverImage(
+                            url = avatarUrl,
+                            size = 80.dp,
+                            radius = 40.dp,
+                            contentDescription = "Perfil de $artistName"
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = artistName,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = visuals.foreground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+
         // Tendencias y descubrimientos reales de YouTube
         if (discoverCharts.isNotEmpty()) {
             item {
@@ -485,7 +557,15 @@ fun HomeScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .clickable { onPlayYouTubeQueue(state.homeCharts, idx, "Descubrimiento diario") }
                     ) {
-                        RemoteCoverImage(url = yt.thumbnailUrl, highResVideoId = yt.videoId, size = 154.dp, radius = 16.dp, contentDescription = yt.title)
+                        RemoteCoverImage(
+                            url = yt.thumbnailUrl,
+                            highResVideoId = yt.videoId,
+                            trackTitle = yt.title,
+                            artistName = yt.channelTitle,
+                            size = 154.dp,
+                            radius = 16.dp,
+                            contentDescription = yt.title
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(yt.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(yt.channelTitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -494,13 +574,149 @@ fun HomeScreen(
             }
         }
 
+        // Tendencias globales — Ranked Top 10
+        if (rankedCharts.isNotEmpty()) {
+            item {
+                SectionTitle(
+                    title = "Tendencias globales",
+                    action = "Explorar",
+                    onAction = onOpenExplore
+                )
+            }
+            itemsIndexed(rankedCharts, key = { _, t -> "trend-${t.videoId}" }) { i, yt ->
+                YouTubeTrackRow(
+                    track = yt,
+                    rank = i + 1,
+                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                    onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias globales") },
+                    onLyrics = {
+                        val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                        onFetchLyricsForYouTube(title, artist)
+                    },
+                    onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
+                    onOpenExternal = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                    }
+                )
+            }
+        }
+
+        // Explora por género — 2-column gradient grid
+        if (homeGenres.isNotEmpty()) {
+            item {
+                SectionTitle(
+                    title = "Explora por género",
+                    action = "Ver todos",
+                    onAction = onOpenExplore
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                ) {
+                    homeGenres.chunked(2).forEach { pair ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            pair.forEach { genre ->
+                                val baseColor = remember(genre.tintHex) {
+                                    runCatching { Color(android.graphics.Color.parseColor(genre.tintHex)) }
+                                        .getOrDefault(visuals.surfaceElevated)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(78.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(baseColor, baseColor.copy(alpha = 0.65f))
+                                            )
+                                        )
+                                        .clickable { onOpenGenre(genre.id) }
+                                        .padding(14.dp)
+                                        .testTag("home_genre_${genre.id}")
+                                ) {
+                                    Text(
+                                        text = genre.name,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = OnArt.fg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.align(Alignment.BottomStart)
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Más música para ti — deeper shelf from extended YouTube charts
+        if (moreForYouCharts.isNotEmpty()) {
+            item {
+                SectionTitle(title = "Más música para ti")
+                ShelfRow(items = moreForYouCharts) { yt ->
+                    val idx = state.homeCharts.indexOfFirst { it.videoId == yt.videoId }.coerceAtLeast(0)
+                    Column(
+                        modifier = Modifier
+                            .width(154.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onPlayYouTubeQueue(state.homeCharts, idx, "Más música para ti") }
+                    ) {
+                        RemoteCoverImage(
+                            url = yt.thumbnailUrl,
+                            highResVideoId = yt.videoId,
+                            trackTitle = yt.title,
+                            artistName = yt.channelTitle,
+                            size = 154.dp,
+                            radius = 16.dp,
+                            contentDescription = yt.title
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(yt.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(yt.channelTitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // Rich footer card
         item {
-            Text(
-                text = "Reproducción real mediante el reproductor oficial embebido de YouTube y letras sincronizadas vía LRCLIB. No se incluyen canciones de prueba.",
-                style = MaterialTheme.typography.bodySmall,
-                color = visuals.mutedForeground,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp)
-            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp)
+                    .clip(RoundedCornerShape(visuals.cardRadius.dp))
+                    .background(visuals.surface)
+                    .border(0.7.dp, visuals.border, RoundedCornerShape(visuals.cardRadius.dp))
+                    .padding(18.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    EssntLogo(size = 24.dp)
+                    Text(
+                        text = "ESSNT MUSIC",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        ),
+                        color = visuals.foreground
+                    )
+                }
+                Text(
+                    text = "Portadas oficiales de álbum y sencillo, letras en vivo sincronizadas vía LRCLIB, perfiles reales de artistas y reproducción oficial de YouTube en segundo plano.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = visuals.mutedForeground
+                )
+            }
         }
     }
 }

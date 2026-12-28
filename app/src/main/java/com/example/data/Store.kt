@@ -8,6 +8,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
@@ -22,6 +23,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.service.EssntPlaybackService
 import com.example.service.PlaybackServiceBridge
+import android.accounts.Account
+import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
@@ -29,6 +32,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.coroutines.resume
@@ -128,9 +133,19 @@ data class EssntUiState(
     val activeYtLoading: Boolean = false,
     val activeYtError: String? = null,
     val ytPosition: Int = 0,
+    val ytPositionSec: Float = 0f,
     val ytDuration: Int = 0,
+    val ytDurationSec: Float = 0f,
+    val ytCrossfadeFactor: Float = 1f,
+    val positionMs: Long = 0L,
     val ytSeekSerial: Long = 0L,
     val ytSeekTargetSec: Int = 0,
+    // Real dynamic Artist Profiles (YouTube channel + iTunes albums)
+    val followedArtists: List<String> = emptyList(),
+    val artistProfile: DynamicArtistProfile? = null,
+    val artistProfileLoading: Boolean = false,
+    val artistProfileError: String? = null,
+    val artistAlbumLoadingId: String? = null,
     // Official ESSNT Updater state (100% real HTTPS check + APK download + FileProvider installer)
     val updaterChecking: Boolean = false,
     val updaterStatusMessage: String = "Sin comprobar aún",
@@ -209,10 +224,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var youtubeSearchJob: Job? = null
     private var profileObserverJob: Job? = null
     private var fadeJob: Job? = null
+    private var fadeOutJob: Job? = null
+    private var ytFadeInJob: Job? = null
+    private var artistProfileJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
+    private var outgoingPlayer: MediaPlayer? = null
     private var equalizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var bassBoost: BassBoost? = null
+    private var ytGlobalEnhancer: LoudnessEnhancer? = null
     private var loadedLocalUri: String? = null
+    private var crossfadeTriggeredForTrackId: String? = null
+    private var lastAutoEndedVideoId: String? = null
+    private var lastAutoAdvanceAtMs: Long = 0L
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioManager by lazy {
         getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -318,6 +342,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 liked = cleanLiked,
                 savedAlbums = emptyList(),
                 followed = emptyList(),
+                followedArtists = p.followedArtists.distinct(),
                 playlists = cleanPlaylists,
                 history = cleanHistory,
                 searchHistory = cleanSearchHistory,
@@ -377,6 +402,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 liked = s.liked,
                 savedAlbums = emptyList(),
                 followed = emptyList(),
+                followedArtists = s.followedArtists.distinct(),
                 playlists = s.playlists,
                 history = s.history,
                 searchHistory = s.searchHistory,
@@ -412,31 +438,63 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
+            var subTick = 0
             while (isActive) {
-                delay(1000)
+                delay(200)
+                subTick = (subTick + 1) % 5
+                val isFullSecond = subTick == 0
                 val s = _state.value
                 if (!s.playing) continue
-                if (s.sleepAt != null && System.currentTimeMillis() >= s.sleepAt) {
+                if (isFullSecond && s.sleepAt != null && System.currentTimeMillis() >= s.sleepAt) {
                     pauseMediaPlayer()
+                    releaseYtGlobalEnhancer()
                     _state.update { it.copy(playing = false, sleepAt = null) }
                     showToast("Temporizador finalizado")
                     continue
                 }
                 if (s.activeYouTubeTrack != null) {
-                    _state.update { it.copy(seconds = it.seconds + 1) }
+                    if (isFullSecond) {
+                        _state.update { it.copy(seconds = it.seconds + 1) }
+                    }
                     continue
                 }
                 val track = s.currentTrack ?: continue
-                val nextPos = mediaPlayer?.let { mp ->
-                    if (loadedLocalUri == track.localUri && track.localUri != null && mp.isPlaying) {
-                        (mp.currentPosition / 1000).coerceAtMost(track.duration)
-                    } else null
-                } ?: (s.position + 1)
+                val mp = mediaPlayer
+                val currentPosMs: Long = if (mp != null && loadedLocalUri == track.localUri && track.localUri != null) {
+                    runCatching { if (mp.isPlaying) mp.currentPosition.toLong() else s.positionMs }
+                        .getOrDefault(s.positionMs)
+                } else {
+                    s.positionMs + 200L
+                }
+                val durMs = track.duration.toLong().coerceAtLeast(0L) * 1000L
+                val clampedMs = if (durMs > 0L) currentPosMs.coerceAtMost(durMs) else currentPosMs
+                val nextPosSec = (clampedMs / 1000L).toInt()
 
-                if (nextPos >= track.duration && track.duration > 0) {
+                // Local track real dual-player overlapping crossfade trigger
+                val crossfadeSec = s.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
+                val remainingMs = durMs - clampedMs
+                if (track.localUri != null &&
+                    crossfadeSec > 0 &&
+                    durMs > (crossfadeSec * 1000L + 3000L) &&
+                    remainingMs in 1L..(crossfadeSec * 1000L) &&
+                    crossfadeTriggeredForTrackId != track.id &&
+                    s.repeat != RepeatMode.ONE
+                ) {
+                    crossfadeTriggeredForTrackId = track.id
+                    next(auto = true)
+                    continue
+                }
+
+                if (durMs > 0L && clampedMs >= durMs) {
                     next(auto = true)
                 } else {
-                    _state.update { it.copy(position = nextPos, seconds = it.seconds + 1) }
+                    _state.update {
+                        it.copy(
+                            position = nextPosSec,
+                            positionMs = clampedMs,
+                            seconds = if (isFullSecond) it.seconds + 1 else it.seconds
+                        )
+                    }
                 }
             }
         }
@@ -483,11 +541,21 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         val normalizeBonus = if (s.getSettingBool("calidad", "normalizar")) 300 else 0
         val boostBonus = when (s.getSettingString("calidad", "refuerzoVolumen")) {
-            "max" -> 1200
-            "alto" -> 600
+            "ultra" -> 2400
+            "max" -> 1800
+            "alto" -> 1000
             else -> 0
         }
-        return (normalizeBonus + boostBonus).coerceIn(0, 1500)
+        return (normalizeBonus + boostBonus).coerceIn(0, 2700)
+    }
+
+    private fun computeBassStrength(): Short {
+        return when (_state.value.getSettingString("calidad", "refuerzoVolumen")) {
+            "ultra" -> 480
+            "max" -> 320
+            "alto" -> 180
+            else -> 0
+        }.toShort()
     }
 
     private fun applyAudioEffects(sessionId: Int) {
@@ -505,6 +573,46 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             enhancer.enabled = gainMb > 0
             loudnessEnhancer = enhancer
         }
+        runCatching {
+            val bb = BassBoost(0, sessionId)
+            val strength = computeBassStrength()
+            if (bb.strengthSupported && strength > 0) {
+                bb.setStrength(strength)
+                bb.enabled = true
+            } else {
+                bb.enabled = false
+            }
+            bassBoost = bb
+        }
+    }
+
+    /**
+     * Safely enables a global LoudnessEnhancer (session 0) strictly while YouTube is actively
+     * playing with volume boost enabled; immediately released on pause/stop so other apps are unaffected.
+     */
+    private fun syncYtGlobalBoost() {
+        val s = _state.value
+        val gainMb = computeLoudnessGainMb()
+        val shouldBoost = s.playing && s.activeYouTubeTrack != null && gainMb > 0
+        if (!shouldBoost) {
+            releaseYtGlobalEnhancer()
+            return
+        }
+        runCatching {
+            val enhancer = ytGlobalEnhancer ?: LoudnessEnhancer(0).also { ytGlobalEnhancer = it }
+            enhancer.setTargetGain(gainMb)
+            enhancer.enabled = true
+        }.onFailure {
+            ytGlobalEnhancer = null
+        }
+    }
+
+    private fun releaseYtGlobalEnhancer() {
+        runCatching {
+            ytGlobalEnhancer?.enabled = false
+            ytGlobalEnhancer?.release()
+        }
+        ytGlobalEnhancer = null
     }
 
     private fun syncPlaybackService() {
@@ -569,6 +677,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun stopPlaybackAndService() {
         pauseMediaPlayer()
+        releaseYtGlobalEnhancer()
         _state.update { it.copy(playing = false) }
         EssntPlaybackService.stop(getApplication())
     }
@@ -598,6 +707,32 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         equalizer = null
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
+        runCatching { bassBoost?.release() }
+        bassBoost = null
+    }
+
+    private fun startOutgoingCrossfade(player: MediaPlayer?, crossfadeSec: Int) {
+        if (player == null) return
+        fadeOutJob?.cancel()
+        releaseOutgoingPlayer()
+        outgoingPlayer = player
+        val startVol = _state.value.volume
+        fadeOutJob = viewModelScope.launch {
+            val steps = (crossfadeSec * 10).coerceIn(10, 60)
+            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(30L, 120L)
+            for (step in 1..steps) {
+                delay(stepDelay)
+                val v = (startVol * (1f - step.toFloat() / steps.toFloat())).coerceIn(0f, 1f)
+                runCatching { outgoingPlayer?.setVolume(v, v) }
+            }
+            releaseOutgoingPlayer()
+        }
+    }
+
+    private fun releaseOutgoingPlayer() {
+        runCatching { outgoingPlayer?.stop() }
+        runCatching { outgoingPlayer?.release() }
+        outgoingPlayer = null
     }
 
     private fun syncAudioEngine(track: Track?, play: Boolean, seekToSec: Int? = null) {
@@ -607,9 +742,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             return
         }
         try {
+            val crossfadeSec = _state.value.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
             var isFreshLoad = false
             if (loadedLocalUri != uriStr || mediaPlayer == null) {
-                releaseMediaPlayer()
+                val previous = mediaPlayer
+                val canOverlap = previous != null && crossfadeSec > 0 && play && runCatching { previous.isPlaying }.getOrDefault(false)
+                if (canOverlap) {
+                    // Move previous player to outgoing slot so it smoothly fades OUT while new track fades IN!
+                    mediaPlayer = null
+                    loadedLocalUri = null
+                    releaseAudioEffects()
+                    startOutgoingCrossfade(previous, crossfadeSec)
+                } else {
+                    releaseMediaPlayer()
+                }
                 val ctx = getApplication<Application>()
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
@@ -620,11 +766,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     )
                     setDataSource(ctx, Uri.parse(uriStr))
                     prepare()
-                    setVolume(_state.value.volume, _state.value.volume)
-                    setOnCompletionListener { next(auto = true) }
+                    setVolume(if (crossfadeSec > 0 && play) 0f else _state.value.volume, if (crossfadeSec > 0 && play) 0f else _state.value.volume)
+                    setOnCompletionListener {
+                        if (crossfadeTriggeredForTrackId != track.id) {
+                            next(auto = true)
+                        }
+                    }
                 }
                 mediaPlayer = mp
                 loadedLocalUri = uriStr
+                crossfadeTriggeredForTrackId = null
                 applyAudioEffects(mp.audioSessionId)
                 isFreshLoad = true
             }
@@ -632,23 +783,24 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 val targetVol = _state.value.volume
                 if (seekToSec != null) mp.seekTo((seekToSec * 1000).coerceAtLeast(0))
                 if (play) {
+                    releaseYtGlobalEnhancer()
                     requestAudioFocus()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         runCatching {
                             mp.playbackParams = mp.playbackParams.setSpeed(_state.value.playbackSpeed)
                         }
                     }
-                    val crossfadeSec = _state.value.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
                     if (isFreshLoad && crossfadeSec > 0) {
                         fadeJob?.cancel()
                         mp.setVolume(0f, 0f)
                         if (!mp.isPlaying) mp.start()
                         fadeJob = viewModelScope.launch {
-                            val steps = 12
-                            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(60L, 450L)
+                            val steps = (crossfadeSec * 10).coerceIn(10, 60)
+                            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(30L, 120L)
                             for (step in 1..steps) {
                                 delay(stepDelay)
-                                val v = targetVol * (step.toFloat() / steps.toFloat())
+                                val currentTarget = _state.value.volume
+                                val v = currentTarget * (step.toFloat() / steps.toFloat())
                                 runCatching { mediaPlayer?.setVolume(v, v) }
                             }
                         }
@@ -670,6 +822,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     private fun pauseMediaPlayer() {
         fadeJob?.cancel()
+        fadeOutJob?.cancel()
+        releaseOutgoingPlayer()
         runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
         abandonAudioFocus()
     }
@@ -677,10 +831,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private fun releaseMediaPlayer() {
         fadeJob?.cancel()
         fadeJob = null
+        fadeOutJob?.cancel()
+        fadeOutJob = null
+        releaseOutgoingPlayer()
         releaseAudioEffects()
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
         loadedLocalUri = null
+        crossfadeTriggeredForTrackId = null
         abandonAudioFocus()
     }
 
@@ -802,7 +960,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 activeYtLoading = false,
                 activeYtError = null,
                 ytPosition = 0,
+                ytPositionSec = 0f,
                 ytDuration = 0,
+                ytDurationSec = 0f,
+                ytCrossfadeFactor = if ((_state.value.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0) > 0) 0.08f else 1f,
                 ytQueue = distinct,
                 ytQueueIndex = startIndex,
                 ytHistory = updatedHist,
@@ -811,6 +972,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 source = source
             )
         }
+        lastAutoEndedVideoId = null
+        startYouTubeFadeIn()
+        syncYtGlobalBoost()
         syncPlaybackService()
         persistLater()
         if (recordHistory) {
@@ -832,6 +996,31 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun startYouTubeFadeIn() {
+        ytFadeInJob?.cancel()
+        val crossfadeSec = _state.value.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
+        if (crossfadeSec <= 0) {
+            _state.update { it.copy(ytCrossfadeFactor = 1f) }
+            return
+        }
+        ytFadeInJob = viewModelScope.launch {
+            val steps = (crossfadeSec * 6).coerceIn(8, 30)
+            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(60L, 180L)
+            for (step in 1..steps) {
+                delay(stepDelay)
+                val factor = (step.toFloat() / steps.toFloat()).coerceIn(0.08f, 1f)
+                _state.update {
+                    if (it.activeYouTubeTrack != null && it.ytPositionSec < crossfadeSec + 4f) {
+                        it.copy(ytCrossfadeFactor = factor)
+                    } else {
+                        it
+                    }
+                }
+            }
+            _state.update { it.copy(ytCrossfadeFactor = 1f) }
+        }
+    }
+
     fun selectYouTubeTrack(yt: YouTubeTrack, source: String = "YouTube · ${yt.channelTitle}") {
         playYouTubeQueue(listOf(yt), 0, source)
     }
@@ -839,22 +1028,62 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun syncYouTubePlaying(isPlaying: Boolean) {
         if (_state.value.activeYouTubeTrack != null && _state.value.playing != isPlaying) {
             _state.update { it.copy(playing = isPlaying) }
+            syncYtGlobalBoost()
             syncPlaybackService()
         }
     }
 
     fun updateYouTubeProgress(currentSec: Int, durationSec: Int) {
+        updateYouTubeProgressFloat(currentSec.toFloat(), durationSec.toFloat())
+    }
+
+    fun updateYouTubeProgressFloat(currentSec: Float, durationSec: Float) {
         val before = _state.value
-        if (before.activeYouTubeTrack == null) return
-        val cleanCur = currentSec.coerceAtLeast(0)
-        val cleanDur = durationSec.coerceAtLeast(0)
-        val durationJustArrived = before.ytDuration == 0 && cleanDur > 0
+        val activeYt = before.activeYouTubeTrack ?: return
+        val cleanCur = currentSec.coerceAtLeast(0f)
+        val cleanDur = durationSec.coerceAtLeast(0f)
+        val cleanCurInt = cleanCur.toInt()
+        val cleanDurInt = cleanDur.toInt()
+        val durationJustArrived = before.ytDuration == 0 && cleanDurInt > 0
+
+        // Smooth fade-out ramp during the final crossfadeSec seconds of YouTube playback
+        val crossfadeSec = before.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
+        val remaining = cleanDur - cleanCur
+        val nextFadeFactor = if (crossfadeSec > 0 && cleanDur > crossfadeSec + 5f && remaining in 0f..crossfadeSec.toFloat()) {
+            ytFadeInJob?.cancel()
+            (remaining / crossfadeSec.toFloat()).coerceIn(0f, 1f)
+        } else if (cleanCur >= crossfadeSec.toFloat() + 1f && before.ytCrossfadeFactor < 1f) {
+            1f
+        } else {
+            before.ytCrossfadeFactor
+        }
+
         _state.update {
-            if (it.ytPosition == cleanCur && it.ytDuration == cleanDur) it
-            else it.copy(ytPosition = cleanCur, ytDuration = cleanDur)
+            if (it.ytPositionSec == cleanCur && it.ytDurationSec == cleanDur && it.ytCrossfadeFactor == nextFadeFactor) it
+            else it.copy(
+                ytPosition = cleanCurInt,
+                ytPositionSec = cleanCur,
+                ytDuration = cleanDurInt,
+                ytDurationSec = cleanDur,
+                ytCrossfadeFactor = nextFadeFactor
+            )
         }
         if (durationJustArrived) {
             syncPlaybackService()
+        }
+
+        // Rock-solid auto-advance watchdog in case WebView drops onStateChange(0)
+        if (before.playing &&
+            cleanDur > 3f &&
+            remaining <= (if (crossfadeSec > 0) 0.45f else 0.35f) &&
+            lastAutoEndedVideoId != activeYt.videoId
+        ) {
+            val now = System.currentTimeMillis()
+            if (now - lastAutoAdvanceAtMs > 1500L) {
+                lastAutoEndedVideoId = activeYt.videoId
+                lastAutoAdvanceAtMs = now
+                next(auto = true)
+            }
         }
     }
 
@@ -918,6 +1147,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         if (s.activeYouTubeTrack != null) {
             _state.update { it.copy(playing = !it.playing) }
+            syncYtGlobalBoost()
             syncPlaybackService()
             return
         }
@@ -938,9 +1168,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (s.activeYouTubeTrack != null) {
             val maxYt = s.ytDuration.coerceAtLeast(1)
             val clampedYt = seconds.coerceIn(0, maxYt)
+            lastAutoEndedVideoId = null
             _state.update {
                 it.copy(
                     ytPosition = clampedYt,
+                    ytPositionSec = clampedYt.toFloat(),
+                    ytCrossfadeFactor = 1f,
                     ytSeekTargetSec = clampedYt,
                     ytSeekSerial = it.ytSeekSerial + 1L
                 )
@@ -949,7 +1182,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         val max = s.currentTrack?.duration ?: 300
         val clamped = seconds.coerceIn(0, max)
-        _state.update { it.copy(position = clamped) }
+        crossfadeTriggeredForTrackId = null
+        _state.update { it.copy(position = clamped, positionMs = clamped * 1000L) }
         runCatching {
             if (s.currentTrack?.localUri != null && mediaPlayer != null) {
                 mediaPlayer?.seekTo(clamped * 1000)
@@ -1023,12 +1257,56 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun next(auto: Boolean = false) {
         val s = _state.value
+        if (auto) {
+            val now = System.currentTimeMillis()
+            if (s.isPureYouTubeSession) {
+                val activeId = s.activeYouTubeTrack?.videoId
+                if (activeId != null && lastAutoEndedVideoId == activeId && now - lastAutoAdvanceAtMs < 1500L) {
+                    return
+                }
+                lastAutoEndedVideoId = activeId
+                lastAutoAdvanceAtMs = now
+            }
+        }
         if (s.isPureYouTubeSession) {
-            if (s.ytQueue.isEmpty()) return
-            val nextIdx = if (s.shuffle && s.ytQueue.size > 1) {
+            val activeId = s.activeYouTubeTrack?.videoId
+            if (auto && s.repeat == RepeatMode.ONE && activeId != null) {
+                seek(0)
+                _state.update { it.copy(playing = true) }
+                return
+            }
+            if (s.ytQueue.size <= 1) {
+                if (s.autoplay) {
+                    val pool = (s.homeCharts + s.genreTracksMap.values.flatten() + s.ytHistory)
+                        .distinctBy { it.videoId }
+                        .filter { it.videoId != activeId }
+                    if (pool.isNotEmpty()) {
+                        val combined = listOfNotNull(s.activeYouTubeTrack) + pool
+                        playYouTubeQueue(combined, 1, "Autoplay · ESSNT")
+                        return
+                    }
+                }
+                if (s.repeat == RepeatMode.ALL && s.ytQueue.isNotEmpty()) {
+                    seek(0)
+                    _state.update { it.copy(playing = true) }
+                } else if (auto) {
+                    _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
+                    releaseYtGlobalEnhancer()
+                }
+                return
+            }
+            val nextIdx = if (s.shuffle) {
                 s.ytQueue.indices.filter { it != s.ytQueueIndex }.random()
             } else {
-                (s.ytQueueIndex + 1) % s.ytQueue.size
+                val raw = s.ytQueueIndex + 1
+                if (raw >= s.ytQueue.size) {
+                    if (auto && s.repeat == RepeatMode.OFF && !s.autoplay) {
+                        _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
+                        releaseYtGlobalEnhancer()
+                        return
+                    }
+                    0
+                } else raw
             }
             playYouTubeQueue(s.ytQueue, nextIdx, s.source)
             return
@@ -1048,11 +1326,83 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             if (s.repeat == RepeatMode.ALL) target = 0
             else {
                 pauseMediaPlayer()
-                _state.update { it.copy(playing = false, position = 0) }
+                _state.update { it.copy(playing = false, position = 0, positionMs = 0L) }
                 return
             }
         }
         jumpTo(target)
+    }
+
+    // Dynamic Artist Profile (real YouTube banner, avatar, subscribers + iTunes discography)
+    fun loadArtistProfile(artistName: String, force: Boolean = false) {
+        val clean = artistName.trim()
+        if (clean.isBlank()) return
+        if (!force && _state.value.artistProfile?.name.equals(clean, ignoreCase = true) && !_state.value.artistProfileLoading) {
+            return
+        }
+        artistProfileJob?.cancel()
+        artistProfileJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    artistProfile = if (it.artistProfile?.name.equals(clean, ignoreCase = true)) it.artistProfile else null,
+                    artistProfileLoading = true,
+                    artistProfileError = null
+                )
+            }
+            MusicMetadataApi.fetchArtistProfile(clean)
+                .onSuccess { profile ->
+                    _state.update {
+                        it.copy(artistProfile = profile, artistProfileLoading = false, artistProfileError = null)
+                    }
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            artistProfileLoading = false,
+                            artistProfileError = err.message ?: "No se pudo cargar el perfil de $clean."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun toggleFollowArtistName(artistName: String) {
+        val clean = artistName.trim()
+        if (clean.isBlank()) return
+        var followedNow = false
+        _state.update { s ->
+            val exists = s.followedArtists.any { it.equals(clean, ignoreCase = true) }
+            val next = if (exists) {
+                s.followedArtists.filterNot { it.equals(clean, ignoreCase = true) }
+            } else {
+                followedNow = true
+                listOf(clean) + s.followedArtists
+            }
+            s.copy(followedArtists = next)
+        }
+        showToast(if (followedNow) "Siguiendo a $clean" else "Dejaste de seguir a $clean")
+        persistLater()
+    }
+
+    fun playArtistAlbum(album: ArtistAlbumItem, onReady: () -> Unit = {}) {
+        viewModelScope.launch {
+            _state.update { it.copy(artistAlbumLoadingId = album.id) }
+            val query = "${album.artistName} ${album.title}"
+            YouTubeApi.searchOfficialAudio(query, maxResults = 20)
+                .onSuccess { tracks ->
+                    _state.update { it.copy(artistAlbumLoadingId = null) }
+                    if (tracks.isNotEmpty()) {
+                        playYouTubeQueue(tracks, 0, album.title)
+                        onReady()
+                    } else {
+                        showToast("No se encontraron pistas para ${album.title}")
+                    }
+                }
+                .onFailure {
+                    _state.update { it.copy(artistAlbumLoadingId = null) }
+                    showToast("No se pudo cargar el álbum ${album.title}")
+                }
+        }
     }
 
     fun previous() {
@@ -1418,14 +1768,29 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun trySilentGoogleYouTubeToken(): YouTubeTokenBundle? =
-        suspendCancellableCoroutine { cont ->
+    private suspend fun clearCachedGoogleToken(token: String) {
+        if (token.isBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                GoogleAuthUtil.clearToken(getApplication<Application>(), token.trim())
+            }
+        }
+    }
+
+    private suspend fun trySilentGoogleYouTubeToken(staleTokenToClear: String? = null): YouTubeTokenBundle? {
+        if (!staleTokenToClear.isNullOrBlank()) {
+            clearCachedGoogleToken(staleTokenToClear)
+        }
+        return suspendCancellableCoroutine { cont ->
             val started = runCatching {
-                val request = AuthorizationRequest.builder()
+                val builder = AuthorizationRequest.builder()
                     .setRequestedScopes(listOf(Scope(YouTubeAccountApi.SCOPE_YOUTUBE_SSL)))
-                    .build()
+                val email = _state.value.googleAuthEmail?.takeIf { it.contains("@") }
+                if (!email.isNullOrBlank()) {
+                    builder.setAccount(Account(email, "com.google"))
+                }
                 Identity.getAuthorizationClient(getApplication<Application>())
-                    .authorize(request)
+                    .authorize(builder.build())
                     .addOnSuccessListener { authResult ->
                         if (!cont.isActive) return@addOnSuccessListener
                         val token = authResult.accessToken?.takeIf { !authResult.hasResolution() && it.isNotBlank() }
@@ -1447,6 +1812,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }.isSuccess
             if (!started && cont.isActive) cont.resume(null)
         }
+    }
 
     private suspend fun refreshYouTubeTokenIfNeeded(current: YouTubeTokenBundle, force: Boolean): YouTubeTokenBundle? {
         val expired = System.currentTimeMillis() >= current.expiresAtMs
@@ -1462,7 +1828,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val silent = trySilentGoogleYouTubeToken()
+        val silent = trySilentGoogleYouTubeToken(staleTokenToClear = if (force) current.accessToken else null)
         if (silent != null) {
             _state.update { it.copy(ytTokens = silent, ytNeedsReconnect = false) }
             persistLater()
@@ -1477,6 +1843,29 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 err.reason.equals("authError", true) ||
                 err.reason.equals("insufficientPermissions", true) ||
                 err.reason.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true))
+    }
+
+    fun connectYouTubeWithAccessToken(accessToken: String) {
+        val clean = accessToken.trim()
+        if (clean.isEmpty()) {
+            _state.update { it.copy(ytAccountError = "Google no devolvió un token de acceso válido.") }
+            return
+        }
+        val tok = YouTubeTokenBundle(
+            accessToken = clean,
+            refreshToken = null,
+            expiresAtMs = System.currentTimeMillis() + 3500_000L
+        )
+        _state.update {
+            it.copy(
+                ytTokens = tok,
+                showYouTubeAuthBubble = false,
+                ytNeedsReconnect = false,
+                ytAccountError = null
+            )
+        }
+        persistLater()
+        syncYouTubeAccount(showFeedback = true)
     }
 
     fun connectYouTubeWithTokenOrCode(rawInput: String) {
@@ -1522,11 +1911,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             var playlistsRes = YouTubeAccountApi.fetchMyPlaylists(access)
             var likedRes = YouTubeAccountApi.fetchMyLikedVideos(access)
 
-            // Retry once with silent AuthorizationClient / refreshToken renewal if token expired (401)
+            // Retry once with cache-cleared silent AuthorizationClient / refreshToken renewal if token expired (401/scope)
             val initialErr = profileRes.exceptionOrNull() ?: playlistsRes.exceptionOrNull() ?: likedRes.exceptionOrNull()
             if (isAuthError(initialErr)) {
                 val renewed = refreshYouTubeTokenIfNeeded(activeToken, force = true)
-                if (renewed != null && renewed.accessToken != access) {
+                if (renewed != null) {
                     activeToken = renewed
                     access = renewed.accessToken
                     profileRes = YouTubeAccountApi.fetchMyChannel(access)
@@ -1539,7 +1928,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val likesPlaylistId = profileRes.getOrNull()?.likesPlaylistId
                 ?: _state.value.ytProfile?.likesPlaylistId
                 ?: "LL"
-            if (likedRes.getOrNull().isNullOrEmpty() && !isAuthError(playlistsRes.exceptionOrNull())) {
+            if (likedRes.getOrNull().isNullOrEmpty() && !isAuthError(profileRes.exceptionOrNull())) {
                 val fallbackLikes = YouTubeAccountApi.fetchPlaylistItems(access, likesPlaylistId)
                 if (fallbackLikes.isSuccess && !fallbackLikes.getOrNull().isNullOrEmpty()) {
                     likedRes = fallbackLikes
@@ -2289,6 +2678,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     le.enabled = gainMb > 0
                 }
             }
+            bassBoost?.let { bb ->
+                runCatching {
+                    val str = computeBassStrength()
+                    if (bb.strengthSupported && str > 0) {
+                        bb.setStrength(str)
+                        bb.enabled = true
+                    } else {
+                        bb.enabled = false
+                    }
+                }
+            }
+            syncYtGlobalBoost()
         } else if (section == "reproduccion" && key == "segundoPlano") {
             syncPlaybackService()
         }
@@ -2591,11 +2992,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         profileObserverJob?.cancel()
+        ytFadeInJob?.cancel()
+        artistProfileJob?.cancel()
         PlaybackServiceBridge.onTogglePlay = null
         PlaybackServiceBridge.onNext = null
         PlaybackServiceBridge.onPrevious = null
         PlaybackServiceBridge.onStop = null
         EssntPlaybackService.stop(getApplication())
+        releaseYtGlobalEnhancer()
         releaseMediaPlayer()
     }
 }

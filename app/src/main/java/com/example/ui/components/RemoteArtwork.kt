@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.MusicMetadataApi
 import com.example.data.YouTubeTrack
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
@@ -50,13 +51,23 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 
-private val sharedImageCache = object : LinkedHashMap<String, Bitmap>(40, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 64
+private val sharedImageCache = object : LinkedHashMap<String, Bitmap>(48, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 96
 }
 
 @Composable
-fun rememberRemoteBitmap(url: String?, highResVideoId: String? = null): Bitmap? {
-    val key = highResVideoId ?: url
+fun rememberRemoteBitmap(
+    url: String?,
+    highResVideoId: String? = null,
+    trackTitle: String? = null,
+    artistName: String? = null
+): Bitmap? {
+    val wantsAlbumArt = !trackTitle.isNullOrBlank()
+    val key = when {
+        wantsAlbumArt -> "albumart::${artistName.orEmpty().lowercase()}::${trackTitle!!.lowercase()}::${highResVideoId.orEmpty()}"
+        highResVideoId != null -> highResVideoId
+        else -> url
+    }
     val cachedInitial = remember(key) {
         if (key == null) null else synchronized(sharedImageCache) { sharedImageCache[key] }
     }
@@ -73,21 +84,32 @@ fun rememberRemoteBitmap(url: String?, highResVideoId: String? = null): Bitmap? 
             value = it
             return@produceState
         }
+
+        // 1. Try official square song/album cover art first when trackTitle is supplied
+        val officialCoverUrl = if (wantsAlbumArt) {
+            runCatching {
+                MusicMetadataApi.resolveTrackCoverUrl(trackTitle!!, artistName.orEmpty())
+            }.getOrNull()
+        } else null
+
         val candidates = buildList {
+            if (!officialCoverUrl.isNullOrBlank()) add(officialCoverUrl)
+            if (!url.isNullOrBlank() && !wantsAlbumArt) add(url)
             if (!highResVideoId.isNullOrBlank()) {
                 add("https://i.ytimg.com/vi/$highResVideoId/maxresdefault.jpg")
                 add("https://i.ytimg.com/vi/$highResVideoId/sddefault.jpg")
                 add("https://i.ytimg.com/vi/$highResVideoId/hqdefault.jpg")
                 add("https://i.ytimg.com/vi/$highResVideoId/mqdefault.jpg")
             }
-            if (!url.isNullOrBlank()) add(url)
+            if (!url.isNullOrBlank() && wantsAlbumArt) add(url)
         }.distinct()
+
         val loaded = withContext(Dispatchers.IO) {
             for ((index, candidate) in candidates.withIndex()) {
                 val bmp = runCatching {
                     val conn = (URL(candidate).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 6000
-                        readTimeout = 6000
+                        connectTimeout = 5500
+                        readTimeout = 5500
                         instanceFollowRedirects = true
                         setRequestProperty(
                             "User-Agent",
@@ -102,7 +124,8 @@ fun rememberRemoteBitmap(url: String?, highResVideoId: String? = null): Bitmap? 
                         conn.disconnect()
                     }
                 }.getOrNull()
-                val isPlaceholderThumb = highResVideoId != null && index < candidates.lastIndex && bmp != null && bmp.width < 200
+                val isYtThumb = candidate.contains("ytimg.com")
+                val isPlaceholderThumb = isYtThumb && index < candidates.lastIndex && bmp != null && bmp.width < 200
                 if (bmp != null && !isPlaceholderThumb) {
                     return@withContext bmp
                 }
@@ -123,11 +146,18 @@ fun RemoteCoverImage(
     size: Dp? = null,
     radius: Dp = 12.dp,
     highResVideoId: String? = null,
+    trackTitle: String? = null,
+    artistName: String? = null,
     contentDescription: String? = null,
     modifier: Modifier = Modifier
 ) {
     val visuals = LocalEssntVisuals.current
-    val bmp = rememberRemoteBitmap(url = url, highResVideoId = highResVideoId)
+    val bmp = rememberRemoteBitmap(
+        url = url,
+        highResVideoId = highResVideoId,
+        trackTitle = trackTitle,
+        artistName = artistName
+    )
     val sizedMod = if (size != null) modifier.size(size) else modifier
 
     Box(
@@ -188,6 +218,8 @@ fun YouTubeTrackRow(
             RemoteCoverImage(
                 url = track.thumbnailUrl,
                 highResVideoId = track.videoId,
+                trackTitle = track.title,
+                artistName = track.channelTitle,
                 size = 54.dp,
                 radius = 12.dp,
                 contentDescription = track.title

@@ -87,6 +87,7 @@ import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PersistentYouTubePlayerCard
 import com.example.ui.screens.AlbumScreen
+import com.example.ui.screens.ArtistProfileScreen
 import com.example.ui.screens.ArtistScreen
 import com.example.ui.screens.BackupScreen
 import com.example.ui.screens.DownloadsScreen
@@ -145,6 +146,7 @@ sealed class Route {
     data class Album(val id: String) : Route()
     data class Playlist(val id: String) : Route()
     data class Artist(val id: String) : Route()
+    data class ArtistProfile(val name: String) : Route()
     data class Genre(val id: String) : Route()
     data class YouTubePlaylist(val id: String) : Route()
     data class PlaylistEdit(val id: String? = null, val addTrackId: String? = null) : Route()
@@ -205,8 +207,9 @@ fun EssntApp(
     var videoSlotBounds by remember { mutableStateOf<Rect?>(null) }
 
     val boostFactor = when (state.getSettingString("calidad", "refuerzoVolumen")) {
-        "max" -> 1.85f
-        "alto" -> 1.45f
+        "ultra" -> 3.2f
+        "max" -> 2.5f
+        "alto" -> 1.8f
         else -> 1.0f
     }
     val keepBgAlive = state.getSettingBool("reproduccion", "segundoPlano")
@@ -270,7 +273,7 @@ fun EssntApp(
             PersistentYouTubePlayerCard(
                 video = activeYt,
                 playing = state.playing,
-                volume = state.volume,
+                volume = (state.volume * state.ytCrossfadeFactor).coerceIn(0f, 1f),
                 volumeBoostFactor = boostFactor,
                 playbackSpeed = state.playbackSpeed,
                 keepAliveInBackground = keepBgAlive,
@@ -280,6 +283,7 @@ fun EssntApp(
                 interactive = showOverlayVideo,
                 onPlayingSynced = { store.syncYouTubePlaying(it) },
                 onProgress = { cur, dur -> store.updateYouTubeProgress(cur, dur) },
+                onProgressFloat = { cur, dur -> store.updateYouTubeProgressFloat(cur, dur) },
                 onPlaybackError = { errMsg ->
                     ytPlaybackError = errMsg
                     if (errMsg != null) {
@@ -298,7 +302,7 @@ fun EssntApp(
                         }
                     }
                 },
-                onEnded = { store.next() },
+                onEnded = { store.next(auto = true) },
                 onOpenExternal = {
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
@@ -350,7 +354,12 @@ fun EssntApp(
                                 onRetryHomeCharts = { store.loadHomeCharts(force = true) },
                                 onOpenTrackMenu = { store.openTrackMenu(it) },
                                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
-                                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
+                                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onOpenArtistProfile = { name ->
+                                    store.loadArtistProfile(name)
+                                    push(Route.ArtistProfile(name))
+                                },
+                                onOpenGenre = { push(Route.Genre(it)) }
                             )
                             MainTab.EXPLORE -> ExploreScreen(
                                 state = state,
@@ -498,6 +507,23 @@ fun EssntApp(
                 onOpenAlbum = { push(Route.Album(it)) },
                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
                 onOpenTrackMenu = { store.openTrackMenu(it) }
+            )
+            is Route.ArtistProfile -> ArtistProfileScreen(
+                artistName = r.name,
+                state = state,
+                bottomPadding = listBottomPadding,
+                onBack = { pop() },
+                onLoadProfile = { name, force -> store.loadArtistProfile(name, force) },
+                onToggleFollow = { store.toggleFollowArtistName(it) },
+                onPlayYouTubeQueue = { list, i, src ->
+                    store.playYouTubeQueue(list, i, src)
+                    showPlayer = true
+                },
+                onPlayAlbum = { album ->
+                    store.playArtistAlbum(album) { showPlayer = true }
+                },
+                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
             )
             is Route.Genre -> GenreScreen(
                 genreId = r.id,
@@ -720,6 +746,12 @@ fun EssntApp(
                 onSetSleep = { store.setSleep(it) },
                 onOpenMenu = { store.openTrackMenu(it) },
                 onOpenArtist = { showPlayer = false; push(Route.Artist(it)) },
+                onOpenArtistProfile = { name ->
+                    showPlayer = false
+                    store.loadArtistProfile(name)
+                    push(Route.ArtistProfile(name))
+                },
+                onSetBoostLevel = { store.setSetting("calidad", "refuerzoVolumen", it) },
                 onOpenAlbum = { showPlayer = false; push(Route.Album(it)) },
                 onOpenQualitySettings = { showPlayer = false; push(Route.SettingsSection("calidad")) },
                 onLoadLyrics = { store.loadLyricsFor(it) },
@@ -832,6 +864,7 @@ fun EssntApp(
             onOpenYouTubeAuthBubble = { store.setYouTubeAuthBubbleVisible(true) },
             onGetYouTubeOAuthUrl = { store.startYouTubeOAuthUrl() },
             onConnectYouTubeWithInput = { store.connectYouTubeWithTokenOrCode(it) },
+            onConnectYouTubeWithAccessToken = { store.connectYouTubeWithAccessToken(it) },
             onSyncYouTube = { store.syncYouTubeAccount(showFeedback = true) },
             onDisconnectYouTube = { store.disconnectYouTubeAccount() },
             onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },

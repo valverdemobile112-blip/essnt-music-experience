@@ -377,18 +377,42 @@ fun ArtistScreen(
     Box(modifier = Modifier.fillMaxSize().background(visuals.background)) {
         LazyColumn(contentPadding = PaddingValues(bottom = bottomPadding)) {
             item {
-                Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.02f)) {
-                    Image(painter = painterResource(id = coverRes), contentDescription = artist.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    Box(
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.fillMaxWidth().height(270.dp)) {
+                        Image(
+                            painter = painterResource(id = coverRes),
+                            contentDescription = "Banner de ${artist.name}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, visuals.background)))
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
-                            .align(Alignment.BottomCenter)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, visuals.background)))
-                    )
-                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 6.dp)) {
-                        Text(artist.name, style = MaterialTheme.typography.displayLarge, color = visuals.foreground)
-                        Text("${Catalog.getGenre(artist.genre)?.name ?: ""} · ${artist.listeners} oyentes mensuales", style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
+                            .padding(top = 188.dp, start = 20.dp, end = 20.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = coverRes),
+                            contentDescription = artist.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(88.dp)
+                                .clip(CircleShape)
+                                .border(3.dp, visuals.background, CircleShape)
+                        )
+                        Column(modifier = Modifier.weight(1f).padding(bottom = 4.dp)) {
+                            Text(artist.name, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = visuals.foreground)
+                            Text("${Catalog.getGenre(artist.genre)?.name ?: ""} · ${artist.listeners} oyentes mensuales", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                        }
                     }
                 }
                 Row(

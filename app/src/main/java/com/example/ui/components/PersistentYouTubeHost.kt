@@ -37,6 +37,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -103,6 +109,7 @@ fun PersistentYouTubePlayerCard(
     interactive: Boolean,
     onPlayingSynced: (Boolean) -> Unit,
     onProgress: (Int, Int) -> Unit,
+    onProgressFloat: (Float, Float) -> Unit = { c, d -> onProgress(c.toInt(), d.toInt()) },
     onPlaybackError: (String?) -> Unit,
     searchingAlt: Boolean,
     onFindAlternate: () -> Unit,
@@ -121,6 +128,7 @@ fun PersistentYouTubePlayerCard(
 
     val latestOnPlayingSynced by rememberUpdatedState(onPlayingSynced)
     val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnProgressFloat by rememberUpdatedState(onProgressFloat)
     val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
     val latestOnEnded by rememberUpdatedState(onEnded)
     val latestOnOpenExternal by rememberUpdatedState(onOpenExternal)
@@ -172,11 +180,29 @@ fun PersistentYouTubePlayerCard(
         }
     }
 
+    val breathTransition = rememberInfiniteTransition(label = "videoFrameBreath")
+    val breathProgress by breathTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "videoBreathValue"
+    )
+    val activeBreath = if (interactive && playing) breathProgress else 0.16f
+    val frameBorderWidth = if (interactive) (1.1f + activeBreath * 1.6f).dp else 0.8.dp
+    val frameBorderColor = if (interactive) {
+        OnArt.fg.copy(alpha = 0.22f + activeBreath * 0.54f)
+    } else {
+        OnArt.fg.copy(alpha = 0.24f)
+    }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
             .background(Color.Black)
-            .border(0.8.dp, OnArt.fg.copy(alpha = 0.24f), RoundedCornerShape(cornerRadius))
+            .border(frameBorderWidth, frameBorderColor, RoundedCornerShape(cornerRadius))
             .testTag("player_youtube_iframe")
     ) {
         AndroidView(
@@ -256,6 +282,13 @@ fun PersistentYouTubePlayerCard(
                             fun onTimeUpdate(curSec: Int, durSec: Int) {
                                 mainHandler.post {
                                     latestOnProgress(curSec, durSec)
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onTimeUpdateFloat(curSec: Double, durSec: Double) {
+                                mainHandler.post {
+                                    latestOnProgressFloat(curSec.toFloat(), durSec.toFloat())
                                 }
                             }
 
@@ -423,8 +456,15 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
               var ytReady = false;
               var desiredPlaying = true;
               var desiredVolume = 100;
-              var desiredBoost = 1.4;
+              var desiredBoost = 2.0;
               var desiredSpeed = 1.0;
+              var endedFired = false;
+
+              function emitEndedOnce() {
+                if (endedFired) return;
+                endedFired = true;
+                if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(0);
+              }
 
               function sendCmd(func, args) {
                 var frame = document.getElementById('yt-frame');
@@ -458,7 +498,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                   if (media.__essntCtx && media.__essntCtx.state === 'suspended') {
                     media.__essntCtx.resume();
                   }
-                  media.__essntGain.gain.value = Math.max(0.5, Math.min(2.2, boost || 1.0));
+                  media.__essntGain.gain.value = Math.max(0.0, Math.min(3.4, boost || 1.0));
                 } catch (_) {}
               }
 
@@ -490,11 +530,14 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                   events: {
                     onReady: function() {
                       ytReady = true;
+                      endedFired = false;
                       if (window.EssntYtBridge) window.EssntYtBridge.onReady();
                       applyDesiredState();
                     },
                     onStateChange: function(e) {
-                      if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(e.data);
+                      if (e.data === 1) endedFired = false;
+                      if (e.data === 0) emitEndedOnce();
+                      else if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(e.data);
                     },
                     onError: function(e) {
                       if (window.EssntYtBridge) window.EssntYtBridge.onPlayerError(e.data || 150);
@@ -511,13 +554,24 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                   if (msg.event === 'onError' && typeof msg.info === 'number') {
                     window.EssntYtBridge.onPlayerError(msg.info);
                   } else if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
-                    if (!ytReady) window.EssntYtBridge.onStateChange(msg.info);
+                    if (msg.info === 1) endedFired = false;
+                    if (msg.info === 0) emitEndedOnce();
+                    else if (!ytReady) window.EssntYtBridge.onStateChange(msg.info);
                   } else if (msg.event === 'infoDelivery' && msg.info) {
-                    if (!ytReady && typeof msg.info.playerState === 'number') {
-                      window.EssntYtBridge.onStateChange(msg.info.playerState);
+                    if (typeof msg.info.playerState === 'number') {
+                      if (msg.info.playerState === 1) endedFired = false;
+                      if (msg.info.playerState === 0) emitEndedOnce();
+                      else if (!ytReady) window.EssntYtBridge.onStateChange(msg.info.playerState);
                     }
                     if (typeof msg.info.currentTime === 'number' && typeof msg.info.duration === 'number' && msg.info.duration > 0) {
-                      window.EssntYtBridge.onTimeUpdate(Math.floor(msg.info.currentTime), Math.floor(msg.info.duration));
+                      if (window.EssntYtBridge.onTimeUpdateFloat) {
+                        window.EssntYtBridge.onTimeUpdateFloat(msg.info.currentTime, msg.info.duration);
+                      } else {
+                        window.EssntYtBridge.onTimeUpdate(Math.floor(msg.info.currentTime), Math.floor(msg.info.duration));
+                      }
+                      if (msg.info.duration > 3 && msg.info.currentTime >= msg.info.duration - 0.35) {
+                        emitEndedOnce();
+                      }
                     }
                   }
                 } catch (_) {}
@@ -528,6 +582,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                 desiredVolume = volPct;
                 desiredSpeed = speed;
                 desiredBoost = boost || 1.0;
+                endedFired = false;
                 applyDesiredState();
               };
 
@@ -569,6 +624,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
               };
 
               window.essntSeekTo = function(sec) {
+                endedFired = false;
                 try {
                   if (ytPlayer && ytReady && typeof ytPlayer.seekTo === 'function') ytPlayer.seekTo(sec, true);
                   else sendCmd('seekTo', [sec, true]);
@@ -580,13 +636,27 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
               setInterval(function() {
                 if (!ytPlayer || !ytReady || !window.EssntYtBridge) return;
                 try {
+                  var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
+                  if (st === 0) {
+                    emitEndedOnce();
+                    return;
+                  }
                   if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
-                    var c = Math.floor(ytPlayer.getCurrentTime() || 0);
-                    var d = Math.floor(ytPlayer.getDuration() || 0);
-                    if (d > 0) window.EssntYtBridge.onTimeUpdate(c, d);
+                    var c = ytPlayer.getCurrentTime() || 0;
+                    var d = ytPlayer.getDuration() || 0;
+                    if (d > 0) {
+                      if (window.EssntYtBridge.onTimeUpdateFloat) {
+                        window.EssntYtBridge.onTimeUpdateFloat(c, d);
+                      } else {
+                        window.EssntYtBridge.onTimeUpdate(Math.floor(c), Math.floor(d));
+                      }
+                      if (d > 3 && c >= d - 0.45 && st === 1) {
+                        emitEndedOnce();
+                      }
+                    }
                   }
                 } catch (_) {}
-              }, 350);
+              }, 150);
             </script>
           </body>
         </html>

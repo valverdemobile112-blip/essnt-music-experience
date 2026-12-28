@@ -1,5 +1,36 @@
 # Changelog — ESSNT MUSIC
 
+## [5.2.1] — 2026-12-28 (versionCode 521)
+### Novedades y correcciones agrupadas con v5.2.0
+- **Cápsula unificada de 4 botones junto al título**: Favoritos, añadir a playlist de YouTube, letras en vivo y abrir en YouTube ahora viven dentro de **una sola cápsula Liquid Glass** elegante con separadores finos junto al título de la canción (y diseño equivalente para pistas locales).
+- **Marco con efecto respiración en el video**: Borde y halo ambiental que "respiran" suavemente alrededor del reproductor de video cuando la canción está reproduciéndose (quedando en reposo sutil al pausar).
+- **Sincronización de cuenta de YouTube reforzada**:
+  - Limpieza automática del caché de tokens de Google Play Services (`ClearTokenRequest`) antes de renovar en segundo plano, evitando bucles con tokens vencidos (`401`/`403`).
+  - Flujo directo dedicado (`connectYouTubeWithAccessToken`) para tokens nativos de `AuthorizationClient`, cabeceras `X-Android-Package` / `X-Android-Cert`, respaldo de host `youtube.googleapis.com` y botón **Copiar detalle del error** en la ventana de conexión.
+  - Mensajes claros cuando `YouTube Data API v3` no está habilitada en el proyecto de Google Cloud `909743592597` (la música sigue funcionando gracias al buscador web de YouTube).
+
+## [5.2.0] — 2026-12-28 (versionCode 520)
+### Novedades y mejoras
+- **Portadas oficiales de canciones y álbumes**:
+  - Nuevo resolvedor `MusicMetadataApi.resolveTrackCoverUrl` (vía iTunes Search API, sin claves) que obtiene la carátula oficial cuadrada (`600×600`) del sencillo o álbum en lugar de la miniatura del video de YouTube.
+  - Aplicado en Inicio, reproductor completo, mini-reproductor, cola, Replay y notificaciones multimedia (`EssntPlaybackService`). Si no hay coincidencia oficial, mantiene la miniatura de YouTube como respaldo.
+- **Letras en vivo con efecto latido y salto sincronizado**:
+  - Sondeo de progreso en `PersistentYouTubeHost` afinado de `350 ms` a `150 ms` con precisión decimal (`onProgressFloat`) y adelanto de `+0.14 s`.
+  - Efecto continuo de latido (escala + punto luminoso pulsante) y animación elástica de salto vertical (`Spring.DampingRatioMediumBouncy`) en el verso activo.
+- **Volumen mucho más potente**:
+  - Nuevo nivel **Ultra (+24 dB)** además de **Normal**, **Potente (+10 dB)** y **Turbo (+18 dB)** (predeterminado), con selector rápido dentro del menú de velocidad/temporizador del reproductor.
+  - `LoudnessEnhancer` + `BassBoost` en audio local, `LoudnessEnhancer(0)` seguro mientras YouTube reproduce activamente y mayor ganancia en WebView (`3.2×` en Ultra).
+- **Fundido cruzado (crossfade) 100% funcional**:
+  - Activado por defecto en `3 s` (`crossfade`).
+  - Reproducción local con verdadero **solapamiento de doble reproductor** (fade-out del saliente + fade-in del entrante) y rampa suave de entrada/salida en YouTube (`ytCrossfadeFactor`).
+- **Auto-avance reparado al finalizar canción**:
+  - Eliminada la supresión del evento `ended` en WebView, añadido `emitEndedOnce()` y verificación de fin por duración en el sondeo (`c >= d - 0.45`).
+  - Debounce de `1500 ms` en `next(auto = true)`, soporte de `RepeatMode.ONE` en YouTube y ampliación automática de la cola con éxitos/géneros/historial cuando `autoplay` está activo.
+- **Inicio ampliado con más secciones al hacer scroll**:
+  - Nuevas secciones reales: **Artistas destacados** (fotos circulares en vivo), **Tendencias globales** (Top 10 numerado), **Explora por género** (cuadrícula de tarjetas con degradado), **Más música para ti** y pie informativo.
+- **Perfiles reales de artistas (`ArtistProfileScreen`)**:
+  - Banner superior completo de borde a borde, foto circular superpuesta, suscriptores reales de YouTube, género, botón **Seguir / Siguiendo**, **Reproducir** y **Aleatorio**, canciones populares numeradas, discografía oficial (álbumes y sencillos reproducibles) y biografía del canal.
+
 ## [5.1.1] — 2026-12-28 (versionCode 511)
 ### Corregido
 - **Sincronización real de cuenta de YouTube (playlists y favoritas)**:

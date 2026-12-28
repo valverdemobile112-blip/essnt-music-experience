@@ -16,8 +16,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -87,6 +93,8 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
@@ -175,8 +183,10 @@ fun PlayerScreen(
     onSetSleep: (Int?) -> Unit,
     onOpenMenu: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
+    onOpenArtistProfile: (String) -> Unit = {},
     onOpenAlbum: (String) -> Unit,
     onOpenQualitySettings: () -> Unit,
+    onSetBoostLevel: (String) -> Unit = {},
     onLoadLyrics: (Track) -> Unit,
     onLoadYouTubeTrackLyrics: (YouTubeTrack, Boolean) -> Unit = { _, _ -> },
     onLoadYouTubeLyrics: (String, String) -> Unit,
@@ -295,7 +305,9 @@ fun PlayerScreen(
     val showFullBleedArt = mode == PlayerMode.COVER && mediaView == MediaView.PORTADA
     val ytCoverBitmap = rememberRemoteBitmap(
         url = activeYt?.thumbnailUrl,
-        highResVideoId = activeYt?.videoId
+        highResVideoId = activeYt?.videoId,
+        trackTitle = activeYt?.title,
+        artistName = activeYt?.channelTitle
     )
 
     Box(
@@ -488,6 +500,48 @@ fun PlayerScreen(
                     }
                 }
                 if (activeYt != null && showVideoCard) {
+                    val slotBreathTransition = rememberInfiniteTransition(label = "videoHaloBreath")
+                    val slotBreath by slotBreathTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                            repeatMode = AnimRepeatMode.Reverse
+                        ),
+                        label = "videoHaloValue"
+                    )
+                    val glowStrength = if (state.playing) slotBreath else 0.12f
+
+                    // Soft expanding ambient breathing halo behind the video frame
+                    Box(
+                        modifier = Modifier
+                            .zIndex(0f)
+                            .align(Alignment.Center)
+                            .padding(bottom = 110.dp)
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .graphicsLayer {
+                                val s = 1.015f + glowStrength * 0.045f
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        OnArt.fg.copy(alpha = 0.08f + glowStrength * 0.24f),
+                                        visuals.accent.copy(alpha = 0.06f + glowStrength * 0.18f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            .border(
+                                width = (1.5f + glowStrength * 2.5f).dp,
+                                color = OnArt.fg.copy(alpha = 0.10f + glowStrength * 0.36f),
+                                shape = RoundedCornerShape(26.dp)
+                            )
+                    )
+
                     Box(
                         modifier = Modifier
                             .zIndex(1f)
@@ -720,61 +774,92 @@ fun PlayerScreen(
                                                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
                                                 color = OnArt.dim,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        val (parsedArtist, _) = YouTubeApi.extractArtistAndTitle(activeYt.title, activeYt.channelTitle)
+                                                        onOpenArtistProfile(parsedArtist.ifBlank { activeYt.channelTitle })
+                                                    }
+                                                    .padding(vertical = 2.dp)
+                                                    .testTag("player_artist_link")
                                             )
                                         }
-                                        if (!isPureYt && track != null) {
-                                            StarBounceButton(
-                                                liked = track.id in state.liked,
-                                                onClick = { onToggleLike(track.id) },
-                                                onArt = true
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                        } else if (isPureYt) {
-                                            val isYtLiked = state.ytLiked.any { it.videoId == activeYt.videoId }
-                                            StarBounceButton(
-                                                liked = isYtLiked,
-                                                onClick = { onToggleYtLike(activeYt) },
-                                                onArt = true
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            if (state.isYouTubeConnected) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        // Unified single Liquid Glass capsule holding all title action buttons
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.30f))
+                                                .border(0.8.dp, OnArt.fg.copy(alpha = 0.24f), CircleShape)
+                                                .padding(horizontal = 2.dp)
+                                                .testTag("player_actions_capsule")
+                                        ) {
+                                            if (!isPureYt && track != null) {
+                                                StarBounceButton(
+                                                    liked = track.id in state.liked,
+                                                    onClick = { onToggleLike(track.id) },
+                                                    onArt = false
+                                                )
+                                            } else if (isPureYt) {
+                                                val isYtLiked = state.ytLiked.any { it.videoId == activeYt.videoId }
                                                 IconButton(
-                                                    onClick = { onAddYouTubeToPlaylist(activeYt) },
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(OnArt.fill)
-                                                        .testTag("player_yt_add_playlist_button")
+                                                    onClick = { onToggleYtLike(activeYt) },
+                                                    modifier = Modifier.testTag("favorite_toggle_button")
                                                 ) {
-                                                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = "Añadir a playlist de YouTube", tint = OnArt.fg)
+                                                    Icon(
+                                                        imageVector = if (isYtLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                        contentDescription = if (isYtLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                        tint = if (isYtLiked) OnArt.fg else OnArt.fg.copy(alpha = 0.88f),
+                                                        modifier = Modifier.size(21.dp)
+                                                    )
                                                 }
-                                                Spacer(modifier = Modifier.width(6.dp))
+                                                if (state.isYouTubeConnected) {
+                                                    CapsuleHairlineDivider()
+                                                    IconButton(
+                                                        onClick = { onAddYouTubeToPlaylist(activeYt) },
+                                                        modifier = Modifier.testTag("player_yt_add_playlist_button")
+                                                    ) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                                            contentDescription = "Añadir a playlist de YouTube",
+                                                            tint = OnArt.fg,
+                                                            modifier = Modifier.size(21.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                mode = PlayerMode.LYRICS
-                                                onLoadYouTubeTrackLyrics(activeYt, false)
-                                            },
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(OnArt.fill)
-                                                .testTag("player_yt_lyrics_button")
-                                        ) {
-                                            Icon(Icons.Rounded.Lyrics, contentDescription = "Ver letra en vivo", tint = OnArt.fg)
-                                        }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        IconButton(
-                                            onClick = {
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(OnArt.fill)
-                                        ) {
-                                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir en YouTube", tint = OnArt.fg)
+                                            CapsuleHairlineDivider()
+                                            IconButton(
+                                                onClick = {
+                                                    mode = PlayerMode.LYRICS
+                                                    onLoadYouTubeTrackLyrics(activeYt, false)
+                                                },
+                                                modifier = Modifier.testTag("player_yt_lyrics_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Lyrics,
+                                                    contentDescription = "Ver letra en vivo",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            CapsuleHairlineDivider()
+                                            IconButton(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
+                                                    }
+                                                },
+                                                modifier = Modifier.testTag("player_yt_open_external_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.AutoMirrored.Rounded.OpenInNew,
+                                                    contentDescription = "Abrir en YouTube",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 } else if (track != null) {
@@ -813,19 +898,40 @@ fun PlayerScreen(
                                                 }
                                             )
                                         }
-                                        StarBounceButton(
-                                            liked = track.id in state.liked,
-                                            onClick = { onToggleLike(track.id) },
-                                            onArt = true
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        IconButton(
-                                            onClick = { onOpenMenu(track.id) },
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(OnArt.fill)
+                                                .background(Color.Black.copy(alpha = 0.30f))
+                                                .border(0.8.dp, OnArt.fg.copy(alpha = 0.24f), CircleShape)
+                                                .padding(horizontal = 2.dp)
+                                                .testTag("player_local_actions_capsule")
                                         ) {
-                                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "Más opciones", tint = OnArt.fg)
+                                            val isLiked = track.id in state.liked
+                                            IconButton(
+                                                onClick = { onToggleLike(track.id) },
+                                                modifier = Modifier.testTag("favorite_toggle_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = if (isLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(21.dp)
+                                                )
+                                            }
+                                            CapsuleHairlineDivider()
+                                            IconButton(
+                                                onClick = { onOpenMenu(track.id) },
+                                                modifier = Modifier.testTag("player_local_more_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.MoreHoriz,
+                                                    contentDescription = "Más opciones",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(21.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -838,7 +944,8 @@ fun PlayerScreen(
                                     CompactTrackHeader(track, state, onBackToCover = { mode = PlayerMode.COVER }, onToggleLike, onOpenMenu)
                                     LyricsView(
                                         lyricsKey = track.id,
-                                        positionSec = state.position,
+                                        positionSecFloat = state.positionMs / 1000f,
+                                        isPlaying = state.playing,
                                         sampleTrackId = track.id,
                                         state = state,
                                         onSeek = onSeek,
@@ -858,7 +965,8 @@ fun PlayerScreen(
                                     )
                                     LyricsView(
                                         lyricsKey = "yt:${activeYt.videoId}",
-                                        positionSec = state.ytPosition,
+                                        positionSecFloat = state.ytPositionSec,
+                                        isPlaying = state.playing,
                                         sampleTrackId = null,
                                         state = state,
                                         onSeek = onSeek,
@@ -911,7 +1019,15 @@ fun PlayerScreen(
                                                         }
                                                         .padding(horizontal = 8.dp, vertical = 8.dp)
                                                 ) {
-                                                    RemoteCoverImage(url = qYt.thumbnailUrl, highResVideoId = qYt.videoId, size = 46.dp, radius = 8.dp, contentDescription = qYt.title)
+                                                    RemoteCoverImage(
+                                                        url = qYt.thumbnailUrl,
+                                                        highResVideoId = qYt.videoId,
+                                                        trackTitle = qYt.title,
+                                                        artistName = qYt.channelTitle,
+                                                        size = 46.dp,
+                                                        radius = 8.dp,
+                                                        contentDescription = qYt.title
+                                                    )
                                                     Spacer(modifier = Modifier.width(12.dp))
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(qYt.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium), color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1400,6 +1516,38 @@ fun PlayerScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = visuals.foreground)
+                    Text("Potencia de volumen", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
+                }
+                val currentBoost = state.getSettingString("calidad", "refuerzoVolumen")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        "off" to "Normal",
+                        "alto" to "+10 dB",
+                        "max" to "+18 dB",
+                        "ultra" to "+24 dB"
+                    ).forEach { (key, label) ->
+                        val active = currentBoost == key
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .background(if (active) visuals.accent else visuals.surfaceElevated)
+                                .clickable { onSetBoostLevel(key) }
+                                .testTag("player_boost_$key")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                                color = if (active) visuals.accentForeground else visuals.foreground
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = visuals.foreground)
                     Text("Temporizador de apagado", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
                 }
@@ -1475,6 +1623,8 @@ private fun CompactYouTubeHeader(
         RemoteCoverImage(
             url = yt.thumbnailUrl,
             highResVideoId = yt.videoId,
+            trackTitle = yt.title,
+            artistName = yt.channelTitle,
             size = 50.dp,
             radius = 10.dp,
             contentDescription = yt.title,
@@ -1507,7 +1657,8 @@ private fun CompactYouTubeHeader(
 @Composable
 private fun LyricsView(
     lyricsKey: String,
-    positionSec: Int,
+    positionSecFloat: Float,
+    isPlaying: Boolean,
     sampleTrackId: String?,
     state: EssntUiState,
     onSeek: (Int) -> Unit,
@@ -1521,6 +1672,27 @@ private fun LyricsView(
     }
     val listState = rememberLazyListState()
 
+    // Continuous rhythmic heartbeat pulse while music is playing
+    val infiniteTransition = rememberInfiniteTransition(label = "lyricHeartbeat")
+    val beatPulse by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.045f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+            repeatMode = AnimRepeatMode.Reverse
+        ),
+        label = "beatScale"
+    )
+    val dotGlow by infiniteTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+            repeatMode = AnimRepeatMode.Reverse
+        ),
+        label = "beatDotGlow"
+    )
+
     if (state.lyricsLoading && lyrics == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1533,42 +1705,109 @@ private fun LyricsView(
 
     val synced = lyrics?.synced
     if (synced != null && synced.isNotEmpty()) {
-        val activeIdx = synced.indexOfLast { it.at <= positionSec.toFloat() }
+        // Slight lookahead (+0.14s) keeps lyrics crisp & locked to the vocal beat
+        val activeIdx = synced.indexOfLast { it.at <= positionSecFloat + 0.14f }
         LaunchedEffect(activeIdx) {
             if (activeIdx >= 0) {
-                listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
+                listState.animateScrollToItem(
+                    index = (activeIdx - 2).coerceAtLeast(0)
+                )
             }
         }
         LazyColumn(
             state = listState,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize().padding(top = 12.dp)
         ) {
-            itemsIndexed(synced) { i, line ->
+            itemsIndexed(synced, key = { i, line -> "$lyricsKey-$i-${line.at}" }) { i, line ->
                 val isActive = i == activeIdx
+                val isPast = activeIdx >= 0 && i < activeIdx
+                val jumpOffset = remember { Animatable(0f) }
+
+                LaunchedEffect(isActive) {
+                    if (isActive) {
+                        jumpOffset.snapTo(14f)
+                        jumpOffset.animateTo(
+                            targetValue = -4f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            )
+                        )
+                    } else {
+                        jumpOffset.animateTo(0f, tween(220))
+                    }
+                }
+
+                val targetScale = when {
+                    isActive && isPlaying -> 1.055f * beatPulse
+                    isActive -> 1.04f
+                    else -> 0.96f
+                }
+                val lineScale by animateFloatAsState(
+                    targetValue = targetScale,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessLow
+                    ),
+                    label = "lyricBounceScale"
+                )
                 val alpha by animateFloatAsState(
-                    targetValue = if (isActive) 1f else 0.42f,
+                    targetValue = when {
+                        isActive -> 1f
+                        isPast -> 0.34f
+                        else -> 0.50f
+                    },
                     animationSpec = tween(260),
                     label = "lyricAlpha"
                 )
-                Text(
-                    text = line.text,
-                    fontSize = fontSize,
-                    lineHeight = fontSize * 1.24f,
-                    fontWeight = FontWeight.Bold,
-                    color = OnArt.fg.copy(alpha = alpha),
+                val startPad by animateDpAsState(
+                    targetValue = if (isActive) 10.dp else 0.dp,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "lyricIndent"
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = jumpOffset.value
+                            scaleX = lineScale
+                            scaleY = lineScale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                        }
                         .clickable { onSeek(line.at.toInt()) }
-                        .padding(vertical = 4.dp)
-                )
+                        .padding(start = startPad, top = 5.dp, bottom = 5.dp, end = 6.dp)
+                ) {
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 10.dp)
+                                .size(if (isPlaying) 9.dp else 7.dp)
+                                .clip(CircleShape)
+                                .background(OnArt.fg.copy(alpha = if (isPlaying) dotGlow else 0.85f))
+                        )
+                    }
+                    Text(
+                        text = line.text,
+                        fontSize = if (isActive) fontSize * 1.06f else fontSize,
+                        lineHeight = (if (isActive) fontSize * 1.06f else fontSize) * 1.24f,
+                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                        color = OnArt.fg.copy(alpha = alpha),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
             item {
                 Text(
-                    text = "Fuente: ${lyrics.source}",
+                    text = "Fuente: ${lyrics.source} · Sincronizada en vivo",
                     style = MaterialTheme.typography.bodySmall,
                     color = OnArt.dim,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 36.dp)
+                    modifier = Modifier.padding(top = 14.dp, bottom = 44.dp)
                 )
             }
         }
@@ -1666,5 +1905,16 @@ private fun MediaViewDoubleCapsule(
         }
     }
 }
+
+@Composable
+private fun CapsuleHairlineDivider() {
+    Box(
+        modifier = Modifier
+            .width(0.8.dp)
+            .height(20.dp)
+            .background(OnArt.fg.copy(alpha = 0.16f))
+    )
+}
+
 
 

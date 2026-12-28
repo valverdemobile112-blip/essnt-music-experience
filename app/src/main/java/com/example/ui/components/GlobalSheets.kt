@@ -124,6 +124,7 @@ fun GlobalSheetsHost(
     onOpenYouTubeAuthBubble: () -> Unit,
     onGetYouTubeOAuthUrl: () -> String,
     onConnectYouTubeWithInput: (String) -> Unit,
+    onConnectYouTubeWithAccessToken: (String) -> Unit = onConnectYouTubeWithInput,
     onSyncYouTube: () -> Unit = {},
     onDisconnectYouTube: () -> Unit,
     onCloseYouTubePlaylistPicker: () -> Unit,
@@ -1019,7 +1020,7 @@ fun GlobalSheetsHost(
                     val token = authResult.accessToken
                     if (!token.isNullOrBlank()) {
                         nativeAuthError = null
-                        onConnectYouTubeWithInput(token)
+                        onConnectYouTubeWithAccessToken(token)
                     } else {
                         nativeAuthError = "Google no devolvió un token de acceso para YouTube."
                     }
@@ -1059,7 +1060,7 @@ fun GlobalSheetsHost(
                         nativeAuthBusy = false
                         val token = authResult.accessToken
                         if (!token.isNullOrBlank()) {
-                            onConnectYouTubeWithInput(token)
+                            onConnectYouTubeWithAccessToken(token)
                         } else {
                             nativeAuthError = "No se obtuvo acceso a YouTube."
                         }
@@ -1120,7 +1121,21 @@ fun GlobalSheetsHost(
                         }
                     }
                     state.ytAccountError?.let { err ->
-                        Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
+                            Text(
+                                text = "Copiar detalle del error",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = visuals.accent,
+                                modifier = Modifier
+                                    .clickable {
+                                        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("ESSNT YouTube Error", err))
+                                        onToast("Detalle copiado")
+                                    }
+                                    .padding(vertical = 4.dp)
+                            )
+                        }
                     }
                     nativeAuthError?.let { err ->
                         Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)

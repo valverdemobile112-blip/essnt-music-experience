@@ -57,6 +57,9 @@ object YouTubeAccountApi {
     private const val AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
     private const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
     private const val YT_API_BASE = "https://www.googleapis.com/youtube/v3"
+    private const val YT_API_BASE_ALT = "https://youtube.googleapis.com/youtube/v3"
+    private const val ANDROID_PACKAGE = "com.aistudio.essntmusic.xqkwmr"
+    private const val ANDROID_CERT_SHA1 = "3dfbb682f8a1d492876c3fd08622b4224033b473"
 
     @Volatile
     private var pendingCodeVerifier: String? = null
@@ -371,16 +374,18 @@ object YouTubeAccountApi {
 
         val friendly = when {
             code == 401 || reason.equals("authError", true) || rawMsg.contains("invalid authentication", true) ->
-                "La sesión de YouTube expiró. Toca Sincronizar o Reconectar para renovarla."
+                "La sesión de YouTube expiró (HTTP 401). Toca Reconectar con Google para renovarla."
             reason.equals("accessNotConfigured", true) || rawMsg.contains("has not been used in project", true) || rawMsg.contains("is disabled", true) ->
-                "YouTube Data API v3 no está activa en Google Cloud (proyecto 909743592597). Actívala y vuelve a intentar."
+                "La música funciona mediante el buscador web, pero para sincronizar tus playlists privadas debes habilitar \"YouTube Data API v3\" en Google Cloud (proyecto 909743592597)."
             reason.equals("insufficientPermissions", true) || reason.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true) || rawMsg.contains("insufficient authentication scopes", true) ->
-                "Faltan permisos de YouTube. Toca Reconectar y acepta el acceso a YouTube."
+                "Faltan permisos de YouTube (403 scope). Toca Reconectar con Google y acepta el permiso de YouTube."
             reason.equals("quotaExceeded", true) || reason.equals("dailyLimitExceeded", true) ->
                 "Se agotó la cuota diaria de YouTube Data API v3. Intenta más tarde."
             reason.equals("channelNotFound", true) ->
-                "Esta cuenta de Google aún no tiene un canal de YouTube."
-            rawMsg.isNotBlank() -> "YouTube ($code): $rawMsg"
+                "Esta cuenta de Google aún no tiene un canal de YouTube creado."
+            reason.equals("playlistNotFound", true) ->
+                "No se encontró esta playlist (puede ser privada o no existir en este canal)."
+            rawMsg.isNotBlank() -> "YouTube ($code${if (reason.isNotBlank()) " · $reason" else ""}): $rawMsg"
             else -> "Error HTTP $code de YouTube Data API."
         }
         return YouTubeApiException(httpCode = code, reason = reason, message = friendly)
@@ -400,12 +405,26 @@ object YouTubeAccountApi {
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private fun httpGetAuth(urlString: String, accessToken: String): Pair<Int, String> {
+        return try {
+            executeGetAuth(urlString, accessToken)
+        } catch (primaryErr: Exception) {
+            if (urlString.startsWith(YT_API_BASE)) {
+                executeGetAuth(urlString.replaceFirst(YT_API_BASE, YT_API_BASE_ALT), accessToken)
+            } else {
+                throw primaryErr
+            }
+        }
+    }
+
+    private fun executeGetAuth(urlString: String, accessToken: String): Pair<Int, String> {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 10000
             readTimeout = 12000
             setRequestProperty("Authorization", "Bearer ${accessToken.trim()}")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("X-Android-Package", ANDROID_PACKAGE)
+            setRequestProperty("X-Android-Cert", ANDROID_CERT_SHA1)
         }
         return try {
             val code = conn.responseCode
@@ -436,6 +455,18 @@ object YouTubeAccountApi {
     }
 
     private fun httpPostJsonAuth(urlString: String, accessToken: String, jsonBody: String): Pair<Int, String> {
+        return try {
+            executePostJsonAuth(urlString, accessToken, jsonBody)
+        } catch (primaryErr: Exception) {
+            if (urlString.startsWith(YT_API_BASE)) {
+                executePostJsonAuth(urlString.replaceFirst(YT_API_BASE, YT_API_BASE_ALT), accessToken, jsonBody)
+            } else {
+                throw primaryErr
+            }
+        }
+    }
+
+    private fun executePostJsonAuth(urlString: String, accessToken: String, jsonBody: String): Pair<Int, String> {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -444,6 +475,8 @@ object YouTubeAccountApi {
             setRequestProperty("Authorization", "Bearer ${accessToken.trim()}")
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
+            setRequestProperty("X-Android-Package", ANDROID_PACKAGE)
+            setRequestProperty("X-Android-Cert", ANDROID_CERT_SHA1)
         }
         return try {
             conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
