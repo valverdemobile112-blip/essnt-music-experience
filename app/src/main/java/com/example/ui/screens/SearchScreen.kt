@@ -64,6 +64,7 @@ import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.PlaylistTile
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
+import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.TrackRow
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
@@ -85,7 +86,11 @@ fun SearchScreen(
     onOpenTrackMenu: (String) -> Unit,
     onSearchYouTube: (String) -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onPlayNextLocal: (String) -> Unit = {},
+    onOpenTrackPicker: (String) -> Unit = {},
     onFetchLyricsByQuery: (String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit
 ) {
@@ -322,23 +327,29 @@ fun SearchScreen(
                         }
                         ytUnique.isNotEmpty() -> {
                             itemsIndexed(ytUnique, key = { _, y -> "search-yt-${y.videoId}" }) { idx, yt ->
-                                YouTubeTrackRow(
-                                    track = yt,
-                                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                                    onClick = {
-                                        keyboard?.hide()
-                                        onAddHistory(query)
-                                        onPlayYouTubeQueue(ytUnique, idx, "Búsqueda · ${query.trim()}")
-                                    },
-                                    onLyrics = {
-                                        val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                                        onFetchLyricsForYouTube(title, artist)
-                                    },
-                                    onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                                    onOpenExternal = {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                                    }
-                                )
+                                SwipeTrackRow(
+                                    state = state,
+                                    onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                                    onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                                ) {
+                                    YouTubeTrackRow(
+                                        track = yt,
+                                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                                        onClick = {
+                                            keyboard?.hide()
+                                            onAddHistory(query)
+                                            onPlayYouTubeQueue(ytUnique, idx, "Búsqueda · ${query.trim()}")
+                                        },
+                                        onLyrics = {
+                                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                            onFetchLyricsForYouTube(title, artist)
+                                        },
+                                        onMore = { onOpenYouTubeTrackMenu(yt) },
+                                        onOpenExternal = {
+                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -357,16 +368,22 @@ fun SearchScreen(
                 if ((tab == "Todo" || tab == "Local") && localResults.tracks.isNotEmpty()) {
                     item { SectionTitle(title = "Música local") }
                     itemsIndexed(localResults.tracks.take(10), key = { _, t -> "local-s-${t.id}" }) { i, track ->
-                        TrackRow(
-                            track = track,
-                            isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
-                            onClick = {
-                                keyboard?.hide()
-                                onAddHistory(query)
-                                onPlayTracks(localResults.tracks.map { it.id }, i, "Búsqueda local")
-                            },
-                            onMore = { onOpenTrackMenu(track.id) }
-                        )
+                        SwipeTrackRow(
+                            state = state,
+                            onSwipePlayNext = { onPlayNextLocal(track.id) },
+                            onSwipeAddToPlaylist = { onOpenTrackPicker(track.id) }
+                        ) {
+                            TrackRow(
+                                track = track,
+                                isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
+                                onClick = {
+                                    keyboard?.hide()
+                                    onAddHistory(query)
+                                    onPlayTracks(localResults.tracks.map { it.id }, i, "Búsqueda local")
+                                },
+                                onMore = { onOpenTrackMenu(track.id) }
+                            )
+                        }
                     }
                 }
                 if ((tab == "Todo" || tab == "Playlists") && localResults.playlists.isNotEmpty()) {
@@ -455,20 +472,26 @@ fun SearchScreen(
             if (state.homeCharts.isNotEmpty()) {
                 item { SectionTitle(title = "Tendencias en YouTube") }
                 itemsIndexed(state.homeCharts.take(6), key = { _, t -> "strend-${t.videoId}" }) { i, yt ->
-                    YouTubeTrackRow(
-                        track = yt,
-                        rank = i + 1,
-                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                        onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias · YouTube") },
-                        onLyrics = {
-                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                            onFetchLyricsForYouTube(title, artist)
-                        },
-                        onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                        onOpenExternal = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                        }
-                    )
+                    SwipeTrackRow(
+                        state = state,
+                        onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                        onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                    ) {
+                        YouTubeTrackRow(
+                            track = yt,
+                            rank = i + 1,
+                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                            onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias · YouTube") },
+                            onLyrics = {
+                                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                onFetchLyricsForYouTube(title, artist)
+                            },
+                            onMore = { onOpenYouTubeTrackMenu(yt) },
+                            onOpenExternal = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                            }
+                        )
+                    }
                 }
             }
         }

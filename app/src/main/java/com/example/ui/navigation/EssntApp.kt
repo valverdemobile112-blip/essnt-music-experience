@@ -90,6 +90,7 @@ import com.example.ui.screens.AlbumScreen
 import com.example.ui.screens.ArtistProfileScreen
 import com.example.ui.screens.ArtistScreen
 import com.example.ui.screens.BackupScreen
+import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FlowSessionsScreen
@@ -143,6 +144,7 @@ sealed class Route {
     data object SmartLibrary : Route()
     data object Stats : Route()
     data object Backup : Route()
+    data object MyDashboard : Route()
     data class Album(val id: String) : Route()
     data class Playlist(val id: String) : Route()
     data class Artist(val id: String) : Route()
@@ -213,6 +215,9 @@ fun EssntApp(
         else -> 1.0f
     }
     val keepBgAlive = state.getSettingBool("reproduccion", "segundoPlano")
+    val ultraAudioEnabled = state.getSettingBool("calidad", "ultraDsp") ||
+        state.getSettingString("calidad", "wifi") == "ultra" ||
+        state.getSettingString("calidad", "refuerzoVolumen") == "ultra"
 
     fun push(route: Route) {
         if (route is Route.Player) {
@@ -237,7 +242,7 @@ fun EssntApp(
         currentRoute !is Route.PlaylistEdit && currentRoute !is Route.SettingsIndex &&
         currentRoute !is Route.SettingsSection && currentRoute !is Route.SettingsChoice &&
         currentRoute !is Route.Updater && currentRoute !is Route.Modules &&
-        currentRoute !is Route.Backup
+        currentRoute !is Route.Backup && currentRoute !is Route.MyDashboard
 
     // Generous content clearance so scrolling items never hide under floating bars
     val listBottomPadding = when {
@@ -277,6 +282,7 @@ fun EssntApp(
                 volumeBoostFactor = boostFactor,
                 playbackSpeed = state.playbackSpeed,
                 keepAliveInBackground = keepBgAlive,
+                ultraAudioMode = ultraAudioEnabled,
                 seekSerial = state.ytSeekSerial,
                 seekTargetSec = state.ytSeekTargetSec,
                 externalReloadSignal = ytReloadSignal,
@@ -354,7 +360,11 @@ fun EssntApp(
                                 onRetryHomeCharts = { store.loadHomeCharts(force = true) },
                                 onOpenTrackMenu = { store.openTrackMenu(it) },
                                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
+                                onPlayNextLocal = { tid -> store.playNext(tid) },
+                                onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
                                 onOpenArtistProfile = { name ->
                                     store.loadArtistProfile(name)
                                     push(Route.ArtistProfile(name))
@@ -371,7 +381,9 @@ fun EssntApp(
                                     showPlayer = true
                                 },
                                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                                 onRetryHomeCharts = { store.loadHomeCharts(force = true) }
                             )
                             MainTab.RADIO -> RadioScreen(
@@ -408,13 +420,16 @@ fun EssntApp(
                                     showPlayer = true
                                 },
                                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                                 onOpenDownloads = { push(Route.Downloads) },
                                 onOpenLocalMusic = { push(Route.LocalMusic) },
                                 onCreatePlaylist = { push(Route.PlaylistEdit()) },
                                 onOpenFlow = { push(Route.Flow) },
                                 onOpenSmartLibrary = { push(Route.SmartLibrary) },
-                                onOpenStats = { push(Route.Stats) }
+                                onOpenStats = { push(Route.Stats) },
+                                onOpenDashboard = { push(Route.MyDashboard) }
                             )
                             MainTab.SEARCH -> SearchScreen(
                                 state = state,
@@ -433,7 +448,11 @@ fun EssntApp(
                                     store.playYouTubeQueue(list, i, src)
                                     showPlayer = true
                                 },
+                                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
+                                onPlayNextLocal = { tid -> store.playNext(tid) },
+                                onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
                                 onFetchLyricsByQuery = { store.fetchAndShowLiveLyricsByQuery(it) },
                                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) }
                             )
@@ -476,7 +495,9 @@ fun EssntApp(
                 },
                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
                 onShufflePlay = { ids, src -> store.shufflePlay(ids, src) },
-                onOpenTrackMenu = { store.openTrackMenu(it) }
+                onOpenTrackMenu = { store.openTrackMenu(it) },
+                onPlayNextLocal = { tid -> store.playNext(tid) },
+                onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) }
             )
             is Route.Playlist -> PlaylistScreen(
                 playlistId = r.id,
@@ -496,7 +517,18 @@ fun EssntApp(
                 },
                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
                 onShufflePlay = { ids, src -> store.shufflePlay(ids, src) },
-                onOpenTrackMenu = { store.openTrackMenu(it) }
+                onOpenTrackMenu = { store.openTrackMenu(it) },
+                onPlayYouTubeQueue = { list, i, src ->
+                    store.playYouTubeQueue(list, i, src)
+                    showPlayer = true
+                },
+                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubeTrackMenu = { yt, ctxPid -> store.openYouTubeTrackMenu(yt, ctxPid) },
+                onPlayNextLocal = { tid -> store.playNext(tid) },
+                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
+                onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
+                onRemoveLocalFromPlaylist = { pid, tid -> store.removeFromPlaylist(pid, tid) },
+                onRemoveYouTubeFromPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) }
             )
             is Route.Artist -> ArtistScreen(
                 artistId = r.id,
@@ -523,7 +555,9 @@ fun EssntApp(
                     store.playArtistAlbum(album) { showPlayer = true }
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
-                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
+                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
+                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) }
             )
             is Route.Genre -> GenreScreen(
                 genreId = r.id,
@@ -536,6 +570,8 @@ fun EssntApp(
                     showPlayer = true
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
+                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
             )
             is Route.YouTubePlaylist -> YouTubePlaylistScreen(
@@ -550,6 +586,8 @@ fun EssntApp(
                     showPlayer = true
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
+                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
             )
             is Route.PlaylistEdit -> PlaylistEditScreen(
@@ -563,6 +601,7 @@ fun EssntApp(
                     store.showToast(if (id != null) "Lista actualizada" else "Lista creada")
                 },
                 onRemoveTrack = { pid, tid -> store.removeFromPlaylist(pid, tid) },
+                onRemoveYtTrack = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
                 onDelete = { store.deletePlaylist(it) }
             )
             is Route.History -> HistoryScreen(
@@ -581,7 +620,11 @@ fun EssntApp(
                     showPlayer = true
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
+                onPlayNextLocal = { tid -> store.playNext(tid) },
+                onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
                 onOpenTrackMenu = { store.openTrackMenu(it) }
             )
             is Route.Downloads -> DownloadsScreen(
@@ -604,7 +647,8 @@ fun EssntApp(
                 onOpenSection = { push(Route.SettingsSection(it)) },
                 onOpenUpdater = { push(Route.Updater) },
                 onOpenModules = { push(Route.Modules) },
-                onOpenBackup = { push(Route.Backup) }
+                onOpenBackup = { push(Route.Backup) },
+                onOpenDashboard = { push(Route.MyDashboard) }
             )
             is Route.SettingsSection -> SettingsSectionScreen(
                 sectionId = r.sectionId,
@@ -619,6 +663,7 @@ fun EssntApp(
                         "local_music" -> push(Route.LocalMusic)
                         "avatar" -> showAvatarEditor = true
                         "onboarding" -> store.reopenOnboarding()
+                        "dashboard" -> push(Route.MyDashboard)
                     }
                 },
                 onAction = { actionId ->
@@ -685,6 +730,16 @@ fun EssntApp(
                 onExportJson = { store.exportBackupJson() },
                 onRestoreJson = { store.restoreBackupJson(it) }
             )
+            is Route.MyDashboard -> DashboardScreen(
+                state = state,
+                bottomPadding = listBottomPadding,
+                onBack = { pop() },
+                onAddAndConnectApi = { provider, name, key, secret, url ->
+                    store.addAndConnectDashboardApi(provider, name, key, secret, url)
+                },
+                onTestApi = { store.testDashboardApi(it) },
+                onRemoveApi = { store.removeDashboardApi(it) }
+            )
             }
         }
 
@@ -745,6 +800,7 @@ fun EssntApp(
                 onSetSpeed = { store.setPlaybackSpeed(it) },
                 onSetSleep = { store.setSleep(it) },
                 onOpenMenu = { store.openTrackMenu(it) },
+                onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                 onOpenArtist = { showPlayer = false; push(Route.Artist(it)) },
                 onOpenArtistProfile = { name ->
                     showPlayer = false
@@ -752,6 +808,16 @@ fun EssntApp(
                     push(Route.ArtistProfile(name))
                 },
                 onSetBoostLevel = { store.setSetting("calidad", "refuerzoVolumen", it) },
+                onSetQualityTier = { tier ->
+                    store.setSetting("calidad", "wifi", tier)
+                    store.showToast(if (tier == "ultra") "Calidad ULTRA Hi-Res activada" else "Calidad cambiada")
+                },
+                onToggleUltraDsp = { enabled ->
+                    store.setSetting("calidad", "ultraDsp", enabled)
+                    store.showToast(if (enabled) "Motor ULTRA Hi-Res activado" else "Motor ULTRA desactivado")
+                },
+                onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
+                onRemoveFromYtQueue = { idx -> store.removeFromYtQueue(idx) },
                 onOpenAlbum = { showPlayer = false; push(Route.Album(it)) },
                 onOpenQualitySettings = { showPlayer = false; push(Route.SettingsSection("calidad")) },
                 onLoadLyrics = { store.loadLyricsFor(it) },
@@ -833,6 +899,7 @@ fun EssntApp(
         GlobalSheetsHost(
             state = state,
             onCloseMenu = { store.openTrackMenu(null) },
+            onCloseYouTubeTrackMenu = { store.openYouTubeTrackMenu(null) },
             onClosePicker = { store.openPlaylistPicker(null) },
             onCloseAccountSwitcher = { store.setAccountSwitcherVisible(false) },
             onCloseProfileSheet = { store.setProfileSheetVisible(false) },
@@ -840,17 +907,37 @@ fun EssntApp(
             onOpenAccountSwitcher = { store.setAccountSwitcherVisible(true) },
             onOpenIntegrationsSheet = { store.setIntegrationsSheetVisible(true) },
             onOpenLocalMusic = { push(Route.LocalMusic) },
+            onOpenDashboard = { push(Route.MyDashboard) },
             onToggleLike = { store.toggleLike(it) },
+            onToggleYtLike = { store.toggleYtLike(it) },
             onDislike = { if (state.currentTrackId == it) store.next() },
             onOpenPicker = { store.openPlaylistPicker(it) },
             onStartRadio = { store.startRadio(it) },
             onPlayNext = { store.playNext(it) },
             onAddToQueue = { store.addToQueue(it) },
+            onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
+            onAddYouTubeToQueue = { yt -> store.addYouTubeToQueue(yt) },
             onOpenAlbum = { push(Route.Album(it)) },
             onOpenArtist = { push(Route.Artist(it)) },
+            onOpenYouTubeAlbum = { yt ->
+                store.openYouTubeTrackAlbum(yt) { showPlayer = true }
+            },
+            onOpenArtistProfile = { name ->
+                showPlayer = false
+                store.loadArtistProfile(name)
+                push(Route.ArtistProfile(name))
+            },
+            onFetchLyricsForLocal = { tr -> store.fetchAndShowLiveLyrics(tr.title, Catalog.artistNames(tr)) },
+            onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
             onSetSleep = { store.setSleep(it) },
             onAddToPlaylist = { pid, tid -> store.addToPlaylist(pid, tid) },
             onCreatePlaylistWithTrack = { tid -> push(Route.PlaylistEdit(addTrackId = tid)) },
+            onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+            onAddYouTubeToLocalPlaylist = { pid, yt -> store.addYouTubeToLocalPlaylist(pid, yt) },
+            onRemoveYouTubeFromLocalPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
+            onCreatePlaylistWithYouTubeTrack = { title, yt ->
+                store.createLocalPlaylistWithYouTubeTrack(title, yt = yt)
+            },
             onSwitchAccount = { store.switchAccount(it) },
             onAddAccount = { push(Route.Login) },
             onOpenAvatarEditor = { showAvatarEditor = true },
@@ -865,6 +952,7 @@ fun EssntApp(
             onGetYouTubeOAuthUrl = { store.startYouTubeOAuthUrl() },
             onConnectYouTubeWithInput = { store.connectYouTubeWithTokenOrCode(it) },
             onConnectYouTubeWithAccessToken = { store.connectYouTubeWithAccessToken(it) },
+            onSyncYouTubeHandle = { store.syncYouTubePublicHandle(it) },
             onSyncYouTube = { store.syncYouTubeAccount(showFeedback = true) },
             onDisconnectYouTube = { store.disconnectYouTubeAccount() },
             onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },

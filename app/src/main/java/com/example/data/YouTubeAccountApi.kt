@@ -58,8 +58,8 @@ object YouTubeAccountApi {
     private const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
     private const val YT_API_BASE = "https://www.googleapis.com/youtube/v3"
     private const val YT_API_BASE_ALT = "https://youtube.googleapis.com/youtube/v3"
-    private const val ANDROID_PACKAGE = "com.aistudio.essntmusic.xqkwmr"
-    private const val ANDROID_CERT_SHA1 = "3dfbb682f8a1d492876c3fd08622b4224033b473"
+    private const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
     @Volatile
     private var pendingCodeVerifier: String? = null
@@ -376,9 +376,9 @@ object YouTubeAccountApi {
             code == 401 || reason.equals("authError", true) || rawMsg.contains("invalid authentication", true) ->
                 "La sesión de YouTube expiró (HTTP 401). Toca Reconectar con Google para renovarla."
             reason.equals("accessNotConfigured", true) || rawMsg.contains("has not been used in project", true) || rawMsg.contains("is disabled", true) ->
-                "La música funciona mediante el buscador web, pero para sincronizar tus playlists privadas debes habilitar \"YouTube Data API v3\" en Google Cloud (proyecto 909743592597)."
+                "Falta activar \"YouTube Data API v3\" en Google Cloud (proyecto 909743592597) para sincronizar playlists privadas. Puedes importar tus playlists públicas con tu @usuario abajo."
             reason.equals("insufficientPermissions", true) || reason.equals("ACCESS_TOKEN_SCOPE_INSUFFICIENT", true) || rawMsg.contains("insufficient authentication scopes", true) ->
-                "Faltan permisos de YouTube (403 scope). Toca Reconectar con Google y acepta el permiso de YouTube."
+                "Faltan permisos de YouTube (403 scope). Toca Reconectar con Google y marca la casilla de permiso de YouTube."
             reason.equals("quotaExceeded", true) || reason.equals("dailyLimitExceeded", true) ->
                 "Se agotó la cuota diaria de YouTube Data API v3. Intenta más tarde."
             reason.equals("channelNotFound", true) ->
@@ -389,6 +389,228 @@ object YouTubeAccountApi {
             else -> "Error HTTP $code de YouTube Data API."
         }
         return YouTubeApiException(httpCode = code, reason = reason, message = friendly)
+    }
+
+    suspend fun verifyHasYouTubeScope(accessToken: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("https://oauth2.googleapis.com/tokeninfo?access_token=${enc(accessToken.trim())}").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@runCatching true
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val scope = JSONObject(body).optString("scope", "")
+                scope.contains("youtube", ignoreCase = true)
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(true)
+    }
+
+    /**
+     * Keyless fallback: fetches public channel info & public playlists directly from a YouTube
+     * @handle or channel URL without needing Google Cloud YouTube Data API v3 enabled.
+     */
+    suspend fun fetchPublicChannelAndPlaylists(handleOrUrl: String): Result<Pair<YouTubeAccountProfile, List<YouTubePlaylist>>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = handleOrUrl.trim()
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                    .removePrefix("www.youtube.com/")
+                    .removePrefix("youtube.com/")
+                    .removePrefix("m.youtube.com/")
+                    .trim('/')
+                if (raw.isBlank()) throw IllegalArgumentException("Escribe tu @usuario de YouTube (ejemplo: @miusuario).")
+                val normalizedPath = when {
+                    raw.startsWith("@") -> raw.substringBefore('/')
+                    raw.startsWith("channel/") -> raw.split('/').take(2).joinToString("/")
+                    raw.startsWith("c/") -> raw.split('/').take(2).joinToString("/")
+                    else -> "@$raw"
+                }
+                val html = httpGetWeb("https://www.youtube.com/$normalizedPath/playlists")
+                    ?: httpGetWeb("https://www.youtube.com/$normalizedPath")
+                    ?: throw IllegalStateException("No se pudo conectar con YouTube para buscar $normalizedPath.")
+                val jsonText = extractYtInitialDataString(html)
+                    ?: throw IllegalStateException("No se encontró el canal público \"$normalizedPath\" en YouTube.")
+                val root = JSONObject(jsonText)
+                val meta = root.optJSONObject("metadata")?.optJSONObject("channelMetadataRenderer")
+                val channelId = meta?.optString("externalId").orEmpty().ifBlank { normalizedPath }
+                val title = meta?.optString("title").orEmpty().ifBlank { normalizedPath }
+                val avatarUrl = meta?.optJSONObject("avatar")
+                    ?.optJSONArray("thumbnails")
+                    ?.let { arr ->
+                        if (arr.length() > 0) arr.optJSONObject(arr.length() - 1)?.optString("url") else null
+                    }
+                    ?.let { if (it.startsWith("//")) "https:$it" else it }
+                val handle = normalizedPath.takeIf { it.startsWith("@") } ?: "@$title"
+
+                val playlists = mutableListOf<YouTubePlaylist>()
+                collectPublicPlaylists(root, playlists)
+                val profile = YouTubeAccountProfile(
+                    channelId = channelId,
+                    title = title,
+                    handle = handle,
+                    avatarUrl = avatarUrl,
+                    likesPlaylistId = null
+                )
+                profile to playlists.distinctBy { it.id }
+            }
+        }
+
+    /**
+     * Keyless fallback: fetches videos from any public YouTube playlist (`playlist?list=...`).
+     */
+    suspend fun fetchPublicPlaylistItems(playlistId: String): Result<List<YouTubeTrack>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val html = httpGetWeb("https://www.youtube.com/playlist?list=${enc(playlistId)}")
+                    ?: throw IllegalStateException("No se pudo abrir la playlist en YouTube.")
+                val jsonText = extractYtInitialDataString(html)
+                    ?: throw IllegalStateException("La playlist es privada o no está disponible públicamente.")
+                val root = JSONObject(jsonText)
+                val tracks = mutableListOf<YouTubeTrack>()
+                collectPlaylistVideoRenderers(root, tracks)
+                tracks.distinctBy { it.videoId }
+            }
+        }
+
+    private fun collectPublicPlaylists(node: Any?, out: MutableList<YouTubePlaylist>) {
+        when (node) {
+            is JSONObject -> {
+                val lockup = node.optJSONObject("lockupViewModel")
+                if (lockup != null) {
+                    val contentType = lockup.optString("contentType", "")
+                    val plId = lockup.optString("contentId", "")
+                    if (plId.isNotBlank() && (contentType.contains("PLAYLIST", true) || plId.startsWith("PL") || plId.startsWith("OL"))) {
+                        val title = lockup.optJSONObject("metadata")
+                            ?.optJSONObject("lockupMetadataViewModel")
+                            ?.optJSONObject("title")
+                            ?.optString("content")
+                            .orEmpty()
+                        val thumb = lockup.optJSONObject("contentImage")
+                            ?.optJSONObject("collectionThumbnailViewModel")
+                            ?.optJSONObject("primaryThumbnail")
+                            ?.optJSONObject("thumbnailViewModel")
+                            ?.optJSONObject("image")
+                            ?.optJSONArray("sources")
+                            ?.let { s -> if (s.length() > 0) s.optJSONObject(s.length() - 1)?.optString("url") else null }
+                            ?.let { if (it.startsWith("//")) "https:$it" else it }
+                        if (title.isNotBlank()) {
+                            out.add(YouTubePlaylist(id = plId, title = title, description = "Playlist pública de YouTube", itemCount = 0, thumbnailUrl = thumb))
+                        }
+                    }
+                }
+                val grid = node.optJSONObject("gridPlaylistRenderer") ?: node.optJSONObject("playlistRenderer")
+                if (grid != null) {
+                    val plId = grid.optString("playlistId", "")
+                    val title = grid.optJSONObject("title")?.optString("simpleText")
+                        ?: grid.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
+                        ?: ""
+                    val count = grid.optString("videoCount", "").toIntOrNull()
+                        ?: grid.optJSONObject("videoCountText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")?.filter(Char::isDigit)?.toIntOrNull()
+                        ?: 0
+                    val thumbs = grid.optJSONArray("thumbnails")?.optJSONObject(0)?.optJSONArray("thumbnails")
+                        ?: grid.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                    val thumb = thumbs?.let { arr -> if (arr.length() > 0) arr.optJSONObject(arr.length() - 1)?.optString("url") else null }
+                        ?.let { if (it.startsWith("//")) "https:$it" else it }
+                    if (plId.isNotBlank() && title.isNotBlank()) {
+                        out.add(YouTubePlaylist(id = plId, title = title, description = "Playlist pública de YouTube", itemCount = count, thumbnailUrl = thumb))
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectPublicPlaylists(node.opt(keys.next()), out)
+                }
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectPublicPlaylists(node.opt(i), out)
+                }
+            }
+        }
+    }
+
+    private fun collectPlaylistVideoRenderers(node: Any?, out: MutableList<YouTubeTrack>) {
+        when (node) {
+            is JSONObject -> {
+                val v = node.optJSONObject("playlistVideoRenderer")
+                if (v != null) {
+                    val videoId = v.optString("videoId", "")
+                    val title = v.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
+                        ?: v.optJSONObject("title")?.optString("simpleText").orEmpty()
+                    val channel = v.optJSONObject("shortBylineText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
+                        ?: "YouTube"
+                    if (videoId.isNotBlank() && title.isNotBlank()) {
+                        out.add(
+                            YouTubeTrack(
+                                videoId = videoId,
+                                title = title,
+                                channelTitle = channel,
+                                thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                                url = "https://www.youtube.com/watch?v=$videoId"
+                            )
+                        )
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectPlaylistVideoRenderers(node.opt(keys.next()), out)
+                }
+            }
+            is org.json.JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectPlaylistVideoRenderers(node.opt(i), out)
+                }
+            }
+        }
+    }
+
+    private fun extractYtInitialDataString(html: String): String? {
+        val marker = "var ytInitialData = "
+        val startIdx = html.indexOf(marker).let {
+            if (it >= 0) it + marker.length
+            else {
+                val alt = "window[\"ytInitialData\"] = "
+                val altIdx = html.indexOf(alt)
+                if (altIdx >= 0) altIdx + alt.length else return null
+            }
+        }
+        val endIdx = html.indexOf(";</script>", startIdx).takeIf { it > startIdx }
+            ?: html.indexOf(";\n", startIdx).takeIf { it > startIdx }
+            ?: return null
+        return html.substring(startIdx, endIdx).trim()
+    }
+
+    private fun httpGetWeb(urlString: String): String? {
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 8000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", DESKTOP_UA)
+            setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+        }
+        return try {
+            if (conn.responseCode !in 200..299) return null
+            val maxChars = 1_800_000
+            conn.inputStream.bufferedReader().use { reader ->
+                val sb = StringBuilder(64 * 1024)
+                val buf = CharArray(8192)
+                while (sb.length < maxChars) {
+                    val read = reader.read(buf)
+                    if (read <= 0) break
+                    sb.append(buf, 0, minOf(read, maxChars - sb.length))
+                }
+                sb.toString()
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun generateCodeVerifier(): String {
@@ -423,8 +645,6 @@ object YouTubeAccountApi {
             readTimeout = 12000
             setRequestProperty("Authorization", "Bearer ${accessToken.trim()}")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Android-Package", ANDROID_PACKAGE)
-            setRequestProperty("X-Android-Cert", ANDROID_CERT_SHA1)
         }
         return try {
             val code = conn.responseCode
@@ -475,8 +695,6 @@ object YouTubeAccountApi {
             setRequestProperty("Authorization", "Bearer ${accessToken.trim()}")
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Android-Package", ANDROID_PACKAGE)
-            setRequestProperty("X-Android-Cert", ANDROID_CERT_SHA1)
         }
         return try {
             conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }

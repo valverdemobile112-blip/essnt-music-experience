@@ -26,8 +26,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.data.MusicMetadataApi
-import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -186,15 +186,13 @@ class EssntPlaybackService : Service() {
         }
     }
 
-    private fun downloadBestArtwork(title: String, artist: String, videoId: String?, artUrl: String?): Bitmap? {
-        val officialCoverUrl = if (!videoId.isNullOrBlank() && title.isNotBlank() && title != "ESSNT MUSIC") {
-            runCatching {
-                runBlocking { MusicMetadataApi.resolveTrackCoverUrl(title, artist) }
-            }.getOrNull()
-        } else null
-
+    private fun downloadBestArtwork(
+        @Suppress("UNUSED_PARAMETER") title: String,
+        @Suppress("UNUSED_PARAMETER") artist: String,
+        videoId: String?,
+        artUrl: String?
+    ): Bitmap? {
         val candidates = buildList {
-            if (!officialCoverUrl.isNullOrBlank()) add(officialCoverUrl)
             if (!videoId.isNullOrBlank()) {
                 add("https://i.ytimg.com/vi/$videoId/maxresdefault.jpg")
                 add("https://i.ytimg.com/vi/$videoId/sddefault.jpg")
@@ -217,7 +215,7 @@ class EssntPlaybackService : Service() {
                 }
                 try {
                     if (conn.responseCode in 200..299) {
-                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                        conn.inputStream.use { decodeSampledStream(it, maxDimPx = 512) }
                     } else null
                 } finally {
                     conn.disconnect()
@@ -227,6 +225,37 @@ class EssntPlaybackService : Service() {
             if (bmp != null && !isPlaceholder) return bmp
         }
         return null
+    }
+
+    private fun decodeSampledStream(input: InputStream, maxDimPx: Int): Bitmap? {
+        val buffer = ByteArrayOutputStream(16 * 1024)
+        val chunk = ByteArray(8192)
+        var total = 0
+        val maxBytes = 4 * 1024 * 1024
+        while (true) {
+            val read = input.read(chunk)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) return null
+            buffer.write(chunk, 0, read)
+        }
+        val bytes = buffer.toByteArray()
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var inSample = 1
+        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        if (largest > maxDimPx && maxDimPx > 0) {
+            var half = largest / 2
+            while (half / inSample >= maxDimPx) {
+                inSample *= 2
+            }
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = inSample.coerceAtLeast(1)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 
     private fun cropSquareScaled(source: Bitmap, maxSize: Int): Bitmap {

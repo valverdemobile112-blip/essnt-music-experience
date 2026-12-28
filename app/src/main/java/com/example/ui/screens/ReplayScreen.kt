@@ -109,8 +109,6 @@ fun ReplayScreen(state: EssntUiState, onClose: () -> Unit,
                                     RemoteCoverImage(
                                         url = rank.track.thumbnailUrl,
                                         highResVideoId = rank.track.videoId,
-                                        trackTitle = if (current == 1) null else rank.track.title,
-                                        artistName = if (current == 1) null else rank.track.channelTitle,
                                         size = 56.dp,
                                         radius = if (current == 1) 28.dp else 12.dp,
                                         contentDescription = rank.name

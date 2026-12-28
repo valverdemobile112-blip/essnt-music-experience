@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,7 +64,8 @@ fun SettingsIndexScreen(
     onOpenSection: (String) -> Unit,
     onOpenUpdater: () -> Unit,
     onOpenModules: () -> Unit = {},
-    onOpenBackup: () -> Unit = {}
+    onOpenBackup: () -> Unit = {},
+    onOpenDashboard: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
@@ -87,12 +89,12 @@ fun SettingsIndexScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text("Configuración", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
-                    Text("ESSNT MUSIC ${BuildConfig.VERSION_NAME} · 14 bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    Text("ESSNT MUSIC ${BuildConfig.VERSION_NAME} · ${SettingsSchema.sections.size} bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                 }
             }
         }
 
-        // All 14 organized blocks grouped cleanly
+        // All 15 organized blocks grouped cleanly
         item {
             Column(
                 modifier = Modifier
@@ -205,6 +207,55 @@ fun SettingsIndexScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Copia de seguridad", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium), color = visuals.foreground)
                         Text("Exportar o restaurar listas y ajustes (sin tokens)", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
+                }
+            }
+        }
+
+        // Highlighted My Dashboard · External APIs Card
+        item {
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "MY DASHBOARD · APIS",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                color = visuals.mutedForeground,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+            )
+            val connectedCount = state.dashboardApis.count { it.connected }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(visuals.surface)
+                    .border(0.8.dp, visuals.accent.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                    .clickable(onClick = onOpenDashboard)
+                    .padding(18.dp)
+                    .testTag("settings_dashboard_card")
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(visuals.accent.copy(alpha = 0.14f))
+                    ) {
+                        Icon(Icons.Rounded.Hub, contentDescription = null, tint = visuals.accent, modifier = Modifier.size(24.dp))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("My Dashboard", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = visuals.foreground)
+                        Text(
+                            text = if (connectedCount > 0) {
+                                "$connectedCount APIs externas conectadas · Motor interno fijo"
+                            } else {
+                                "Conecta Spotify, Apple Music, YouTube y más APIs automáticamente"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
                     }
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
                 }

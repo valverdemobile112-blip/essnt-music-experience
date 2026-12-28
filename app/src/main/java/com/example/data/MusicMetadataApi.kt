@@ -3,6 +3,8 @@ package com.example.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -54,6 +56,8 @@ object MusicMetadataApi {
     private val artistAvatarCache = object : LinkedHashMap<String, String>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 80
     }
+
+    private val networkSemaphore = Semaphore(2)
 
     private val profileCache = object : LinkedHashMap<String, DynamicArtistProfile>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DynamicArtistProfile>?): Boolean = size > 24
@@ -128,7 +132,35 @@ object MusicMetadataApi {
         }
 
     /**
-     * Quick artist portrait lookup for HomeScreen's circular "Artistas destacados" shelf.
+     * Lightweight rate-limited portrait lookup for HomeScreen's circular "Artistas destacados" shelf.
+     * Avoids heavy HTML scraping on app launch so memory and UI stay completely smooth.
+     */
+    suspend fun resolveArtistPortraitLight(artistName: String): String? = withContext(Dispatchers.IO) {
+        val clean = artistName.trim()
+        if (clean.length < 2) return@withContext null
+        val key = clean.lowercase()
+        synchronized(artistAvatarCache) {
+            artistAvatarCache[key]?.let { return@withContext it.ifEmpty { null } }
+        }
+        val avatar = networkSemaphore.withPermit {
+            runCatching {
+                val enc = URLEncoder.encode(clean, "UTF-8")
+                val (code, body) = httpGet("https://itunes.apple.com/search?term=$enc&media=music&entity=album&limit=1")
+                if (code !in 200..299) return@runCatching null
+                val results = jsonParser.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@runCatching null
+                (results.firstOrNull() as? JsonObject)
+                    ?.get("artworkUrl100")?.jsonPrimitive?.contentOrNull
+                    ?.replace("100x100bb", "300x300bb")
+            }.getOrNull()
+        }
+        if (!avatar.isNullOrBlank()) {
+            synchronized(artistAvatarCache) { artistAvatarCache[key] = avatar }
+        }
+        avatar
+    }
+
+    /**
+     * Quick artist portrait lookup using YouTube channel info + iTunes fallback.
      */
     suspend fun resolveArtistAvatar(artistName: String): String? = withContext(Dispatchers.IO) {
         val clean = artistName.trim()
@@ -137,11 +169,13 @@ object MusicMetadataApi {
         synchronized(artistAvatarCache) {
             artistAvatarCache[key]?.let { return@withContext it.ifEmpty { null } }
         }
-        val channelInfo = runCatching { fetchYouTubeChannelInfo(clean) }.getOrNull()
-        val avatar = channelInfo?.avatarUrl
-            ?: runCatching {
-                fetchItunesAlbums(clean).firstOrNull()?.coverUrl
-            }.getOrNull()
+        val avatar = networkSemaphore.withPermit {
+            val channelInfo = runCatching { fetchYouTubeChannelInfo(clean) }.getOrNull()
+            channelInfo?.avatarUrl
+                ?: runCatching {
+                    fetchItunesAlbums(clean).firstOrNull()?.coverUrl
+                }.getOrNull()
+        }
         if (!avatar.isNullOrBlank()) {
             synchronized(artistAvatarCache) { artistAvatarCache[key] = avatar }
         }
@@ -295,7 +329,7 @@ object MusicMetadataApi {
         return null
     }
 
-    private fun fetchItunesAlbums(artistName: String): List<ArtistAlbumItem> {
+    fun fetchItunesAlbums(artistName: String): List<ArtistAlbumItem> {
         val enc = URLEncoder.encode(artistName, "UTF-8")
         val (code, body) = httpGet("https://itunes.apple.com/search?term=$enc&media=music&entity=album&limit=20")
         if (code !in 200..299) return emptyList()
@@ -440,7 +474,17 @@ object MusicMetadataApi {
         }
         return try {
             if (conn.responseCode !in 200..299) return null
-            conn.inputStream.bufferedReader().use { it.readText() }
+            val maxChars = 1_800_000
+            conn.inputStream.bufferedReader().use { reader ->
+                val sb = StringBuilder(64 * 1024)
+                val buf = CharArray(8192)
+                while (sb.length < maxChars) {
+                    val read = reader.read(buf)
+                    if (read <= 0) break
+                    sb.append(buf, 0, minOf(read, maxChars - sb.length))
+                }
+                sb.toString()
+            }
         } catch (_: Exception) {
             null
         } finally {

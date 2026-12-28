@@ -1,5 +1,34 @@
 # Changelog — ESSNT MUSIC
 
+## [5.2.2] — 2026-12-28 (versionCode 522)
+### Novedades añadidas a v5.2.2
+- **Menú Push completo en los tres puntitos (`⋮`) de todas las canciones**:
+  - Ahora tocar los **3 puntitos** en cualquier canción (YouTube o local, en Inicio, Explorar, Buscar, Biblioteca, Perfiles, Cola o Reproductor) abre el **Push Menu** completo sin depender de iniciar sesión: **Favoritos**, **Letra en vivo**, **Compartir**, **Añadir a lista o playlist** (listas de ESSNT + creación instantánea + playlists de YouTube), **Reproducir a continuación**, **Agregar a la cola**, **Entrar al álbum**, **Entrar al artista**, **Abrir en YouTube** y **Temporizador**.
+- **Nueva sección `Gestos` en Configuración + deslizar canciones**:
+  - Bloque 15 en Ajustes (`Gestos`) para activar o desactivar de forma independiente: deslizar a la derecha para **Reproducir a continuación**, deslizar a la izquierda para **Eliminar de playlist/cola o Añadir a lista**, deslizar portada en el reproductor y respuesta háptica (`SwipeTrackRow`).
+- **Barra de progreso desbloqueada para adelantar o retroceder a cualquier punto**:
+  - Al arrastrar o tocar cualquier punto de la barra (`FluidBar`), se previsualiza el segundo en vivo sin saltos ni rebotes y salta con precisión tanto en canciones locales como en streaming de YouTube.
+- **Nuevo nivel de calidad de audio `ULTRA` y mejoras máximas**:
+  - Nivel **ULTRA (24-bit Hi-Res)** añadido en Calidad Wi-Fi, Datos móviles, Descargas y selector rápido del reproductor, junto al nuevo **Motor ULTRA Hi-Res** (`ultraDsp` + `hd1080` + DSP en WebView + refuerzo `+24 dB`).
+- **Nueva sección `My Dashboard` para conectar tus APIs**:
+  - Acceso directo desde **Biblioteca** y **Configuración** para añadir APIs de **Spotify**, **Apple Music**, **YouTube Data API v3** o **APIs personalizadas**, con verificación automática en tiempo real por HTTPS.
+  - La configuración interna preestablecida de la app (motor integrado de YouTube + LRCLIB) permanece protegida, fija y sin posibilidad de modificación.
+
+### Corregido y mejorado
+- **Estabilidad crítica (sin cierres inesperados)**:
+  - Eliminado `LoudnessEnhancer(0)` sobre la mezcla global del sistema (causante de cierres nativos en Android 12–16) y reforzada la ganancia dentro del motor WebView con `DynamicsCompressorNode` + filtro seguro en `applyAudioEffects(sessionId)`.
+  - Limitada la concurrencia (`Semaphore(2)`) y el tamaño de respuesta HTML en `MusicMetadataApi`, reemplazando las 12 descargas pesadas simultáneas de Inicio por miniaturas ligeras en `Artistas destacados`.
+  - Muestreo seguro (`inSampleSize` + límite de bytes) al decodificar portadas en `RemoteArtwork` y `EssntPlaybackService`, y claves deduplicadas (`distinctBy { videoId }`) en las listas del Inicio.
+- **Portadas originales de YouTube restauradas**:
+  - Las canciones muestran nuevamente las portadas originales de los videos de YouTube en Inicio, reproductor, mini-reproductor, cola, Replay y notificaciones multimedia (conservando la carátula discográfica para los perfiles de artista).
+- **Letras en vivo sincronizadas con respiro único por verso**:
+  - Eliminado el bloqueo por `!ytReady` en el sondeo de `PersistentYouTubeHost`, añadido handshake `listening` periódico e interpolación de tiempo continua (`200 ms`) en `Store.startTicker()`, además de orden ascendente garantizado en `parseLrc`.
+  - Animación renovada en `LyricsView`: al entrar el verso cantado realiza **una sola ola suave de respiración** (`0 -> 1 -> 0.28`) y pasa limpiamente al siguiente verso sin latidos continuos ni saltos erráticos.
+- **Fondo desenfocado con colores de portada en el reproductor**:
+  - Desde el título de la canción hacia abajo, el reproductor ahora proyecta los colores extraídos y desenfocados (`blur(66.dp)`) de la portada actual en todo el fondo inferior, integrando el arte de la portada con suavidad.
+- **Sincronización de YouTube reparada y respaldo público `@usuario`**:
+  - Eliminadas cabeceras `X-Android-*` innecesarias en llamadas OAuth Bearer, verificación explícita de scopes mediante `tokeninfo`, renovación silenciosa sin bloqueo estricto de cuenta e importación directa de playlists públicas vía `@usuario` / URL cuando `YouTube Data API v3` aún no está habilitada en Cloud.
+
 ## [5.2.1] — 2026-12-28 (versionCode 521)
 ### Novedades y correcciones agrupadas con v5.2.0
 - **Cápsula unificada de 4 botones junto al título**: Favoritos, añadir a playlist de YouTube, letras en vivo y abrir en YouTube ahora viven dentro de **una sola cápsula Liquid Glass** elegante con separadores finos junto al título de la canción (y diseño equivalente para pistas locales).

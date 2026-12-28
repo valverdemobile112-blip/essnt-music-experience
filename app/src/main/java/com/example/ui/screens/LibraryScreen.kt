@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -66,6 +67,7 @@ import com.example.ui.components.NavRow
 import com.example.ui.components.PlaylistTile
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
+import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.UserAvatarView
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
@@ -86,13 +88,16 @@ fun LibraryScreen(
     onDisconnectYouTube: () -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
     onOpenDownloads: () -> Unit,
     onOpenLocalMusic: () -> Unit,
     onCreatePlaylist: () -> Unit,
     onOpenFlow: () -> Unit = {},
     onOpenSmartLibrary: () -> Unit = {},
-    onOpenStats: () -> Unit = {}
+    onOpenStats: () -> Unit = {},
+    onOpenDashboard: () -> Unit = {}
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
@@ -343,19 +348,25 @@ fun LibraryScreen(
         if (totalLikedYt.isNotEmpty()) {
             item { SectionTitle(title = "Favoritas de YouTube") }
             itemsIndexed(totalLikedYt.take(6), key = { _, y -> "lib-ytlike-${y.videoId}" }) { i, yt ->
-                YouTubeTrackRow(
-                    track = yt,
-                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                    onClick = { onPlayYouTubeQueue(totalLikedYt, i, "Favoritas de YouTube") },
-                    onLyrics = {
-                        val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                        onFetchLyricsForYouTube(title, artist)
-                    },
-                    onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                    onOpenExternal = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                    }
-                )
+                SwipeTrackRow(
+                    state = state,
+                    onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                    onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                ) {
+                    YouTubeTrackRow(
+                        track = yt,
+                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                        onClick = { onPlayYouTubeQueue(totalLikedYt, i, "Favoritas de YouTube") },
+                        onLyrics = {
+                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                            onFetchLyricsForYouTube(title, artist)
+                        },
+                        onMore = { onOpenYouTubeTrackMenu(yt) },
+                        onOpenExternal = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                        }
+                    )
+                }
             }
         }
 
@@ -388,6 +399,12 @@ fun LibraryScreen(
                 icon = Icons.Rounded.BarChart,
                 label = "Estadísticas",
                 onClick = onOpenStats
+            )
+            NavRow(
+                icon = Icons.Rounded.Hub,
+                label = "My Dashboard",
+                value = "${state.dashboardApis.count { it.connected }} APIs",
+                onClick = onOpenDashboard
             )
             NavRow(
                 icon = Icons.Rounded.Folder,

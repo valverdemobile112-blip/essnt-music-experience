@@ -42,12 +42,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.data.MusicMetadataApi
 import com.example.data.YouTubeTrack
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -55,19 +56,45 @@ private val sharedImageCache = object : LinkedHashMap<String, Bitmap>(48, 0.75f,
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 96
 }
 
+private fun decodeSampledStream(input: InputStream, maxDimPx: Int): Bitmap? {
+    val buffer = ByteArrayOutputStream(16 * 1024)
+    val chunk = ByteArray(8192)
+    var total = 0
+    val maxBytes = 5 * 1024 * 1024
+    while (true) {
+        val read = input.read(chunk)
+        if (read <= 0) break
+        total += read
+        if (total > maxBytes) return null
+        buffer.write(chunk, 0, read)
+    }
+    val bytes = buffer.toByteArray()
+    if (bytes.isEmpty()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var inSample = 1
+    val largest = maxOf(bounds.outWidth, bounds.outHeight)
+    if (largest > maxDimPx && maxDimPx > 0) {
+        var half = largest / 2
+        while (half / inSample >= maxDimPx) {
+            inSample *= 2
+        }
+    }
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = inSample.coerceAtLeast(1)
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
 @Composable
 fun rememberRemoteBitmap(
     url: String?,
     highResVideoId: String? = null,
-    trackTitle: String? = null,
-    artistName: String? = null
+    @Suppress("UNUSED_PARAMETER") trackTitle: String? = null,
+    @Suppress("UNUSED_PARAMETER") artistName: String? = null
 ): Bitmap? {
-    val wantsAlbumArt = !trackTitle.isNullOrBlank()
-    val key = when {
-        wantsAlbumArt -> "albumart::${artistName.orEmpty().lowercase()}::${trackTitle!!.lowercase()}::${highResVideoId.orEmpty()}"
-        highResVideoId != null -> highResVideoId
-        else -> url
-    }
+    val key = highResVideoId ?: url
     val cachedInitial = remember(key) {
         if (key == null) null else synchronized(sharedImageCache) { sharedImageCache[key] }
     }
@@ -85,23 +112,14 @@ fun rememberRemoteBitmap(
             return@produceState
         }
 
-        // 1. Try official square song/album cover art first when trackTitle is supplied
-        val officialCoverUrl = if (wantsAlbumArt) {
-            runCatching {
-                MusicMetadataApi.resolveTrackCoverUrl(trackTitle!!, artistName.orEmpty())
-            }.getOrNull()
-        } else null
-
         val candidates = buildList {
-            if (!officialCoverUrl.isNullOrBlank()) add(officialCoverUrl)
-            if (!url.isNullOrBlank() && !wantsAlbumArt) add(url)
             if (!highResVideoId.isNullOrBlank()) {
                 add("https://i.ytimg.com/vi/$highResVideoId/maxresdefault.jpg")
                 add("https://i.ytimg.com/vi/$highResVideoId/sddefault.jpg")
                 add("https://i.ytimg.com/vi/$highResVideoId/hqdefault.jpg")
                 add("https://i.ytimg.com/vi/$highResVideoId/mqdefault.jpg")
             }
-            if (!url.isNullOrBlank() && wantsAlbumArt) add(url)
+            if (!url.isNullOrBlank()) add(url)
         }.distinct()
 
         val loaded = withContext(Dispatchers.IO) {
@@ -118,7 +136,7 @@ fun rememberRemoteBitmap(
                     }
                     try {
                         if (conn.responseCode in 200..299) {
-                            conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                            conn.inputStream.use { decodeSampledStream(it, maxDimPx = 960) }
                         } else null
                     } finally {
                         conn.disconnect()
@@ -218,8 +236,6 @@ fun YouTubeTrackRow(
             RemoteCoverImage(
                 url = track.thumbnailUrl,
                 highResVideoId = track.videoId,
-                trackTitle = track.title,
-                artistName = track.channelTitle,
                 size = 54.dp,
                 radius = 12.dp,
                 contentDescription = track.title

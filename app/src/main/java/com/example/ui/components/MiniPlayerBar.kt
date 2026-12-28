@@ -86,8 +86,6 @@ fun MiniPlayerBar(
                     RemoteCoverImage(
                         url = ytTrack.thumbnailUrl,
                         highResVideoId = ytTrack.videoId,
-                        trackTitle = ytTrack.title,
-                        artistName = ytTrack.channelTitle,
                         size = 42.dp,
                         radius = 12.dp,
                         contentDescription = title

@@ -399,6 +399,7 @@ fun PlaylistTile(
 ) {
     val visuals = LocalEssntVisuals.current
     val tracks = playlist.trackIds.mapNotNull { Catalog.getTrack(it, localTracks) }
+    val totalCount = tracks.size + playlist.ytTracks.size
     Column(
         modifier = Modifier
             .width(width)
@@ -406,7 +407,17 @@ fun PlaylistTile(
             .clickable(onClick = onClick)
             .padding(bottom = 4.dp)
     ) {
-        MosaicCover(tracks = tracks, size = width, radius = 16.dp)
+        if (tracks.isEmpty() && playlist.ytTracks.isNotEmpty()) {
+            RemoteCoverImage(
+                url = playlist.ytTracks.first().thumbnailUrl,
+                highResVideoId = playlist.ytTracks.first().videoId,
+                size = width,
+                radius = 16.dp,
+                contentDescription = playlist.title
+            )
+        } else {
+            MosaicCover(tracks = tracks, size = width, radius = 16.dp)
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = playlist.title,
@@ -416,7 +427,7 @@ fun PlaylistTile(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "${playlist.owner} · ${tracks.size} ${if (tracks.size == 1) "pista" else "pistas"}",
+            text = "${playlist.owner} · $totalCount ${if (totalCount == 1) "pista" else "pistas"}",
             style = MaterialTheme.typography.bodySmall,
             color = visuals.mutedForeground,
             maxLines = 1,

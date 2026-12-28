@@ -79,6 +79,7 @@ import com.example.ui.components.MosaicCover
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
+import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.TrackRow
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
@@ -96,7 +97,9 @@ fun AlbumScreen(
     onToggleSave: (String) -> Unit,
     onPlayTracks: (List<String>, Int, String) -> Unit,
     onShufflePlay: (List<String>, String) -> Unit,
-    onOpenTrackMenu: (String) -> Unit
+    onOpenTrackMenu: (String) -> Unit,
+    onPlayNextLocal: (String) -> Unit = {},
+    onOpenTrackPicker: (String) -> Unit = {}
 ) {
     BackHandler { onBack() }
     val album = Catalog.getAlbum(albumId)
@@ -109,6 +112,7 @@ fun AlbumScreen(
     val songs = Catalog.albumTracks(album.id)
 
     CollectionTemplate(
+        state = state,
         title = album.title,
         byline = artist?.name ?: "",
         onBylineClick = { onOpenArtist(album.artistId) },
@@ -132,7 +136,9 @@ fun AlbumScreen(
         onPlay = { onPlayTracks(songs.map { it.id }, 0, album.title) },
         onShuffle = { onShufflePlay(songs.map { it.id }, album.title) },
         onTrackClick = { i -> onPlayTracks(songs.map { it.id }, i, album.title) },
-        onOpenTrackMenu = onOpenTrackMenu
+        onOpenTrackMenu = onOpenTrackMenu,
+        onSwipePlayNextLocal = onPlayNextLocal,
+        onSwipeAddLocal = onOpenTrackPicker
     )
 }
 
@@ -147,7 +153,15 @@ fun PlaylistScreen(
     onExplore: () -> Unit,
     onPlayTracks: (List<String>, Int, String) -> Unit,
     onShufflePlay: (List<String>, String) -> Unit,
-    onOpenTrackMenu: (String) -> Unit
+    onOpenTrackMenu: (String) -> Unit,
+    onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit = { _, _, _ -> },
+    onFetchLyricsForYouTube: (String, String) -> Unit = { _, _ -> },
+    onOpenYouTubeTrackMenu: (YouTubeTrack, String?) -> Unit = { _, _ -> },
+    onPlayNextLocal: (String) -> Unit = {},
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onOpenTrackPicker: (String) -> Unit = {},
+    onRemoveLocalFromPlaylist: (String, String) -> Unit = { _, _ -> },
+    onRemoveYouTubeFromPlaylist: (String, String) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
     val pl = if (playlistId == "liked") {
@@ -160,19 +174,38 @@ fun PlaylistScreen(
         return
     }
     val songs = pl.trackIds.mapNotNull { Catalog.getTrack(it, state.localTracks) }
+    val ytSongs = pl.ytTracks
+    val totalCount = songs.size + ytSongs.size
     val isMine = state.playlists.any { it.id == pl.id }
     val tintHex = songs.firstOrNull()?.let { Catalog.tintOf(it) } ?: "#3C3C42"
 
     CollectionTemplate(
+        state = state,
         title = pl.title,
         byline = pl.owner,
         onBylineClick = null,
-        meta = "Playlist · ${songs.size} pistas" + if (songs.isNotEmpty()) " · ${Catalog.totalLabel(songs.map { it.id }, state.localTracks)}" else "",
+        meta = buildString {
+            append("Playlist · $totalCount ")
+            append(if (totalCount == 1) "pista" else "pistas")
+            if (songs.isNotEmpty()) append(" · ${Catalog.totalLabel(songs.map { it.id }, state.localTracks)}")
+        },
         tintHex = tintHex,
         heroContent = {
-            MosaicCover(tracks = songs, modifier = Modifier.fillMaxSize(), radius = 0.dp)
+            if (songs.isEmpty() && ytSongs.isNotEmpty()) {
+                RemoteCoverImage(
+                    url = ytSongs.first().thumbnailUrl,
+                    highResVideoId = ytSongs.first().videoId,
+                    radius = 0.dp,
+                    contentDescription = pl.title,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                MosaicCover(tracks = songs, modifier = Modifier.fillMaxSize(), radius = 0.dp)
+            }
         },
         tracks = songs,
+        ytTracks = ytSongs,
+        canRemoveItems = isMine,
         currentTrackId = state.currentTrackId,
         bottomPadding = bottomPadding,
         onBack = onBack,
@@ -182,16 +215,34 @@ fun PlaylistScreen(
         sideIcon = if (isMine || pl.editorial) Icons.Rounded.Add else null,
         sideLabel = if (isMine) "Añadir canciones" else "Guardar copia",
         onSideClick = if (isMine) onExplore else if (pl.editorial) ({ onSaveEditorialCopy(pl.title, pl.description, pl.trackIds) }) else null,
-        onPlay = { onPlayTracks(songs.map { it.id }, 0, pl.title) },
-        onShuffle = { onShufflePlay(songs.map { it.id }, pl.title) },
+        onPlay = {
+            if (songs.isNotEmpty()) onPlayTracks(songs.map { it.id }, 0, pl.title)
+            else if (ytSongs.isNotEmpty()) onPlayYouTubeQueue(ytSongs, 0, pl.title)
+        },
+        onShuffle = {
+            if (songs.isNotEmpty()) onShufflePlay(songs.map { it.id }, pl.title)
+            else if (ytSongs.isNotEmpty()) onPlayYouTubeQueue(ytSongs.shuffled(), 0, pl.title)
+        },
         onTrackClick = { i -> onPlayTracks(songs.map { it.id }, i, pl.title) },
         onOpenTrackMenu = onOpenTrackMenu,
+        onPlayYouTubeTrack = { i -> onPlayYouTubeQueue(ytSongs, i, pl.title) },
+        onLyricsYouTubeTrack = { yt ->
+            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+            onFetchLyricsForYouTube(title, artist)
+        },
+        onMoreYouTubeTrack = { yt -> onOpenYouTubeTrackMenu(yt, if (isMine) pl.id else null) },
+        onSwipePlayNextLocal = onPlayNextLocal,
+        onSwipeRemoveLocal = { tid -> onRemoveLocalFromPlaylist(pl.id, tid) },
+        onSwipeAddLocal = onOpenTrackPicker,
+        onSwipePlayNextYt = onPlayYouTubeNext,
+        onSwipeRemoveYt = { vid -> onRemoveYouTubeFromPlaylist(pl.id, vid) },
         emptyAction = onExplore
     )
 }
 
 @Composable
 private fun CollectionTemplate(
+    state: EssntUiState,
     title: String,
     byline: String,
     onBylineClick: (() -> Unit)?,
@@ -199,6 +250,8 @@ private fun CollectionTemplate(
     tintHex: String,
     heroContent: @Composable () -> Unit,
     tracks: List<Track>,
+    ytTracks: List<YouTubeTrack> = emptyList(),
+    canRemoveItems: Boolean = false,
     currentTrackId: String?,
     bottomPadding: Dp,
     onBack: () -> Unit,
@@ -212,11 +265,21 @@ private fun CollectionTemplate(
     onShuffle: () -> Unit,
     onTrackClick: (Int) -> Unit,
     onOpenTrackMenu: (String) -> Unit,
+    onPlayYouTubeTrack: (Int) -> Unit = {},
+    onLyricsYouTubeTrack: (YouTubeTrack) -> Unit = {},
+    onMoreYouTubeTrack: (YouTubeTrack) -> Unit = {},
+    onSwipePlayNextLocal: (String) -> Unit = {},
+    onSwipeRemoveLocal: (String) -> Unit = {},
+    onSwipeAddLocal: (String) -> Unit = {},
+    onSwipePlayNextYt: (YouTubeTrack) -> Unit = {},
+    onSwipeRemoveYt: (String) -> Unit = {},
     emptyAction: (() -> Unit)? = null
 ) {
     val visuals = LocalEssntVisuals.current
+    val context = LocalContext.current
     val tint = parseHexColor(tintHex)
     val ground = if (visuals.isDark) mixColor(tint, Color(0xFF050506), 0.78f) else mixColor(tint, Color.White, 0.86f)
+    val hasAnyItems = tracks.isNotEmpty() || ytTracks.isNotEmpty()
 
     Box(modifier = Modifier.fillMaxSize().background(ground)) {
         LazyColumn(
@@ -270,13 +333,13 @@ private fun CollectionTemplate(
                                 .clip(CircleShape)
                                 .background(visuals.surface.copy(alpha = 0.72f))
                                 .border(1.dp, visuals.glassBorder, CircleShape)
-                                .clickable(enabled = tracks.isNotEmpty(), onClick = onShuffle)
+                                .clickable(enabled = hasAnyItems, onClick = onShuffle)
                         ) {
                             Icon(Icons.Rounded.Shuffle, contentDescription = "Aleatorio", tint = visuals.foreground)
                         }
                         Button(
                             onClick = onPlay,
-                            enabled = tracks.isNotEmpty(),
+                            enabled = hasAnyItems,
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = visuals.foreground,
@@ -309,26 +372,55 @@ private fun CollectionTemplate(
                 }
             }
 
-            if (tracks.isEmpty()) {
+            if (!hasAnyItems) {
                 item {
                     EmptyState(
                         icon = Icons.Rounded.MusicNote,
                         title = "Lista vacía",
-                        body = "Añade canciones desde el menú de cualquier pista.",
+                        body = "Añade canciones desde el menú de tres puntitos de cualquier canción.",
                         actionLabel = if (emptyAction != null) "Explorar música" else null,
                         onAction = emptyAction
                     )
                 }
             } else {
                 itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }) { i, track ->
-                    TrackRow(
-                        track = track,
-                        isCurrent = currentTrackId == track.id,
-                        showDuration = true,
-                        onClick = { onTrackClick(i) },
-                        onMore = { onOpenTrackMenu(track.id) }
-                    )
-                    if (i < tracks.lastIndex) {
+                    SwipeTrackRow(
+                        state = state,
+                        onSwipePlayNext = { onSwipePlayNextLocal(track.id) },
+                        onSwipeRemove = if (canRemoveItems) ({ onSwipeRemoveLocal(track.id) }) else null,
+                        onSwipeAddToPlaylist = if (!canRemoveItems) ({ onSwipeAddLocal(track.id) }) else null
+                    ) {
+                        TrackRow(
+                            track = track,
+                            isCurrent = !state.isPureYouTubeSession && currentTrackId == track.id,
+                            showDuration = true,
+                            onClick = { onTrackClick(i) },
+                            onMore = { onOpenTrackMenu(track.id) }
+                        )
+                    }
+                    if (i < tracks.lastIndex || ytTracks.isNotEmpty()) {
+                        HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
+                    }
+                }
+                itemsIndexed(ytTracks, key = { i, yt -> "pl-yt-${yt.videoId}-$i" }) { i, yt ->
+                    SwipeTrackRow(
+                        state = state,
+                        onSwipePlayNext = { onSwipePlayNextYt(yt) },
+                        onSwipeRemove = if (canRemoveItems) ({ onSwipeRemoveYt(yt.videoId) }) else null,
+                        onSwipeAddToPlaylist = if (!canRemoveItems) ({ onMoreYouTubeTrack(yt) }) else null
+                    ) {
+                        YouTubeTrackRow(
+                            track = yt,
+                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                            onClick = { onPlayYouTubeTrack(i) },
+                            onLyrics = { onLyricsYouTubeTrack(yt) },
+                            onMore = { onMoreYouTubeTrack(yt) },
+                            onOpenExternal = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                            }
+                        )
+                    }
+                    if (i < ytTracks.lastIndex) {
                         HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
                     }
                 }
@@ -486,7 +578,9 @@ fun GenreScreen(
     onLoadGenre: (String, String) -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
@@ -549,20 +643,26 @@ fun GenreScreen(
             }
             else -> {
                 itemsIndexed(ytSongs, key = { _, y -> "genre-$genreId-${y.videoId}" }) { i, yt ->
-                    YouTubeTrackRow(
-                        track = yt,
-                        rank = i + 1,
-                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                        onClick = { onPlayYouTubeQueue(ytSongs, i, "Género · $name") },
-                        onLyrics = {
-                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                            onFetchLyricsForYouTube(title, artist)
-                        },
-                        onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                        onOpenExternal = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                        }
-                    )
+                    SwipeTrackRow(
+                        state = state,
+                        onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                        onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                    ) {
+                        YouTubeTrackRow(
+                            track = yt,
+                            rank = i + 1,
+                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                            onClick = { onPlayYouTubeQueue(ytSongs, i, "Género · $name") },
+                            onLyrics = {
+                                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                onFetchLyricsForYouTube(title, artist)
+                            },
+                            onMore = { onOpenYouTubeTrackMenu(yt) },
+                            onOpenExternal = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -576,7 +676,9 @@ fun YouTubePlaylistScreen(
     onBack: () -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
@@ -677,19 +779,25 @@ fun YouTubePlaylistScreen(
                 }
                 else -> {
                     itemsIndexed(songs, key = { _, y -> "ytpl-item-${y.videoId}" }) { i, yt ->
-                        YouTubeTrackRow(
-                            track = yt,
-                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                            onClick = { onPlayYouTubeQueue(songs, i, pl.title) },
-                            onLyrics = {
-                                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                                onFetchLyricsForYouTube(title, artist)
-                            },
-                            onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                            onOpenExternal = {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                            }
-                        )
+                        SwipeTrackRow(
+                            state = state,
+                            onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                            onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                        ) {
+                            YouTubeTrackRow(
+                                track = yt,
+                                isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                                onClick = { onPlayYouTubeQueue(songs, i, pl.title) },
+                                onLyrics = {
+                                    val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                    onFetchLyricsForYouTube(title, artist)
+                                },
+                                onMore = { onOpenYouTubeTrackMenu(yt) },
+                                onOpenExternal = {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                                }
+                            )
+                        }
                         if (i < songs.lastIndex) {
                             HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
                         }
@@ -711,6 +819,7 @@ fun PlaylistEditScreen(
     onClose: () -> Unit,
     onSave: (String?, String, String, String?) -> Unit,
     onRemoveTrack: (String, String) -> Unit,
+    onRemoveYtTrack: (String, String) -> Unit = { _, _ -> },
     onDelete: (String) -> Unit
 ) {
     BackHandler { onClose() }
@@ -788,7 +897,7 @@ fun PlaylistEditScreen(
             item {
                 SectionTitle(title = "Canciones", modifier = Modifier.padding(horizontal = 0.dp))
             }
-            items(existing.trackIds, key = { it }) { tid ->
+            items(existing.trackIds, key = { "pe-local-$it" }) { tid ->
                 val track = Catalog.getTrack(tid, state.localTracks)
                 if (track != null) {
                     Row(
@@ -804,6 +913,22 @@ fun PlaylistEditScreen(
                         IconButton(onClick = { onRemoveTrack(existing.id, tid) }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ${track.title}", tint = visuals.mutedForeground)
                         }
+                    }
+                }
+            }
+            items(existing.ytTracks, key = { "pe-yt-${it.videoId}" }) { yt ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                ) {
+                    RemoteCoverImage(url = yt.thumbnailUrl, highResVideoId = yt.videoId, size = 44.dp, radius = 8.dp, contentDescription = yt.title)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(yt.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1)
+                        Text(yt.channelTitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground, maxLines = 1)
+                    }
+                    IconButton(onClick = { onRemoveYtTrack(existing.id, yt.videoId) }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar ${yt.title}", tint = visuals.mutedForeground)
                     }
                 }
             }

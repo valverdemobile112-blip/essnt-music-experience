@@ -64,6 +64,7 @@ import com.example.ui.components.EssntLogo
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
+import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.TrackRow
 import com.example.ui.components.UserAvatarView
 import com.example.ui.components.YouTubeTrackRow
@@ -86,33 +87,39 @@ fun HomeScreen(
     onRetryHomeCharts: () -> Unit,
     onOpenTrackMenu: (String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onPlayNextLocal: (String) -> Unit = {},
+    onOpenTrackPicker: (String) -> Unit = {},
     onOpenArtistProfile: (String) -> Unit = {},
     onOpenGenre: (String) -> Unit = {}
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
     val showReplayChip = state.getSettingBool("apariencia", "mostrarReplay")
-    val heroCharts = state.homeCharts.take(6)
-    val discoverCharts = state.homeCharts.drop(6).take(10).ifEmpty { state.homeCharts.take(10) }
-    val moreForYouCharts = state.homeCharts.drop(16)
-    val rankedCharts = state.homeCharts.take(10)
-    val featuredArtists = remember(state.homeCharts, state.ytHistory) {
-        (state.homeCharts + state.ytHistory)
-            .map { yt ->
-                val (artist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                artist
+    val distinctHomeCharts = remember(state.homeCharts) { state.homeCharts.distinctBy { it.videoId } }
+    val heroCharts = distinctHomeCharts.take(6)
+    val discoverCharts = distinctHomeCharts.drop(6).take(10).ifEmpty { distinctHomeCharts.take(10) }
+    val moreForYouCharts = distinctHomeCharts.drop(16)
+    val rankedCharts = distinctHomeCharts.take(10)
+    val featuredArtists = remember(distinctHomeCharts, state.ytHistory) {
+        (distinctHomeCharts + state.ytHistory)
+            .mapNotNull { yt ->
+                val (parsedArtist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                val clean = parsedArtist
                     .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
                     .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
                     .split(",", "&", "/", " x ", " X ")
                     .firstOrNull()?.trim().orEmpty()
+                if (clean.length in 2..32) clean to (yt.thumbnailUrl ?: "https://i.ytimg.com/vi/${yt.videoId}/hqdefault.jpg")
+                else null
             }
-            .filter { it.length in 2..32 }
-            .distinctBy { it.lowercase() }
+            .distinctBy { it.first.lowercase() }
             .take(12)
     }
     val homeGenres = remember { Catalog.genres.take(8) }
-    val recentYt = state.ytHistory.take(5)
+    val recentYt = remember(state.ytHistory) { state.ytHistory.distinctBy { it.videoId }.take(5) }
     val recentLocal = state.history.take(3).mapNotNull { Catalog.getTrack(it.id, state.localTracks) }
 
     LazyColumn(
@@ -237,8 +244,6 @@ fun HomeScreen(
                                 RemoteCoverImage(
                                     url = yt.thumbnailUrl,
                                     highResVideoId = yt.videoId,
-                                    trackTitle = yt.title,
-                                    artistName = yt.channelTitle,
                                     radius = 0.dp,
                                     contentDescription = yt.title,
                                     modifier = Modifier.fillMaxSize()
@@ -356,8 +361,6 @@ fun HomeScreen(
                     RemoteCoverImage(
                         url = activeYt.thumbnailUrl,
                         highResVideoId = activeYt.videoId,
-                        trackTitle = activeYt.title,
-                        artistName = activeYt.channelTitle,
                         size = 58.dp,
                         radius = 12.dp,
                         contentDescription = activeYt.title
@@ -473,27 +476,39 @@ fun HomeScreen(
         }
         if (recentYt.isNotEmpty() || recentLocal.isNotEmpty()) {
             itemsIndexed(recentYt, key = { _, t -> "hist-yt-${t.videoId}" }) { i, yt ->
-                YouTubeTrackRow(
-                    track = yt,
-                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                    onClick = { onPlayYouTubeQueue(recentYt, i, "Recientes") },
-                    onLyrics = {
-                        val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                        onFetchLyricsForYouTube(title, artist)
-                    },
-                    onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                    onOpenExternal = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                    }
-                )
+                SwipeTrackRow(
+                    state = state,
+                    onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                    onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                ) {
+                    YouTubeTrackRow(
+                        track = yt,
+                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                        onClick = { onPlayYouTubeQueue(recentYt, i, "Recientes") },
+                        onLyrics = {
+                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                            onFetchLyricsForYouTube(title, artist)
+                        },
+                        onMore = { onOpenYouTubeTrackMenu(yt) },
+                        onOpenExternal = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                        }
+                    )
+                }
             }
             itemsIndexed(recentLocal, key = { _, t -> "hist-local-${t.id}" }) { i, track ->
-                TrackRow(
-                    track = track,
-                    isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
-                    onClick = { onPlayTracks(recentLocal.map { it.id }, i, "Recientes") },
-                    onMore = { onOpenTrackMenu(track.id) }
-                )
+                SwipeTrackRow(
+                    state = state,
+                    onSwipePlayNext = { onPlayNextLocal(track.id) },
+                    onSwipeAddToPlaylist = { onOpenTrackPicker(track.id) }
+                ) {
+                    TrackRow(
+                        track = track,
+                        isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
+                        onClick = { onPlayTracks(recentLocal.map { it.id }, i, "Recientes") },
+                        onMore = { onOpenTrackMenu(track.id) }
+                    )
+                }
             }
         } else {
             item {
@@ -507,13 +522,14 @@ fun HomeScreen(
             }
         }
 
-        // Artistas destacados (circular avatars loaded from real YouTube channels / iTunes)
+        // Artistas destacados (circular avatars with lightweight bounded lookup + instant fallback)
         if (featuredArtists.isNotEmpty()) {
             item {
                 SectionTitle(title = "Artistas destacados")
-                ShelfRow(items = featuredArtists) { artistName ->
-                    val avatarUrl by produceState<String?>(initialValue = null, key1 = artistName) {
-                        value = MusicMetadataApi.resolveArtistAvatar(artistName)
+                ShelfRow(items = featuredArtists) { (artistName, fallbackThumb) ->
+                    val avatarUrl by produceState<String?>(initialValue = fallbackThumb, key1 = artistName) {
+                        val portrait = MusicMetadataApi.resolveArtistPortraitLight(artistName)
+                        if (!portrait.isNullOrBlank()) value = portrait
                     }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -560,8 +576,6 @@ fun HomeScreen(
                         RemoteCoverImage(
                             url = yt.thumbnailUrl,
                             highResVideoId = yt.videoId,
-                            trackTitle = yt.title,
-                            artistName = yt.channelTitle,
                             size = 154.dp,
                             radius = 16.dp,
                             contentDescription = yt.title
@@ -584,20 +598,26 @@ fun HomeScreen(
                 )
             }
             itemsIndexed(rankedCharts, key = { _, t -> "trend-${t.videoId}" }) { i, yt ->
-                YouTubeTrackRow(
-                    track = yt,
-                    rank = i + 1,
-                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                    onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias globales") },
-                    onLyrics = {
-                        val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                        onFetchLyricsForYouTube(title, artist)
-                    },
-                    onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                    onOpenExternal = {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                    }
-                )
+                SwipeTrackRow(
+                    state = state,
+                    onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                    onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                ) {
+                    YouTubeTrackRow(
+                        track = yt,
+                        rank = i + 1,
+                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                        onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias globales") },
+                        onLyrics = {
+                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                            onFetchLyricsForYouTube(title, artist)
+                        },
+                        onMore = { onOpenYouTubeTrackMenu(yt) },
+                        onOpenExternal = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                        }
+                    )
+                }
             }
         }
 
@@ -671,8 +691,6 @@ fun HomeScreen(
                         RemoteCoverImage(
                             url = yt.thumbnailUrl,
                             highResVideoId = yt.videoId,
-                            trackTitle = yt.title,
-                            artistName = yt.channelTitle,
                             size = 154.dp,
                             radius = 16.dp,
                             contentDescription = yt.title
@@ -712,7 +730,7 @@ fun HomeScreen(
                     )
                 }
                 Text(
-                    text = "Portadas oficiales de álbum y sencillo, letras en vivo sincronizadas vía LRCLIB, perfiles reales de artistas y reproducción oficial de YouTube en segundo plano.",
+                    text = "Portadas en alta resolución de cada video, letras en vivo sincronizadas vía LRCLIB, perfiles reales de artistas y reproducción oficial de YouTube en segundo plano.",
                     style = MaterialTheme.typography.bodySmall,
                     color = visuals.mutedForeground
                 )

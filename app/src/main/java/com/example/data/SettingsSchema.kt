@@ -14,6 +14,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -87,17 +88,18 @@ object SettingsSchema {
         ChoiceOption("low", "Baja", "Ahorra datos (96 kbps)"),
         ChoiceOption("normal", "Normal", "Estándar (160 kbps)"),
         ChoiceOption("high", "Alta", "Alta definición (320 kbps)"),
-        ChoiceOption("lossless", "Sin pérdida", "Requiere catálogo compatible")
+        ChoiceOption("lossless", "Sin pérdida", "Calidad estudio 16-bit / 44.1 kHz"),
+        ChoiceOption("ultra", "ULTRA", "Máxima fidelidad Hi-Res · Sin compresión 24-bit")
     )
 
-    // All 14 categorized blocks requested for ESSNT MUSIC 2.0
+    // All 15 categorized blocks for ESSNT MUSIC
     val sections: List<SettingSection> = listOf(
         SettingSection(
             id = "cuenta",
             blockNumber = 1,
             title = "Cuenta e integraciones",
             icon = Icons.Outlined.PersonOutline,
-            summary = "Perfil, sesiones, seguridad e integraciones",
+            summary = "Perfil, sesiones, seguridad, APIs y My Dashboard",
             groups = listOf(
                 SettingGroup(
                     title = "Cuenta",
@@ -110,14 +112,20 @@ object SettingsSchema {
                     )
                 ),
                 SettingGroup(
-                    title = "Integraciones externas",
-                    footer = "Las letras se consultan en vivo desde LRCLIB. La búsqueda official audio de YouTube Data API v3 usa la variable YOUTUBE_API_KEY configurada en Secrets.",
+                    title = "Integraciones y My Dashboard",
+                    footer = "La configuración interna de la app (YouTube oficial + LRCLIB) viene preconfigurada y no se puede modificar. Desde My Dashboard puedes añadir tus propias APIs externas.",
                     items = listOf(
-                        SettingItem.Info("lrclib", "Letras LRCLIB", "Conectado"),
+                        SettingItem.Link(
+                            key = "abrirDashboard",
+                            label = "My Dashboard · Tus APIs",
+                            detail = "Conecta Spotify, Apple Music, YouTube y más automáticamente",
+                            route = "dashboard"
+                        ),
+                        SettingItem.Info("lrclib", "Letras LRCLIB (Integrado)", "Fijo · No modificable"),
                         SettingItem.Info(
                             "youtube",
-                            "YouTube Data API v3",
-                            if (YouTubeApi.isConfigured) "Conectado" else "Configura YOUTUBE_API_KEY en Secrets"
+                            "Motor YouTube interno",
+                            if (YouTubeApi.builtInApiKey.isNotEmpty()) "Integrado · No modificable" else "Integrado (búsqueda en vivo)"
                         )
                     )
                 ),
@@ -181,26 +189,32 @@ object SettingsSchema {
             blockNumber = 3,
             title = "Calidad de audio",
             icon = Icons.Outlined.GraphicEq,
-            summary = "Wi-Fi, datos móviles, ecualizador y formatos",
+            summary = "ULTRA Hi-Res, Wi-Fi, datos móviles y ecualizador",
             groups = listOf(
                 SettingGroup(
                     title = "Transmisión",
                     items = listOf(
-                        SettingItem.Choice("wifi", "Calidad con Wi-Fi", default = "high", options = qualityOptions),
-                        SettingItem.Choice("datos", "Calidad con datos móviles", default = "auto", options = qualityOptions),
-                        SettingItem.Choice("descarga", "Calidad de descarga", default = "normal", options = qualityOptions.drop(1))
+                        SettingItem.Choice("wifi", "Calidad con Wi-Fi", default = "ultra", options = qualityOptions),
+                        SettingItem.Choice("datos", "Calidad con datos móviles", default = "high", options = qualityOptions),
+                        SettingItem.Choice("descarga", "Calidad de descarga", default = "lossless", options = qualityOptions.drop(1))
                     )
                 ),
                 SettingGroup(
-                    title = "Motor de audio",
-                    footer = "La ecualización y los formatos dependen del motor nativo Android MediaPlayer y del archivo fuente.",
+                    title = "Motor de audio ULTRA",
+                    footer = "ULTRA prioriza transmisión de máxima resolución, ecualización de alta definición, mayor rango dinámico y limitador suave anti-distorsión.",
                     items = listOf(
+                        SettingItem.Toggle(
+                            "ultraDsp",
+                            "Procesamiento ULTRA Hi-Res",
+                            "Maximiza claridad, rango dinámico y nitidez en todo el motor",
+                            true
+                        ),
                         SettingItem.Choice(
                             "ecualizador",
                             "Ecualizador",
                             default = "flat",
                             options = listOf(
-                                ChoiceOption("flat", "Plano"),
+                                ChoiceOption("flat", "Plano (Referencia)"),
                                 ChoiceOption("bass", "Más graves"),
                                 ChoiceOption("vocal", "Voces"),
                                 ChoiceOption("acoustic", "Acústico"),
@@ -211,7 +225,7 @@ object SettingsSchema {
                         SettingItem.Choice(
                             "refuerzoVolumen",
                             "Refuerzo de potencia",
-                            default = "max",
+                            default = "ultra",
                             options = listOf(
                                 ChoiceOption("off", "Estándar (100%)"),
                                 ChoiceOption("alto", "Potente (+10 dB)"),
@@ -219,7 +233,7 @@ object SettingsSchema {
                                 ChoiceOption("ultra", "Ultra (+24 dB)")
                             )
                         ),
-                        SettingItem.Info("formatos", "Formatos compatibles", "MP3, AAC, M4A, WAV, FLAC, OGG")
+                        SettingItem.Info("formatos", "Formatos compatibles", "FLAC, WAV, ALAC, AAC, MP3, OGG · 24-bit")
                     )
                 )
             )
@@ -556,6 +570,45 @@ object SettingsSchema {
                         SettingItem.Info("licencias", "Fuentes y licencias", "Geist · LRCLIB · Material Icons"),
                         SettingItem.Info("privacidadDoc", "Privacidad", "Tus datos permanecen en este teléfono"),
                         SettingItem.Info("soporte", "Contacto y soporte", "ESSNT MUSIC Official")
+                    )
+                )
+            )
+        ),
+        SettingSection(
+            id = "gestos",
+            blockNumber = 15,
+            title = "Gestos",
+            icon = Icons.Outlined.TouchApp,
+            summary = "Deslizar para eliminar, añadir o reproducir a continuación",
+            groups = listOf(
+                SettingGroup(
+                    title = "Gestos en listas, playlists y cola",
+                    footer = "Desliza cualquier canción a la derecha para ponerla a continuación, o hacia la izquierda en tus playlists y cola para quitarla o añadirla rápido.",
+                    items = listOf(
+                        SettingItem.Toggle(
+                            "deslizarSiguiente",
+                            "Deslizar derecha: Reproducir a continuación",
+                            "Inserta la pista justo después de la canción actual",
+                            true
+                        ),
+                        SettingItem.Toggle(
+                            "deslizarEliminar",
+                            "Deslizar izquierda: Eliminar o añadir",
+                            "Elimina en playlists y cola; en otras listas añade a tu lista o cola",
+                            true
+                        ),
+                        SettingItem.Toggle(
+                            "deslizarReproductor",
+                            "Deslizar portada para cambiar de canción",
+                            "Pasa a la canción anterior o siguiente deslizando sobre la carátula",
+                            true
+                        ),
+                        SettingItem.Toggle(
+                            "hapticaGestos",
+                            "Vibración háptica en gestos",
+                            "Confirma con una vibración breve cuando se activa el gesto",
+                            true
+                        )
                     )
                 )
             )

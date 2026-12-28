@@ -32,7 +32,7 @@ object LyricsApi {
                 out.add(LyricLine(at = minutes * 60f + seconds, text = text))
             }
         }
-        return out
+        return out.sortedBy { it.at }
     }
 
     private fun cleanForLyrics(raw: String): String {

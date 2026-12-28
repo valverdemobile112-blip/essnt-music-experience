@@ -77,6 +77,8 @@ data class EssntUiState(
     val accounts: List<UserAccount> = emptyList(),
     val currentAccountId: String? = null,
     val menuTrackId: String? = null,
+    val menuYouTubeTrack: YouTubeTrack? = null,
+    val menuYouTubeContextPlaylistId: String? = null,
     val pickerTrackId: String? = null,
     val pickerYouTubeTrack: YouTubeTrack? = null,
     val showAccountSwitcher: Boolean = false,
@@ -163,9 +165,11 @@ data class EssntUiState(
     val lastVerifiedSha256: String? = null,
     val lastUpdateCheck: String = "Sin comprobar",
     val lastUpdatedDate: String = "28 dic 2026",
-    // Modular architecture, Flow sessions & Insights
+    // Modular architecture, Flow sessions, My Dashboard APIs & Insights
     val flowSessions: List<FlowSession> = emptyList(),
     val disabledModules: Set<String> = emptySet(),
+    val dashboardApis: List<DashboardApiConnection> = emptyList(),
+    val ytAlbumLoading: Boolean = false,
     // First-launch onboarding, custom avatar, and Firebase Cloud sync state
     val onboardingCompleted: Boolean = false,
     val userFirstName: String = "",
@@ -232,11 +236,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var equalizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var bassBoost: BassBoost? = null
-    private var ytGlobalEnhancer: LoudnessEnhancer? = null
     private var loadedLocalUri: String? = null
     private var crossfadeTriggeredForTrackId: String? = null
     private var lastAutoEndedVideoId: String? = null
     private var lastAutoAdvanceAtMs: Long = 0L
+    @Volatile
+    private var lastYtProgressAtMs: Long = 0L
+    @Volatile
+    private var lastYtSeekAtMs: Long = 0L
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioManager by lazy {
         getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -321,6 +328,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val cleanYtLiked = p.ytLiked.filter { it.videoId !in brokenIds }.distinctBy { it.videoId }
             val cleanYtPlaylists = p.ytUserPlaylists.filterNot { it.id.startsWith("PL_umberto_") }
 
+            val connectedYtOverride = p.dashboardApis
+                .firstOrNull { it.provider == ApiProviderType.YOUTUBE && it.connected && it.apiKeyOrToken.isNotBlank() }
+                ?.apiKeyOrToken
+            YouTubeApi.setDashboardApiKeyOverride(connectedYtOverride)
+
             EssntUiState(
                 onboardingCompleted = p.onboardingCompleted,
                 userFirstName = p.firstName,
@@ -368,7 +380,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 lastUpdateCheck = p.lastUpdateCheck,
                 lastUpdatedDate = p.lastUpdatedDate,
                 flowSessions = p.flowSessions,
-                disabledModules = p.disabledModules.toSet()
+                disabledModules = p.disabledModules.toSet(),
+                dashboardApis = p.dashboardApis.map { it.copy(verifying = false) }
             )
         }.getOrDefault(
             EssntUiState(
@@ -427,7 +440,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 lastUpdateCheck = s.lastUpdateCheck,
                 lastUpdatedDate = s.lastUpdatedDate,
                 flowSessions = s.flowSessions,
-                disabledModules = s.disabledModules.toList()
+                disabledModules = s.disabledModules.toList(),
+                dashboardApis = s.dashboardApis.map { it.copy(verifying = false) }
             )
             runCatching {
                 prefs.edit().putString("state_json", json.encodeToString(payload)).apply()
@@ -447,13 +461,28 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 if (!s.playing) continue
                 if (isFullSecond && s.sleepAt != null && System.currentTimeMillis() >= s.sleepAt) {
                     pauseMediaPlayer()
-                    releaseYtGlobalEnhancer()
                     _state.update { it.copy(playing = false, sleepAt = null) }
                     showToast("Temporizador finalizado")
                     continue
                 }
                 if (s.activeYouTubeTrack != null) {
-                    if (isFullSecond) {
+                    val nowMs = System.currentTimeMillis()
+                    val elapsedSinceReport = nowMs - lastYtProgressAtMs
+                    // Keep lyrics & time advancing smoothly if WebView throttles JS ticks
+                    if (lastYtProgressAtMs > 0L && elapsedSinceReport >= 320L) {
+                        val stepSec = 0.2f * s.playbackSpeed.coerceIn(0.5f, 2f)
+                        val dur = s.ytDurationSec
+                        val nextFloat = (s.ytPositionSec + stepSec).let {
+                            if (dur > 0f) it.coerceAtMost(dur) else it
+                        }
+                        _state.update {
+                            it.copy(
+                                ytPositionSec = nextFloat,
+                                ytPosition = nextFloat.toInt(),
+                                seconds = if (isFullSecond) it.seconds + 1 else it.seconds
+                            )
+                        }
+                    } else if (isFullSecond) {
                         _state.update { it.copy(seconds = it.seconds + 1) }
                     }
                     continue
@@ -537,29 +566,40 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun isUltraQualitySelected(): Boolean {
+        val s = _state.value
+        return s.getSettingBool("calidad", "ultraDsp") ||
+            s.getSettingString("calidad", "wifi") == "ultra" ||
+            s.getSettingString("calidad", "datos") == "ultra"
+    }
+
     private fun computeLoudnessGainMb(): Int {
         val s = _state.value
         val normalizeBonus = if (s.getSettingBool("calidad", "normalizar")) 300 else 0
+        val ultraClarityBonus = if (isUltraQualitySelected()) 250 else 0
         val boostBonus = when (s.getSettingString("calidad", "refuerzoVolumen")) {
             "ultra" -> 2400
             "max" -> 1800
             "alto" -> 1000
             else -> 0
         }
-        return (normalizeBonus + boostBonus).coerceIn(0, 2700)
+        return (normalizeBonus + ultraClarityBonus + boostBonus).coerceIn(0, 2900)
     }
 
     private fun computeBassStrength(): Short {
-        return when (_state.value.getSettingString("calidad", "refuerzoVolumen")) {
+        val ultraExtra = if (isUltraQualitySelected()) 80 else 0
+        val base = when (_state.value.getSettingString("calidad", "refuerzoVolumen")) {
             "ultra" -> 480
             "max" -> 320
             "alto" -> 180
             else -> 0
-        }.toShort()
+        }
+        return (base + ultraExtra).coerceIn(0, 620).toShort()
     }
 
     private fun applyAudioEffects(sessionId: Int) {
         releaseAudioEffects()
+        if (sessionId <= 0) return
         runCatching {
             val eq = Equalizer(0, sessionId)
             applyEqualizerPreset(eq, _state.value.getSettingString("calidad", "ecualizador"))
@@ -584,35 +624,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
             bassBoost = bb
         }
-    }
-
-    /**
-     * Safely enables a global LoudnessEnhancer (session 0) strictly while YouTube is actively
-     * playing with volume boost enabled; immediately released on pause/stop so other apps are unaffected.
-     */
-    private fun syncYtGlobalBoost() {
-        val s = _state.value
-        val gainMb = computeLoudnessGainMb()
-        val shouldBoost = s.playing && s.activeYouTubeTrack != null && gainMb > 0
-        if (!shouldBoost) {
-            releaseYtGlobalEnhancer()
-            return
-        }
-        runCatching {
-            val enhancer = ytGlobalEnhancer ?: LoudnessEnhancer(0).also { ytGlobalEnhancer = it }
-            enhancer.setTargetGain(gainMb)
-            enhancer.enabled = true
-        }.onFailure {
-            ytGlobalEnhancer = null
-        }
-    }
-
-    private fun releaseYtGlobalEnhancer() {
-        runCatching {
-            ytGlobalEnhancer?.enabled = false
-            ytGlobalEnhancer?.release()
-        }
-        ytGlobalEnhancer = null
     }
 
     private fun syncPlaybackService() {
@@ -677,7 +688,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun stopPlaybackAndService() {
         pauseMediaPlayer()
-        releaseYtGlobalEnhancer()
         _state.update { it.copy(playing = false) }
         EssntPlaybackService.stop(getApplication())
     }
@@ -688,12 +698,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val range = eq.bandLevelRange
         val min = range[0].toInt()
         val max = range[1].toInt()
+        val ultraDsp = isUltraQualitySelected()
         val ratios = when (preset) {
             "bass" -> listOf(0.85f, 0.55f, 0.0f, 0.1f, 0.15f)
             "vocal" -> listOf(-0.15f, 0.15f, 0.65f, 0.55f, 0.15f)
             "acoustic" -> listOf(0.35f, 0.25f, 0.1f, 0.35f, 0.4f)
             "club" -> listOf(0.8f, 0.45f, -0.1f, 0.35f, 0.65f)
-            else -> listOf(0f, 0f, 0f, 0f, 0f)
+            else -> if (ultraDsp) listOf(0.22f, 0.10f, 0.0f, 0.14f, 0.28f) else listOf(0f, 0f, 0f, 0f, 0f)
         }
         for (i in 0 until bands) {
             val ratio = ratios.getOrElse(i) { 0f }
@@ -783,7 +794,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 val targetVol = _state.value.volume
                 if (seekToSec != null) mp.seekTo((seekToSec * 1000).coerceAtLeast(0))
                 if (play) {
-                    releaseYtGlobalEnhancer()
                     requestAudioFocus()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         runCatching {
@@ -973,8 +983,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             )
         }
         lastAutoEndedVideoId = null
+        lastYtProgressAtMs = 0L
         startYouTubeFadeIn()
-        syncYtGlobalBoost()
         syncPlaybackService()
         persistLater()
         if (recordHistory) {
@@ -1027,8 +1037,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun syncYouTubePlaying(isPlaying: Boolean) {
         if (_state.value.activeYouTubeTrack != null && _state.value.playing != isPlaying) {
+            if (isPlaying) lastYtProgressAtMs = System.currentTimeMillis()
             _state.update { it.copy(playing = isPlaying) }
-            syncYtGlobalBoost()
             syncPlaybackService()
         }
     }
@@ -1040,7 +1050,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun updateYouTubeProgressFloat(currentSec: Float, durationSec: Float) {
         val before = _state.value
         val activeYt = before.activeYouTubeTrack ?: return
-        val cleanCur = currentSec.coerceAtLeast(0f)
+        val nowMs = System.currentTimeMillis()
+        lastYtProgressAtMs = nowMs
+        val justSought = nowMs - lastYtSeekAtMs < 700L
+        val rawCur = currentSec.coerceAtLeast(0f)
+        val cleanCur = if (justSought && kotlin.math.abs(rawCur - before.ytSeekTargetSec.toFloat()) > 2.5f) {
+            before.ytSeekTargetSec.toFloat()
+        } else {
+            rawCur
+        }
         val cleanDur = durationSec.coerceAtLeast(0f)
         val cleanCurInt = cleanCur.toInt()
         val cleanDurInt = cleanDur.toInt()
@@ -1073,15 +1091,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
 
         // Rock-solid auto-advance watchdog in case WebView drops onStateChange(0)
-        if (before.playing &&
+        if (!justSought &&
+            before.playing &&
             cleanDur > 3f &&
             remaining <= (if (crossfadeSec > 0) 0.45f else 0.35f) &&
             lastAutoEndedVideoId != activeYt.videoId
         ) {
-            val now = System.currentTimeMillis()
-            if (now - lastAutoAdvanceAtMs > 1500L) {
+            if (nowMs - lastAutoAdvanceAtMs > 1500L) {
                 lastAutoEndedVideoId = activeYt.videoId
-                lastAutoAdvanceAtMs = now
+                lastAutoAdvanceAtMs = nowMs
                 next(auto = true)
             }
         }
@@ -1147,7 +1165,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         if (s.activeYouTubeTrack != null) {
             _state.update { it.copy(playing = !it.playing) }
-            syncYtGlobalBoost()
             syncPlaybackService()
             return
         }
@@ -1166,9 +1183,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun seek(seconds: Int) {
         val s = _state.value
         if (s.activeYouTubeTrack != null) {
-            val maxYt = s.ytDuration.coerceAtLeast(1)
+            val maxYt = if (s.ytDuration > 0) s.ytDuration else maxOf(seconds, 600)
             val clampedYt = seconds.coerceIn(0, maxYt)
             lastAutoEndedVideoId = null
+            lastYtSeekAtMs = System.currentTimeMillis()
             _state.update {
                 it.copy(
                     ytPosition = clampedYt,
@@ -1291,7 +1309,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     _state.update { it.copy(playing = true) }
                 } else if (auto) {
                     _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
-                    releaseYtGlobalEnhancer()
                 }
                 return
             }
@@ -1302,7 +1319,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 if (raw >= s.ytQueue.size) {
                     if (auto && s.repeat == RepeatMode.OFF && !s.autoplay) {
                         _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
-                        releaseYtGlobalEnhancer()
                         return
                     }
                     0
@@ -1781,13 +1797,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (!staleTokenToClear.isNullOrBlank()) {
             clearCachedGoogleToken(staleTokenToClear)
         }
-        return suspendCancellableCoroutine { cont ->
+        val preferredEmail = _state.value.googleAuthEmail?.takeIf { it.contains("@") }
+        suspend fun queryClient(accountEmail: String?): YouTubeTokenBundle? = suspendCancellableCoroutine { cont ->
             val started = runCatching {
                 val builder = AuthorizationRequest.builder()
                     .setRequestedScopes(listOf(Scope(YouTubeAccountApi.SCOPE_YOUTUBE_SSL)))
-                val email = _state.value.googleAuthEmail?.takeIf { it.contains("@") }
-                if (!email.isNullOrBlank()) {
-                    builder.setAccount(Account(email, "com.google"))
+                if (!accountEmail.isNullOrBlank()) {
+                    builder.setAccount(Account(accountEmail, "com.google"))
                 }
                 Identity.getAuthorizationClient(getApplication<Application>())
                     .authorize(builder.build())
@@ -1812,6 +1828,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }.isSuccess
             if (!started && cont.isActive) cont.resume(null)
         }
+        // Try default (unspecified account) or preferred account so a secondary Google account isn't blocked
+        return (if (preferredEmail != null) queryClient(preferredEmail) ?: queryClient(null) else queryClient(null))
     }
 
     private suspend fun refreshYouTubeTokenIfNeeded(current: YouTubeTokenBundle, force: Boolean): YouTubeTokenBundle? {
@@ -1868,6 +1886,40 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         syncYouTubeAccount(showFeedback = true)
     }
 
+    fun syncYouTubePublicHandle(handleOrUrl: String) {
+        val clean = handleOrUrl.trim()
+        if (clean.isEmpty()) {
+            _state.update { it.copy(ytAccountError = "Escribe tu @usuario de YouTube (ejemplo: @miusuario).") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(ytAccountLoading = true, ytAccountError = null) }
+            YouTubeAccountApi.fetchPublicChannelAndPlaylists(clean)
+                .onSuccess { (profile, playlists) ->
+                    _state.update {
+                        it.copy(
+                            ytAccountLoading = false,
+                            ytProfile = profile,
+                            ytUserPlaylists = playlists,
+                            ytAccountError = null,
+                            ytNeedsReconnect = false,
+                            showYouTubeAuthBubble = false
+                        )
+                    }
+                    persistLater()
+                    showToast("${profile.title}: ${playlists.size} playlists públicas importadas")
+                }
+                .onFailure { err ->
+                    _state.update {
+                        it.copy(
+                            ytAccountLoading = false,
+                            ytAccountError = err.message ?: "No se pudo importar ese canal público de YouTube."
+                        )
+                    }
+                }
+        }
+    }
+
     fun connectYouTubeWithTokenOrCode(rawInput: String) {
         val clean = rawInput.trim()
         if (clean.isEmpty()) {
@@ -1901,7 +1953,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncYouTubeAccount(showFeedback: Boolean = false) {
-        val currentTokens = _state.value.ytTokens ?: return
+        val currentTokens = _state.value.ytTokens
+        if (currentTokens == null || currentTokens.accessToken.isBlank()) {
+            val handle = _state.value.ytProfile?.handle?.takeIf { it.startsWith("@") }
+            if (!handle.isNullOrBlank()) syncYouTubePublicHandle(handle)
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(ytAccountLoading = true, ytAccountError = null) }
             var activeToken = refreshYouTubeTokenIfNeeded(currentTokens, force = false) ?: currentTokens
@@ -1911,7 +1968,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             var playlistsRes = YouTubeAccountApi.fetchMyPlaylists(access)
             var likedRes = YouTubeAccountApi.fetchMyLikedVideos(access)
 
-            // Retry once with cache-cleared silent AuthorizationClient / refreshToken renewal if token expired (401/scope)
             val initialErr = profileRes.exceptionOrNull() ?: playlistsRes.exceptionOrNull() ?: likedRes.exceptionOrNull()
             if (isAuthError(initialErr)) {
                 val renewed = refreshYouTubeTokenIfNeeded(activeToken, force = true)
@@ -1924,7 +1980,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // Fallback to channel's Liked Videos playlist (LL / relatedPlaylists.likes) if myRating=like is empty or failed
+            // If Data API still failed with 401/403, verify if the granted token actually includes YouTube scope
+            val remainingErr = profileRes.exceptionOrNull() ?: playlistsRes.exceptionOrNull()
+            val scopeMissing = isAuthError(remainingErr) && !YouTubeAccountApi.verifyHasYouTubeScope(access)
+
             val likesPlaylistId = profileRes.getOrNull()?.likesPlaylistId
                 ?: _state.value.ytProfile?.likesPlaylistId
                 ?: "LL"
@@ -1943,12 +2002,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val profileErr = profileRes.exceptionOrNull()
             val likedErr = likedRes.exceptionOrNull()
             val fatalErr = when {
+                scopeMissing -> YouTubeApiException(403, "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "El token actual no tiene permiso de YouTube. Toca Reconectar con Google y acepta el permiso de YouTube.")
                 playlistsErr != null -> playlistsErr
                 profileErr != null && playlists.isEmpty() -> profileErr
                 likedErr != null && playlists.isEmpty() && liked.isEmpty() -> likedErr
                 else -> null
             }
-            val needsReconnect = isAuthError(fatalErr)
+            val needsReconnect = scopeMissing || isAuthError(fatalErr)
 
             _state.update {
                 it.copy(
@@ -1977,21 +2037,29 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(selectedYtPlaylist = playlist, selectedYtPlaylistItems = emptyList(), selectedYtPlaylistLoading = true)
         }
-        if (currentTokens == null || currentTokens.accessToken.isBlank()) {
-            _state.update { it.copy(selectedYtPlaylistLoading = false) }
-            showToast("Conecta tu cuenta de YouTube para abrir tus playlists")
-            return
-        }
         viewModelScope.launch {
-            var activeToken = refreshYouTubeTokenIfNeeded(currentTokens, force = false) ?: currentTokens
-            var res = YouTubeAccountApi.fetchPlaylistItems(activeToken.accessToken, playlist.id)
-            if (isAuthError(res.exceptionOrNull())) {
-                val renewed = refreshYouTubeTokenIfNeeded(activeToken, force = true)
-                if (renewed != null) {
-                    activeToken = renewed
-                    res = YouTubeAccountApi.fetchPlaylistItems(renewed.accessToken, playlist.id)
+            var res: Result<List<YouTubeTrack>> = if (currentTokens != null && currentTokens.accessToken.isNotBlank()) {
+                var activeToken = refreshYouTubeTokenIfNeeded(currentTokens, force = false) ?: currentTokens
+                var apiRes = YouTubeAccountApi.fetchPlaylistItems(activeToken.accessToken, playlist.id)
+                if (isAuthError(apiRes.exceptionOrNull())) {
+                    val renewed = refreshYouTubeTokenIfNeeded(activeToken, force = true)
+                    if (renewed != null) {
+                        apiRes = YouTubeAccountApi.fetchPlaylistItems(renewed.accessToken, playlist.id)
+                    }
+                }
+                apiRes
+            } else {
+                YouTubeAccountApi.fetchPublicPlaylistItems(playlist.id)
+            }
+
+            // If Data API failed (e.g. accessNotConfigured) or returned error, try keyless public playlist fetch
+            if (res.isFailure) {
+                val publicRes = YouTubeAccountApi.fetchPublicPlaylistItems(playlist.id)
+                if (publicRes.isSuccess && !publicRes.getOrNull().isNullOrEmpty()) {
+                    res = publicRes
                 }
             }
+
             res.onSuccess { tracks ->
                 _state.update { it.copy(selectedYtPlaylistItems = tracks, selectedYtPlaylistLoading = false, ytAccountError = null) }
             }.onFailure { err ->
@@ -2483,6 +2551,144 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addYouTubeToLocalPlaylist(playlistId: String, yt: YouTubeTrack): Boolean {
+        val target = _state.value.playlists.firstOrNull { it.id == playlistId } ?: return false
+        if (target.ytTracks.any { it.videoId == yt.videoId }) return false
+        var updated: Playlist? = null
+        _state.update { s ->
+            s.copy(playlists = s.playlists.map {
+                if (it.id == playlistId) it.copy(ytTracks = it.ytTracks + yt).also { pl -> updated = pl } else it
+            })
+        }
+        persistLater()
+        val pl = updated
+        if (pl != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch { cloudRepo.upsertPlaylist(pl) }
+        }
+        return true
+    }
+
+    fun removeYouTubeFromLocalPlaylist(playlistId: String, videoId: String) {
+        val before = _state.value.playlists
+        var removedTitle: String? = null
+        var restoredTrack: YouTubeTrack? = null
+        var updated: Playlist? = null
+        _state.update { s ->
+            s.copy(playlists = s.playlists.map {
+                if (it.id == playlistId) {
+                    val found = it.ytTracks.firstOrNull { t -> t.videoId == videoId }
+                    restoredTrack = found
+                    removedTitle = found?.title
+                    it.copy(ytTracks = it.ytTracks.filterNot { t -> t.videoId == videoId }).also { pl -> updated = pl }
+                } else it
+            })
+        }
+        persistLater()
+        val pl = updated
+        if (pl != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch { cloudRepo.upsertPlaylist(pl) }
+        }
+        if (restoredTrack != null) {
+            showToast("Quitada “${removedTitle ?: "canción"}”", "Deshacer") {
+                _state.update { it.copy(playlists = before) }
+                persistLater()
+            }
+        }
+    }
+
+    fun createLocalPlaylistWithYouTubeTrack(title: String, description: String = "", yt: YouTubeTrack): String {
+        val newId = savePlaylist(null, title.trim(), description.trim())
+        addYouTubeToLocalPlaylist(newId, yt)
+        showToast("Lista “${title.trim()}” creada con la canción")
+        return newId
+    }
+
+    fun playYouTubeNext(yt: YouTubeTrack) {
+        val cur = _state.value
+        if (cur.activeYouTubeTrack == null || cur.ytQueue.isEmpty()) {
+            playYouTubeQueue(listOf(yt), 0, "A continuación")
+            showToast("Reproduciendo “${yt.title}”")
+            return
+        }
+        _state.update { s ->
+            val currentVid = s.activeYouTubeTrack?.videoId ?: s.ytQueue.getOrNull(s.ytQueueIndex)?.videoId
+            val cleaned = s.ytQueue.filterIndexed { i, t -> t.videoId != yt.videoId || i == s.ytQueueIndex }.toMutableList()
+            val curPos = cleaned.indexOfFirst { it.videoId == currentVid }.let { if (it >= 0) it else s.ytQueueIndex.coerceIn(0, cleaned.lastIndex) }
+            val insertAt = (curPos + 1).coerceIn(0, cleaned.size)
+            cleaned.add(insertAt, yt)
+            s.copy(ytQueue = cleaned, ytQueueIndex = curPos.coerceAtLeast(0))
+        }
+        persistLater()
+        showToast("Sonará a continuación: ${yt.title}")
+    }
+
+    fun addYouTubeToQueue(yt: YouTubeTrack) {
+        val cur = _state.value
+        if (cur.activeYouTubeTrack == null || cur.ytQueue.isEmpty()) {
+            playYouTubeQueue(listOf(yt), 0, "Cola de reproducción")
+            showToast("Reproduciendo “${yt.title}”")
+            return
+        }
+        _state.update { s ->
+            val cleaned = s.ytQueue.filterIndexed { i, t -> t.videoId != yt.videoId || i == s.ytQueueIndex }
+            s.copy(ytQueue = cleaned + yt)
+        }
+        persistLater()
+        showToast("Agregada a la cola")
+    }
+
+    fun removeFromYtQueue(queueIndex: Int) {
+        val before = _state.value.ytQueue
+        val beforeIdx = _state.value.ytQueueIndex
+        val activeId = _state.value.activeYouTubeTrack?.videoId
+        val target = before.getOrNull(queueIndex) ?: return
+        if (target.videoId == activeId && queueIndex == beforeIdx) {
+            showToast("No puedes quitar la canción que suena ahora")
+            return
+        }
+        _state.update { s ->
+            val updated = s.ytQueue.filterIndexed { i, _ -> i != queueIndex }
+            val newIdx = if (queueIndex < s.ytQueueIndex) (s.ytQueueIndex - 1).coerceAtLeast(0) else s.ytQueueIndex
+            s.copy(ytQueue = updated, ytQueueIndex = newIdx.coerceAtMost((updated.size - 1).coerceAtLeast(0)))
+        }
+        persistLater()
+        showToast("Quitada de la cola", "Deshacer") {
+            _state.update { it.copy(ytQueue = before, ytQueueIndex = beforeIdx) }
+            persistLater()
+        }
+    }
+
+    fun openYouTubeTrackAlbum(yt: YouTubeTrack, onPlayed: () -> Unit = {}) {
+        val (artist, songTitle) = MusicMetadataApi.cleanTrackQuery(yt.title, yt.channelTitle)
+        viewModelScope.launch {
+            _state.update { it.copy(ytAlbumLoading = true) }
+            val albums = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { MusicMetadataApi.fetchItunesAlbums(artist.ifBlank { yt.channelTitle }) }.getOrDefault(emptyList())
+            }
+            val matchingAlbum = albums.firstOrNull { a ->
+                a.title.contains(songTitle, ignoreCase = true) || songTitle.contains(a.title, ignoreCase = true)
+            } ?: albums.firstOrNull()
+            if (matchingAlbum != null) {
+                val tracks = YouTubeApi.searchOfficialAudio("${matchingAlbum.artistName} ${matchingAlbum.title}", maxResults = 20)
+                    .getOrDefault(emptyList())
+                _state.update { it.copy(ytAlbumLoading = false) }
+                if (tracks.isNotEmpty()) {
+                    playYouTubeQueue(tracks, 0, "Álbum · ${matchingAlbum.title}")
+                    onPlayed()
+                    return@launch
+                }
+            }
+            val fallback = YouTubeApi.searchOfficialAudio("$artist $songTitle album", maxResults = 16).getOrDefault(emptyList())
+            _state.update { it.copy(ytAlbumLoading = false) }
+            if (fallback.isNotEmpty()) {
+                playYouTubeQueue(fallback, 0, "Álbum de ${artist.ifBlank { yt.channelTitle }}")
+                onPlayed()
+            } else {
+                showToast("No se encontraron pistas del álbum")
+            }
+        }
+    }
+
     // History & search history
     fun clearHistory() {
         val before = _state.value.history
@@ -2668,9 +2874,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         _state.update { s ->
             s.copy(settings = s.settings + (SettingsSchema.settingKey(section, key) to value))
         }
-        if (section == "calidad" && key == "ecualizador") {
-            equalizer?.let { eq -> runCatching { applyEqualizerPreset(eq, value) } }
-        } else if (section == "calidad" && (key == "normalizar" || key == "refuerzoVolumen")) {
+        if (section == "calidad") {
+            equalizer?.let { eq ->
+                runCatching { applyEqualizerPreset(eq, _state.value.getSettingString("calidad", "ecualizador")) }
+            }
             val gainMb = computeLoudnessGainMb()
             loudnessEnhancer?.let { le ->
                 runCatching {
@@ -2689,7 +2896,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            syncYtGlobalBoost()
         } else if (section == "reproduccion" && key == "segundoPlano") {
             syncPlaybackService()
         }
@@ -2698,6 +2904,84 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun setSetting(section: String, key: String, value: Boolean) {
         setSetting(section, key, value.toString())
+    }
+
+    // My Dashboard — User External APIs (Spotify, Apple Music, YouTube, Custom)
+    private fun syncYouTubeOverrideFromDashboard(apis: List<DashboardApiConnection>) {
+        val activeYtKey = apis.firstOrNull {
+            it.provider == ApiProviderType.YOUTUBE && it.connected && it.apiKeyOrToken.isNotBlank()
+        }?.apiKeyOrToken
+        YouTubeApi.setDashboardApiKeyOverride(activeYtKey)
+    }
+
+    fun addAndConnectDashboardApi(
+        provider: ApiProviderType,
+        customName: String,
+        apiKeyOrToken: String,
+        secondarySecret: String = "",
+        baseUrl: String = ""
+    ) {
+        val cleanKey = apiKeyOrToken.trim()
+        if (cleanKey.isEmpty()) {
+            showToast("Ingresa una API Key o Token para conectar")
+            return
+        }
+        val entry = DashboardApiConnection(
+            id = "api-${System.currentTimeMillis()}",
+            provider = provider,
+            name = customName.trim().ifBlank { provider.label },
+            apiKeyOrToken = cleanKey,
+            secondarySecret = secondarySecret.trim(),
+            baseUrl = baseUrl.trim(),
+            connected = false,
+            verifying = true,
+            statusDetail = "Conectando automáticamente…"
+        )
+        _state.update { s ->
+            s.copy(dashboardApis = listOf(entry) + s.dashboardApis)
+        }
+        persistLater()
+        viewModelScope.launch {
+            val verified = DashboardApiClient.connectAndVerify(entry)
+            _state.update { s ->
+                val updated = s.dashboardApis.map { if (it.id == entry.id) verified else it }
+                syncYouTubeOverrideFromDashboard(updated)
+                s.copy(dashboardApis = updated)
+            }
+            persistLater()
+            showToast(if (verified.connected) "${verified.name} conectada automáticamente" else verified.statusDetail)
+        }
+    }
+
+    fun testDashboardApi(id: String) {
+        val existing = _state.value.dashboardApis.firstOrNull { it.id == id } ?: return
+        _state.update { s ->
+            s.copy(
+                dashboardApis = s.dashboardApis.map {
+                    if (it.id == id) it.copy(verifying = true, statusDetail = "Verificando conexión…") else it
+                }
+            )
+        }
+        viewModelScope.launch {
+            val verified = DashboardApiClient.connectAndVerify(existing)
+            _state.update { s ->
+                val updated = s.dashboardApis.map { if (it.id == id) verified else it }
+                syncYouTubeOverrideFromDashboard(updated)
+                s.copy(dashboardApis = updated)
+            }
+            persistLater()
+            showToast(if (verified.connected) "${verified.name} conectada" else verified.statusDetail)
+        }
+    }
+
+    fun removeDashboardApi(id: String) {
+        _state.update { s ->
+            val updated = s.dashboardApis.filterNot { it.id == id }
+            syncYouTubeOverrideFromDashboard(updated)
+            s.copy(dashboardApis = updated)
+        }
+        persistLater()
+        showToast("API eliminada de My Dashboard")
     }
 
     // Internal Modules (ESSNT 4.0)
@@ -2970,6 +3254,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     // Global sheets & toast
     fun openTrackMenu(trackId: String?) = _state.update { it.copy(menuTrackId = trackId) }
+    fun openYouTubeTrackMenu(yt: YouTubeTrack?, contextPlaylistId: String? = null) =
+        _state.update { it.copy(menuYouTubeTrack = yt, menuYouTubeContextPlaylistId = contextPlaylistId) }
     fun openPlaylistPicker(trackId: String?) = _state.update { it.copy(pickerTrackId = trackId) }
     fun setAccountSwitcherVisible(show: Boolean) = _state.update { it.copy(showAccountSwitcher = show) }
     fun setProfileSheetVisible(show: Boolean) = _state.update { it.copy(showProfileSheet = show) }
@@ -2999,7 +3285,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         PlaybackServiceBridge.onPrevious = null
         PlaybackServiceBridge.onStop = null
         EssntPlaybackService.stop(getApplication())
-        releaseYtGlobalEnhancer()
         releaseMediaPlayer()
     }
 }

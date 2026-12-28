@@ -49,7 +49,8 @@ data class Playlist(
     val description: String,
     val owner: String,
     val trackIds: List<String>,
-    val editorial: Boolean = false
+    val editorial: Boolean = false,
+    val ytTracks: List<YouTubeTrack> = emptyList()
 )
 
 data class RadioStation(
@@ -152,6 +153,28 @@ data class UpdateManifest(
 )
 
 @Serializable
+enum class ApiProviderType(val label: String, val hint: String) {
+    SPOTIFY("Spotify", "Bearer token o Client ID + Client Secret"),
+    APPLE_MUSIC("Apple Music", "MusicKit Developer Token (JWT)"),
+    YOUTUBE("YouTube Data API v3", "Clave de API de Google Cloud (AIza...)"),
+    CUSTOM("Personalizada / Otra", "Endpoint HTTPS + API Key o Bearer Token")
+}
+
+@Serializable
+data class DashboardApiConnection(
+    val id: String,
+    val provider: ApiProviderType,
+    val name: String,
+    val apiKeyOrToken: String,
+    val secondarySecret: String = "",
+    val baseUrl: String = "",
+    val connected: Boolean = false,
+    val verifying: Boolean = false,
+    val statusDetail: String = "Sin comprobar",
+    val lastCheckedAtMs: Long = 0L
+)
+
+@Serializable
 data class PersistedState(
     val onboardingCompleted: Boolean = false,
     val firstName: String = "",
@@ -196,7 +219,8 @@ data class PersistedState(
     val lastUpdateCheck: String = "Nunca comprobado",
     val lastUpdatedDate: String = "28 dic 2026",
     val flowSessions: List<FlowSession> = emptyList(),
-    val disabledModules: List<String> = emptyList()
+    val disabledModules: List<String> = emptyList(),
+    val dashboardApis: List<DashboardApiConnection> = emptyList()
 )
 
 data class SearchResults(

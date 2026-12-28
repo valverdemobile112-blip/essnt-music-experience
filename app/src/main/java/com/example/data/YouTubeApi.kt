@@ -115,10 +115,27 @@ object YouTubeApi {
 
     val FALLBACK_TRACKS: List<YouTubeTrack> get() = DEFAULT_LICENSED_TRACKS
 
-    val apiKey: String
+    @Volatile
+    var dashboardApiKeyOverride: String = ""
+        private set
+
+    fun setDashboardApiKeyOverride(key: String?) {
+        val clean = key?.trim().orEmpty()
+        if (clean != dashboardApiKeyOverride) {
+            dashboardApiKeyOverride = clean
+            clearCache()
+        }
+    }
+
+    val builtInApiKey: String
         get() = runCatching { BuildConfig.YOUTUBE_API_KEY }.getOrDefault("").trim().let {
             if (it.isEmpty() || it == PLACEHOLDER_VALUE || it == LEGACY_FAKE_KEY) "" else it
         }
+
+    val apiKey: String
+        get() = dashboardApiKeyOverride.takeIf {
+            it.isNotEmpty() && it != PLACEHOLDER_VALUE && it != LEGACY_FAKE_KEY
+        } ?: builtInApiKey
 
     val hasRealApiKey: Boolean
         get() = apiKey.isNotEmpty()

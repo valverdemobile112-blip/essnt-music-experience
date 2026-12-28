@@ -30,8 +30,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Add
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
@@ -83,6 +87,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.Track
 import com.example.data.UpdaterApi
 import com.example.data.YouTubeApi
 import com.example.data.YouTubePlaylist
@@ -93,6 +98,7 @@ import com.example.ui.theme.LocalEssntVisuals
 fun GlobalSheetsHost(
     state: EssntUiState,
     onCloseMenu: () -> Unit,
+    onCloseYouTubeTrackMenu: () -> Unit = {},
     onClosePicker: () -> Unit,
     onCloseAccountSwitcher: () -> Unit,
     onCloseProfileSheet: () -> Unit,
@@ -100,17 +106,29 @@ fun GlobalSheetsHost(
     onOpenAccountSwitcher: () -> Unit,
     onOpenIntegrationsSheet: () -> Unit,
     onOpenLocalMusic: () -> Unit,
+    onOpenDashboard: () -> Unit = {},
     onToggleLike: (String) -> Unit,
+    onToggleYtLike: (YouTubeTrack) -> Unit = {},
     onDislike: (String) -> Unit,
     onOpenPicker: (String) -> Unit,
     onStartRadio: (String) -> Unit,
     onPlayNext: (String) -> Unit,
     onAddToQueue: (String) -> Unit,
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onAddYouTubeToQueue: (YouTubeTrack) -> Unit = {},
     onOpenAlbum: (String) -> Unit,
     onOpenArtist: (String) -> Unit,
+    onOpenYouTubeAlbum: (YouTubeTrack) -> Unit = {},
+    onOpenArtistProfile: (String) -> Unit = {},
+    onFetchLyricsForLocal: (Track) -> Unit = {},
+    onFetchLyricsForYouTube: (String, String) -> Unit = { _, _ -> },
     onSetSleep: (Int?) -> Unit,
     onAddToPlaylist: (String, String) -> Boolean,
     onCreatePlaylistWithTrack: (String) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onAddYouTubeToLocalPlaylist: (String, YouTubeTrack) -> Boolean = { _, _ -> false },
+    onRemoveYouTubeFromLocalPlaylist: (String, String) -> Unit = { _, _ -> },
+    onCreatePlaylistWithYouTubeTrack: (String, YouTubeTrack) -> Unit = { _, _ -> },
     onSwitchAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
     onOpenAvatarEditor: () -> Unit = {},
@@ -125,6 +143,7 @@ fun GlobalSheetsHost(
     onGetYouTubeOAuthUrl: () -> String,
     onConnectYouTubeWithInput: (String) -> Unit,
     onConnectYouTubeWithAccessToken: (String) -> Unit = onConnectYouTubeWithInput,
+    onSyncYouTubeHandle: (String) -> Unit = {},
     onSyncYouTube: () -> Unit = {},
     onDisconnectYouTube: () -> Unit,
     onCloseYouTubePlaylistPicker: () -> Unit,
@@ -144,7 +163,11 @@ fun GlobalSheetsHost(
         val sleepSteps = listOf(null, 15, 30, 60)
 
         GlassBubbleDialog(onDismissRequest = onCloseMenu) {
-            Column(modifier = Modifier.padding(top = 14.dp, bottom = 14.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 14.dp, bottom = 14.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
@@ -170,13 +193,12 @@ fun GlobalSheetsHost(
                         onCloseMenu()
                     }
                     QuickActionTile(
-                        icon = Icons.Rounded.ThumbDownOffAlt,
-                        label = "Menos así",
+                        icon = Icons.Rounded.Lyrics,
+                        label = "Letra en vivo",
                         modifier = Modifier.weight(1f)
                     ) {
-                        onDislike(menuTrack.id)
-                        onToast("Verás menos canciones como esta")
                         onCloseMenu()
+                        onFetchLyricsForLocal(menuTrack)
                     }
                     QuickActionTile(
                         icon = Icons.Rounded.Share,
@@ -201,7 +223,7 @@ fun GlobalSheetsHost(
                     onToast("Radio iniciada")
                     onCloseMenu()
                 }
-                SheetMenuItem(Icons.AutoMirrored.Rounded.PlaylistPlay, "Reproducir después") {
+                SheetMenuItem(Icons.AutoMirrored.Rounded.PlaylistPlay, "Reproducir a continuación") {
                     onPlayNext(menuTrack.id)
                     onToast("Sonará a continuación")
                     onCloseMenu()
@@ -211,19 +233,20 @@ fun GlobalSheetsHost(
                     onToast("Agregada a la cola")
                     onCloseMenu()
                 }
-                SheetMenuItem(Icons.Rounded.Download, "Descargar", "Disponible al conectar catálogo licenciado") {
-                    onToast("Las descargas de streaming aún no están disponibles")
+                SheetMenuItem(Icons.Rounded.ThumbDownOffAlt, "Menos canciones así") {
+                    onDislike(menuTrack.id)
+                    onToast("Verás menos canciones como esta")
                     onCloseMenu()
                 }
                 HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 20.dp))
                 if (album != null) {
-                    SheetMenuItem(Icons.Rounded.Album, "Abrir álbum", album.title) {
+                    SheetMenuItem(Icons.Rounded.Album, "Entrar al álbum", album.title) {
                         onCloseMenu()
                         onOpenAlbum(album.id)
                     }
                 }
                 menuTrack.artistIds.firstOrNull()?.let { artistId ->
-                    SheetMenuItem(Icons.Rounded.Person, "Abrir artista", Catalog.artistNames(menuTrack)) {
+                    SheetMenuItem(Icons.Rounded.Person, "Entrar al artista", Catalog.artistNames(menuTrack)) {
                         onCloseMenu()
                         onOpenArtist(artistId)
                     }
@@ -244,6 +267,155 @@ fun GlobalSheetsHost(
                 ) {
                     sleepStep = (sleepStep + 1) % sleepSteps.size
                     onSetSleep(sleepSteps[sleepStep])
+                }
+            }
+        }
+    }
+
+    // YouTube Track rich 3-dot Push Menu
+    val menuYt = state.menuYouTubeTrack
+    if (menuYt != null) {
+        val isYtLiked = state.ytLiked.any { it.videoId == menuYt.videoId } ||
+            state.ytAccountLiked.any { it.videoId == menuYt.videoId }
+        val (parsedArtistRaw, parsedTitle) = YouTubeApi.extractArtistAndTitle(menuYt.title, menuYt.channelTitle)
+        val cleanArtist = parsedArtistRaw
+            .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { menuYt.channelTitle }
+        val cleanTitle = parsedTitle.ifBlank { menuYt.title }
+        var sleepStepYt by remember(menuYt.videoId) { mutableIntStateOf(0) }
+        val sleepSteps = listOf(null, 15, 30, 60)
+
+        GlassBubbleDialog(onDismissRequest = onCloseYouTubeTrackMenu) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 14.dp, bottom = 14.dp)
+                    .testTag("youtube_track_push_menu")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                ) {
+                    RemoteCoverImage(
+                        url = menuYt.thumbnailUrl,
+                        highResVideoId = menuYt.videoId,
+                        size = 50.dp,
+                        radius = 10.dp,
+                        contentDescription = menuYt.title
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            menuYt.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = visuals.foreground,
+                            maxLines = 2
+                        )
+                        Text(menuYt.channelTitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    QuickActionTile(
+                        icon = if (isYtLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                        label = if (isYtLiked) "Favorita" else "Favoritos",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onToggleYtLike(menuYt)
+                        onToast(if (isYtLiked) "Quitada de favoritas" else "Añadida a favoritas")
+                        onCloseYouTubeTrackMenu()
+                    }
+                    QuickActionTile(
+                        icon = Icons.Rounded.Lyrics,
+                        label = "Letra",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onCloseYouTubeTrackMenu()
+                        onFetchLyricsForYouTube(cleanTitle, cleanArtist)
+                    }
+                    QuickActionTile(
+                        icon = Icons.Rounded.Share,
+                        label = "Compartir",
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "${menuYt.title} — ${menuYt.url} en ESSNT MUSIC")
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(send, "Compartir canción")) }
+                        onCloseYouTubeTrackMenu()
+                    }
+                }
+                HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 20.dp))
+                SheetMenuItem(
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    label = "Añadir a una lista / playlist",
+                    detail = "Listas de ESSNT y playlists de YouTube"
+                ) {
+                    onCloseYouTubeTrackMenu()
+                    onOpenYouTubePlaylistPicker(menuYt)
+                }
+                SheetMenuItem(
+                    icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    label = "Reproducir a continuación"
+                ) {
+                    onPlayYouTubeNext(menuYt)
+                    onCloseYouTubeTrackMenu()
+                }
+                SheetMenuItem(
+                    icon = Icons.Rounded.Add,
+                    label = "Agregar a la cola"
+                ) {
+                    onAddYouTubeToQueue(menuYt)
+                    onCloseYouTubeTrackMenu()
+                }
+                state.menuYouTubeContextPlaylistId?.let { ctxPlId ->
+                    SheetMenuItem(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = "Quitar de esta lista"
+                    ) {
+                        onRemoveYouTubeFromLocalPlaylist(ctxPlId, menuYt.videoId)
+                        onCloseYouTubeTrackMenu()
+                    }
+                }
+                HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 20.dp))
+                SheetMenuItem(
+                    icon = Icons.Rounded.Album,
+                    label = "Entrar al álbum",
+                    detail = "Buscar álbum de $cleanTitle"
+                ) {
+                    onCloseYouTubeTrackMenu()
+                    onOpenYouTubeAlbum(menuYt)
+                }
+                SheetMenuItem(
+                    icon = Icons.Rounded.Person,
+                    label = "Entrar al artista",
+                    detail = cleanArtist
+                ) {
+                    onCloseYouTubeTrackMenu()
+                    onOpenArtistProfile(cleanArtist)
+                }
+                SheetMenuItem(
+                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    label = "Abrir en YouTube",
+                    detail = menuYt.channelTitle
+                ) {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(menuYt.url))) }
+                    onCloseYouTubeTrackMenu()
+                }
+                SheetMenuItem(
+                    icon = Icons.Rounded.Bedtime,
+                    label = "Temporizador",
+                    detail = state.sleepAt?.let {
+                        "Se pausa en ${((it - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1)} min"
+                    } ?: "Apagado"
+                ) {
+                    sleepStepYt = (sleepStepYt + 1) % sleepSteps.size
+                    onSetSleep(sleepSteps[sleepStepYt])
                 }
             }
         }
@@ -298,9 +470,10 @@ fun GlobalSheetsHost(
                     ) {
                         MosaicCover(tracks = plTracks, size = 48.dp, radius = 10.dp)
                         Spacer(modifier = Modifier.width(12.dp))
+                        val totalCount = pl.trackIds.size + pl.ytTracks.size
                         Column(modifier = Modifier.weight(1f)) {
                             Text(pl.title, style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
-                            Text("${pl.trackIds.size} pistas", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                            Text("$totalCount pistas", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                         }
                         if (alreadyHas) {
                             Icon(Icons.Rounded.Check, contentDescription = null, tint = visuals.accent)
@@ -616,10 +789,27 @@ fun GlobalSheetsHost(
                     val ytReady = YouTubeApi.isConfigured
                     IntegrationRow(
                         icon = Icons.Rounded.VideoLibrary,
-                        title = "YouTube Data API v3",
-                        detail = if (ytReady) "Éxitos y búsqueda official audio activos" else "Añade YOUTUBE_API_KEY en Secrets",
-                        status = if (ytReady) "Conectado" else "Configurar",
+                        title = "YouTube Data API v3 (Integrada)",
+                        detail = if (ytReady) "Preconfigurada en la app · No modificable" else "Configuración fija integrada",
+                        status = "Fija",
                         active = ytReady
+                    )
+                    HorizontalDivider(color = visuals.border, thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                    val connectedDashboardCount = state.dashboardApis.count { it.connected }
+                    IntegrationRow(
+                        icon = Icons.Rounded.Hub,
+                        title = "My Dashboard · Tus APIs",
+                        detail = if (state.dashboardApis.isEmpty()) {
+                            "Conecta Spotify, Apple Music, YouTube u otra API"
+                        } else {
+                            "$connectedDashboardCount conectada(s) de ${state.dashboardApis.size}"
+                        },
+                        status = if (connectedDashboardCount > 0) "$connectedDashboardCount activas" else "Abrir",
+                        active = connectedDashboardCount > 0,
+                        onClick = {
+                            onCloseIntegrationsSheet()
+                            onOpenDashboard()
+                        }
                     )
                     HorizontalDivider(color = visuals.border, thickness = 0.6.dp, modifier = Modifier.padding(horizontal = 16.dp))
                     IntegrationRow(
@@ -713,11 +903,11 @@ fun GlobalSheetsHost(
                             yt.title.contains(state.liveLyricsTitle, ignoreCase = true) ||
                                 state.liveLyricsTitle.contains(YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle).second, ignoreCase = true)
                         } ?: false
-                        val activePos = if (matchesPlaying) state.ytPosition else -1
-                        val activeIdx = if (activePos >= 0) lines.indexOfLast { it.at <= activePos.toFloat() } else -1
+                        val activePosSec = if (matchesPlaying) state.ytPositionSec else -1f
+                        val activeIdx = if (activePosSec >= 0f) lines.indexOfLast { it.at <= activePosSec + 0.18f } else -1
                         LaunchedEffect(activeIdx) {
                             if (activeIdx >= 0) {
-                                listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+                                runCatching { listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0)) }
                             }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1005,6 +1195,7 @@ fun GlobalSheetsHost(
     // Native Google OAuth 2.0 YouTube Account Connect Push Bubble (Android AuthorizationClient)
     if (state.showYouTubeAuthBubble) {
         var tokenOrCode by remember { mutableStateOf("") }
+        var publicHandleInput by remember { mutableStateOf("") }
         var nativeAuthError by remember { mutableStateOf<String?>(null) }
         var nativeAuthBusy by remember { mutableStateOf(false) }
 
@@ -1018,11 +1209,17 @@ fun GlobalSheetsHost(
                         .getAuthorizationResultFromIntent(result.data)
                 }.onSuccess { authResult ->
                     val token = authResult.accessToken
-                    if (!token.isNullOrBlank()) {
-                        nativeAuthError = null
-                        onConnectYouTubeWithAccessToken(token)
-                    } else {
-                        nativeAuthError = "Google no devolvió un token de acceso para YouTube."
+                    val hasYtScope = authResult.grantedScopes.isEmpty() ||
+                        authResult.grantedScopes.any { it.contains("youtube", ignoreCase = true) }
+                    when {
+                        token.isNullOrBlank() ->
+                            nativeAuthError = "Google no devolvió un token de acceso para YouTube."
+                        !hasYtScope ->
+                            nativeAuthError = "Debes marcar el permiso de YouTube al aceptar el inicio de sesión con Google."
+                        else -> {
+                            nativeAuthError = null
+                            onConnectYouTubeWithAccessToken(token)
+                        }
                     }
                 }.onFailure { err ->
                     nativeAuthError = err.message ?: "No se pudo completar la autorización con Google."
@@ -1059,8 +1256,12 @@ fun GlobalSheetsHost(
                     } else {
                         nativeAuthBusy = false
                         val token = authResult.accessToken
-                        if (!token.isNullOrBlank()) {
+                        val hasYtScope = authResult.grantedScopes.isEmpty() ||
+                            authResult.grantedScopes.any { it.contains("youtube", ignoreCase = true) }
+                        if (!token.isNullOrBlank() && hasYtScope) {
                             onConnectYouTubeWithAccessToken(token)
+                        } else if (!hasYtScope) {
+                            nativeAuthError = "Debes conceder el permiso de YouTube para sincronizar tus listas."
                         } else {
                             nativeAuthError = "No se obtuvo acceso a YouTube."
                         }
@@ -1097,7 +1298,7 @@ fun GlobalSheetsHost(
                             color = visuals.foreground
                         )
                         Text(
-                            text = "Google OAuth · permiso youtube.force-ssl",
+                            text = "Google OAuth · o listas públicas por @usuario",
                             style = MaterialTheme.typography.bodySmall,
                             color = visuals.mutedForeground
                         )
@@ -1139,6 +1340,25 @@ fun GlobalSheetsHost(
                     }
                     nativeAuthError?.let { err ->
                         Text(err, style = MaterialTheme.typography.bodySmall, color = visuals.destructive)
+                    }
+                    if (!state.ytAccountError.isNullOrBlank()) {
+                        OutlinedTextField(
+                            value = publicHandleInput,
+                            onValueChange = { publicHandleInput = it },
+                            placeholder = { Text("@usuario de YouTube (playlists públicas)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { onSyncYouTubeHandle(publicHandleInput) },
+                            enabled = !state.ytAccountLoading && publicHandleInput.isNotBlank(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.surfaceElevated, contentColor = visuals.foreground),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Text("Importar playlists públicas de @usuario")
+                        }
                     }
                     Button(
                         onClick = onSyncYouTube,
@@ -1204,6 +1424,34 @@ fun GlobalSheetsHost(
 
                     HorizontalDivider(color = visuals.border, thickness = 0.6.dp)
                     Text(
+                        text = "O importa tus playlists públicas con tu @usuario:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = visuals.mutedForeground
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = publicHandleInput,
+                            onValueChange = { publicHandleInput = it },
+                            placeholder = { Text("@miusuario") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { onSyncYouTubeHandle(publicHandleInput) },
+                            enabled = !state.ytAccountLoading && publicHandleInput.isNotBlank(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = visuals.surfaceElevated, contentColor = visuals.foreground),
+                            modifier = Modifier.height(48.dp)
+                        ) { Text("Importar") }
+                    }
+
+                    HorizontalDivider(color = visuals.border, thickness = 0.6.dp)
+                    Text(
                         text = "¿Prefieres pegar un token o código de autorización?",
                         style = MaterialTheme.typography.labelSmall,
                         color = visuals.mutedForeground
@@ -1252,13 +1500,21 @@ fun GlobalSheetsHost(
         }
     }
 
-    // Add YouTube Video to User's Connected YouTube Playlist Push Bubble
+    // Add YouTube Song to Local ESSNT Playlists & Connected YouTube Playlists Push Bubble
     val ytPickerTrack = state.pickerYouTubeTrack
     if (ytPickerTrack != null) {
+        var creatingNew by remember(ytPickerTrack.videoId) { mutableStateOf(false) }
+        var newListTitle by remember(ytPickerTrack.videoId) { mutableStateOf("") }
+
         GlassBubbleDialog(onDismissRequest = onCloseYouTubePlaylistPicker) {
-            Column(modifier = Modifier.padding(vertical = 16.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 16.dp)
+                    .testTag("youtube_playlist_picker_sheet")
+            ) {
                 Text(
-                    text = "Guardar en playlist de YouTube",
+                    text = "Añadir a una lista",
                     style = MaterialTheme.typography.titleLarge,
                     color = visuals.foreground,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -1270,13 +1526,141 @@ fun GlobalSheetsHost(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                if (state.ytUserPlaylists.isEmpty()) {
+
+                // Create new local playlist inline
+                if (creatingNew) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newListTitle,
+                            onValueChange = { newListTitle = it },
+                            label = { Text("Nombre de la nueva lista") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { creatingNew = false },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = visuals.surfaceElevated, contentColor = visuals.foreground),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text("Cancelar") }
+                            Button(
+                                onClick = {
+                                    if (newListTitle.isNotBlank()) {
+                                        onCreatePlaylistWithYouTubeTrack(newListTitle.trim(), ytPickerTrack)
+                                        onCloseYouTubePlaylistPicker()
+                                    }
+                                },
+                                enabled = newListTitle.isNotBlank(),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) { Text("Crear y añadir") }
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { creatingNew = true }
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(visuals.surfaceElevated)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = visuals.foreground)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text("Nueva lista en ESSNT", style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
+                    }
+                }
+
+                // Local ESSNT Playlists
+                if (state.playlists.isNotEmpty()) {
                     Text(
-                        text = if (state.isYouTubeConnected) "No encontramos playlists en tu cuenta." else "Conecta tu cuenta de YouTube primero.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "TUS LISTAS EN ESSNT",
+                        style = MaterialTheme.typography.labelSmall,
                         color = visuals.mutedForeground,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                     )
+                    state.playlists.forEach { pl ->
+                        val alreadyHas = pl.ytTracks.any { it.videoId == ytPickerTrack.videoId }
+                        val plTracks = pl.trackIds.mapNotNull { Catalog.getTrack(it, state.localTracks) }
+                        val totalCount = plTracks.size + pl.ytTracks.size
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val added = onAddYouTubeToLocalPlaylist(pl.id, ytPickerTrack)
+                                    onToast(if (added) "Añadida a “${pl.title}”" else "Ya estaba en “${pl.title}”")
+                                    onCloseYouTubePlaylistPicker()
+                                }
+                                .padding(horizontal = 20.dp, vertical = 10.dp)
+                        ) {
+                            if (plTracks.isEmpty() && pl.ytTracks.isNotEmpty()) {
+                                RemoteCoverImage(
+                                    url = pl.ytTracks.first().thumbnailUrl,
+                                    highResVideoId = pl.ytTracks.first().videoId,
+                                    size = 46.dp,
+                                    radius = 10.dp,
+                                    contentDescription = pl.title
+                                )
+                            } else {
+                                MosaicCover(tracks = plTracks, size = 46.dp, radius = 10.dp)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pl.title, style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
+                                Text("$totalCount pistas", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                            }
+                            Icon(
+                                imageVector = if (alreadyHas) Icons.Rounded.Check else Icons.Rounded.Add,
+                                contentDescription = if (alreadyHas) "Ya añadida" else "Añadir",
+                                tint = if (alreadyHas) visuals.accent else visuals.foreground
+                            )
+                        }
+                    }
+                }
+
+                // YouTube OAuth Playlists
+                HorizontalDivider(color = visuals.border, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                Text(
+                    text = "PLAYLISTS DE YOUTUBE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = visuals.mutedForeground,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+                if (state.ytUserPlaylists.isEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !state.isYouTubeConnected) {
+                                onCloseYouTubePlaylistPicker()
+                                onOpenYouTubeAuthBubble()
+                            }
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = if (state.isYouTubeConnected) {
+                                "No encontramos playlists en tu cuenta de YouTube."
+                            } else {
+                                "Conecta tu cuenta de YouTube aquí para guardar también en YouTube."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.accent
+                        )
+                    }
                 } else {
                     state.ytUserPlaylists.forEach { pl ->
                         Row(

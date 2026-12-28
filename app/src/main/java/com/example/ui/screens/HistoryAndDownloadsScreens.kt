@@ -46,6 +46,7 @@ import com.example.data.YouTubeTrack
 import com.example.ui.components.EmptyState
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.SectionTitle
+import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.TrackRow
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
@@ -61,7 +62,11 @@ fun HistoryScreen(
     onPlayTracks: (List<String>, Int, String) -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onPlayNextLocal: (String) -> Unit = {},
+    onOpenTrackPicker: (String) -> Unit = {},
     onOpenTrackMenu: (String) -> Unit
 ) {
     BackHandler { onBack() }
@@ -106,19 +111,25 @@ fun HistoryScreen(
             if (state.ytHistory.isNotEmpty()) {
                 item { SectionTitle(title = "YouTube reciente") }
                 itemsIndexed(state.ytHistory, key = { _, y -> "hyt-${y.videoId}" }) { i, yt ->
-                    YouTubeTrackRow(
-                        track = yt,
-                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                        onClick = { onPlayYouTubeQueue(state.ytHistory, i, "Historial") },
-                        onLyrics = {
-                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                            onFetchLyricsForYouTube(title, artist)
-                        },
-                        onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                        onOpenExternal = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                        }
-                    )
+                    SwipeTrackRow(
+                        state = state,
+                        onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                        onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                    ) {
+                        YouTubeTrackRow(
+                            track = yt,
+                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                            onClick = { onPlayYouTubeQueue(state.ytHistory, i, "Historial") },
+                            onLyrics = {
+                                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                onFetchLyricsForYouTube(title, artist)
+                            },
+                            onMore = { onOpenYouTubeTrackMenu(yt) },
+                            onOpenExternal = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                            }
+                        )
+                    }
                 }
             }
             if (state.history.isNotEmpty()) {
@@ -126,13 +137,19 @@ fun HistoryScreen(
                 itemsIndexed(state.history, key = { i, h -> "${h.id}-$i" }) { i, entry ->
                     val track = Catalog.getTrack(entry.id, state.localTracks)
                     if (track != null) {
-                        TrackRow(
-                            track = track,
-                            isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
-                            trailingText = Catalog.timeAgo(entry.at),
-                            onClick = { onPlayTracks(ids, i, "Historial") },
-                            onMore = { onOpenTrackMenu(track.id) }
-                        )
+                        SwipeTrackRow(
+                            state = state,
+                            onSwipePlayNext = { onPlayNextLocal(track.id) },
+                            onSwipeAddToPlaylist = { onOpenTrackPicker(track.id) }
+                        ) {
+                            TrackRow(
+                                track = track,
+                                isCurrent = !state.isPureYouTubeSession && state.currentTrackId == track.id,
+                                trailingText = Catalog.timeAgo(entry.at),
+                                onClick = { onPlayTracks(ids, i, "Historial") },
+                                onMore = { onOpenTrackMenu(track.id) }
+                            )
+                        }
                     }
                 }
             }

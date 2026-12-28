@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -114,6 +116,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Rect
@@ -144,12 +147,15 @@ import com.example.data.RepeatMode
 import com.example.data.Track
 import com.example.data.YouTubeApi
 import com.example.data.YouTubeTrack
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.example.ui.components.CoverImage
 import com.example.ui.components.ExplicitBadge
 import com.example.ui.components.FluidBar
 import com.example.ui.components.GlassBubbleDialog
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.StarBounceButton
+import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.rememberRemoteBitmap
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
@@ -182,11 +188,16 @@ fun PlayerScreen(
     onSetSpeed: (Float) -> Unit,
     onSetSleep: (Int?) -> Unit,
     onOpenMenu: (String) -> Unit,
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit = {},
     onOpenArtist: (String) -> Unit,
     onOpenArtistProfile: (String) -> Unit = {},
     onOpenAlbum: (String) -> Unit,
     onOpenQualitySettings: () -> Unit,
     onSetBoostLevel: (String) -> Unit = {},
+    onSetQualityTier: (String) -> Unit = {},
+    onToggleUltraDsp: (Boolean) -> Unit = {},
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
+    onRemoveFromYtQueue: (Int) -> Unit = {},
     onLoadLyrics: (Track) -> Unit,
     onLoadYouTubeTrackLyrics: (YouTubeTrack, Boolean) -> Unit = { _, _ -> },
     onLoadYouTubeLyrics: (String, String) -> Unit,
@@ -305,10 +316,23 @@ fun PlayerScreen(
     val showFullBleedArt = mode == PlayerMode.COVER && mediaView == MediaView.PORTADA
     val ytCoverBitmap = rememberRemoteBitmap(
         url = activeYt?.thumbnailUrl,
-        highResVideoId = activeYt?.videoId,
-        trackTitle = activeYt?.title,
-        artistName = activeYt?.channelTitle
+        highResVideoId = activeYt?.videoId
     )
+    val localCoverBitmap = remember(track?.id) {
+        track?.let {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                BitmapFactory.decodeResource(context.resources, Catalog.coverResOf(it), opts)
+            }.getOrNull()
+        }
+    }
+    val activeCoverBitmap = if (activeYt != null && (isPureYt || track == null)) ytCoverBitmap else localCoverBitmap
+    val ambientPalette = remember(activeCoverBitmap, baseTint) {
+        extractAmbientCoverColors(activeCoverBitmap, baseTint)
+    }
+    val ambientTop by animateColorAsState(ambientPalette.first, tween(650), label = "ambientTop")
+    val ambientMid by animateColorAsState(ambientPalette.second, tween(650), label = "ambientMid")
+    val ambientBottom by animateColorAsState(ambientPalette.third, tween(650), label = "ambientBottom")
 
     Box(
         modifier = Modifier
@@ -322,25 +346,65 @@ fun PlayerScreen(
                 shadowElevation = if (p > 0.01f) 32f else 0f
             }
             .clip(RoundedCornerShape(topStart = dynamicCorner, topEnd = dynamicCorner))
-            .background(bgBrush)
+            .background(
+                Brush.verticalGradient(
+                    colors = if (visuals.highContrastPlayer) {
+                        listOf(mixColor(ambientTop, Color.Black, 0.42f), mixColor(ambientMid, Color.Black, 0.56f), mixColor(ambientBottom, Color.Black, 0.64f))
+                    } else {
+                        listOf(ambientTop, ambientMid, ambientBottom)
+                    }
+                )
+            )
     ) {
-        // Full-Screen Edge-to-Edge Cover Artwork in PORTADA mode (for BOTH catalog & YouTube songs!)
+        // Full-bleed blurred cover layer diffusing artwork colors from the song title all the way to the bottom controls
+        if (activeCoverBitmap != null && tinted) {
+            Image(
+                bitmap = activeCoverBitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                        alpha = if (visuals.highContrastPlayer) 0.55f else 0.88f
+                    }
+                    .blur(66.dp)
+            )
+            // Soft diffused color tint so bright/white covers keep crisp contrast on bottom controls without any dark slab
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to ambientTop.copy(alpha = 0.24f),
+                            0.52f to ambientMid.copy(alpha = 0.46f),
+                            1f to mixColor(ambientBottom, Color.Black, 0.26f).copy(alpha = 0.62f)
+                        )
+                    )
+            )
+        }
+
+        // Full-Screen Edge-to-Edge Cover Artwork in PORTADA mode (top section melts seamlessly into blurred colors below)
         if (showFullBleedArt) {
+            val swipePlayerEnabled = state.getSettingBool("gestos", "deslizarReproductor")
             var totalDrag by remember { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.68f)
+                    .fillMaxHeight(0.65f)
                     .align(Alignment.TopCenter)
-                    .pointerInput(track?.id ?: activeYt?.videoId) {
-                        detectHorizontalDragGestures(
-                            onDragEnd = {
-                                if (totalDrag < -110f) onNext()
-                                else if (totalDrag > 110f) onPrevious()
-                                totalDrag = 0f
-                            },
-                            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount }
-                        )
+                    .pointerInput(track?.id ?: activeYt?.videoId, swipePlayerEnabled) {
+                        if (swipePlayerEnabled) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    if (totalDrag < -110f) onNext()
+                                    else if (totalDrag > 110f) onPrevious()
+                                    totalDrag = 0f
+                                },
+                                onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount }
+                            )
+                        }
                     }
             ) {
                 if (activeYt != null && (isPureYt || track == null)) {
@@ -360,7 +424,7 @@ fun PlayerScreen(
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color(0xFF3E1820), baseTint)
+                                        listOf(ambientTop, ambientMid)
                                     )
                                 )
                         ) {
@@ -399,22 +463,23 @@ fun PlayerScreen(
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)
+                                colors = listOf(Color.Black.copy(alpha = 0.36f), Color.Transparent)
                             )
                         )
                 )
 
+                // Soft feathered bottom edge blending cleanly into the blurred cover-color layer below
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .fillMaxHeight(0.58f)
+                        .fillMaxHeight(0.46f)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.35f to baseTint.copy(alpha = 0.48f),
-                                0.72f to mixColor(baseTint, Color(0xFF060607), 0.62f).copy(alpha = 0.90f),
-                                1f to mixColor(baseTint, Color(0xFF050506), 0.76f)
+                                0.45f to ambientMid.copy(alpha = 0.56f),
+                                0.85f to ambientMid.copy(alpha = 0.88f),
+                                1f to ambientMid.copy(alpha = 0.96f)
                             )
                         )
                 )
@@ -814,19 +879,17 @@ fun PlayerScreen(
                                                         modifier = Modifier.size(21.dp)
                                                     )
                                                 }
-                                                if (state.isYouTubeConnected) {
-                                                    CapsuleHairlineDivider()
-                                                    IconButton(
-                                                        onClick = { onAddYouTubeToPlaylist(activeYt) },
-                                                        modifier = Modifier.testTag("player_yt_add_playlist_button")
-                                                    ) {
-                                                        Icon(
-                                                            Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                                            contentDescription = "Añadir a playlist de YouTube",
-                                                            tint = OnArt.fg,
-                                                            modifier = Modifier.size(21.dp)
-                                                        )
-                                                    }
+                                                CapsuleHairlineDivider()
+                                                IconButton(
+                                                    onClick = { onAddYouTubeToPlaylist(activeYt) },
+                                                    modifier = Modifier.testTag("player_yt_add_playlist_button")
+                                                ) {
+                                                    Icon(
+                                                        Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                                        contentDescription = "Añadir a una lista o playlist",
+                                                        tint = OnArt.fg,
+                                                        modifier = Modifier.size(21.dp)
+                                                    )
                                                 }
                                             }
                                             CapsuleHairlineDivider()
@@ -847,17 +910,16 @@ fun PlayerScreen(
                                             CapsuleHairlineDivider()
                                             IconButton(
                                                 onClick = {
-                                                    runCatching {
-                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
-                                                    }
+                                                    if (track != null && !isPureYt) onOpenMenu(track.id)
+                                                    else onOpenYouTubeTrackMenu(activeYt)
                                                 },
-                                                modifier = Modifier.testTag("player_yt_open_external_button")
+                                                modifier = Modifier.testTag("player_yt_more_menu_button")
                                             ) {
                                                 Icon(
-                                                    Icons.AutoMirrored.Rounded.OpenInNew,
-                                                    contentDescription = "Abrir en YouTube",
+                                                    Icons.Rounded.MoreHoriz,
+                                                    contentDescription = "Más opciones",
                                                     tint = OnArt.fg,
-                                                    modifier = Modifier.size(20.dp)
+                                                    modifier = Modifier.size(21.dp)
                                                 )
                                             }
                                         }
@@ -957,11 +1019,7 @@ fun PlayerScreen(
                                         liked = state.ytLiked.any { it.videoId == activeYt.videoId },
                                         onBackToCover = { mode = PlayerMode.COVER },
                                         onToggleLike = { onToggleYtLike(activeYt) },
-                                        onOpenExternal = {
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activeYt.url)))
-                                            }
-                                        }
+                                        onOpenMore = { onOpenYouTubeTrackMenu(activeYt) }
                                     )
                                     LyricsView(
                                         lyricsKey = "yt:${activeYt.videoId}",
@@ -980,6 +1038,14 @@ fun PlayerScreen(
                             Column(modifier = Modifier.fillMaxSize()) {
                                 if (track != null) {
                                     CompactTrackHeader(track, state, onBackToCover = { mode = PlayerMode.COVER }, onToggleLike, onOpenMenu)
+                                } else if (activeYt != null) {
+                                    CompactYouTubeHeader(
+                                        yt = activeYt,
+                                        liked = state.ytLiked.any { it.videoId == activeYt.videoId },
+                                        onBackToCover = { mode = PlayerMode.COVER },
+                                        onToggleLike = { onToggleYtLike(activeYt) },
+                                        onOpenMore = { onOpenYouTubeTrackMenu(activeYt) }
+                                    )
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1005,33 +1071,41 @@ fun PlayerScreen(
                                         }
                                     } else {
                                         LazyColumn(modifier = Modifier.weight(1f)) {
-                                            itemsIndexed(state.ytQueue.distinctBy { it.videoId }, key = { _, y -> y.videoId }) { idx, qYt ->
-                                                val isCur = qYt.videoId == activeYt?.videoId
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(if (isCur) OnArt.fill else Color.Transparent)
-                                                        .clickable {
-                                                            onPlayYouTubeQueue(state.ytQueue, idx, state.source)
-                                                            mode = PlayerMode.COVER
-                                                        }
-                                                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                                            itemsIndexed(state.ytQueue, key = { idx, y -> "ytq-$idx-${y.videoId}" }) { idx, qYt ->
+                                                val isCur = idx == state.ytQueueIndex && qYt.videoId == activeYt?.videoId
+                                                SwipeTrackRow(
+                                                    state = state,
+                                                    onSwipePlayNext = { onPlayYouTubeNext(qYt) },
+                                                    onSwipeRemove = if (!isCur) ({ onRemoveFromYtQueue(idx) }) else null,
+                                                    onSwipeAddToPlaylist = if (isCur) ({ onAddYouTubeToPlaylist(qYt) }) else null
                                                 ) {
-                                                    RemoteCoverImage(
-                                                        url = qYt.thumbnailUrl,
-                                                        highResVideoId = qYt.videoId,
-                                                        trackTitle = qYt.title,
-                                                        artistName = qYt.channelTitle,
-                                                        size = 46.dp,
-                                                        radius = 8.dp,
-                                                        contentDescription = qYt.title
-                                                    )
-                                                    Spacer(modifier = Modifier.width(12.dp))
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(qYt.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium), color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        Text(qYt.channelTitle, style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(if (isCur) OnArt.fill else Color.Transparent)
+                                                            .clickable {
+                                                                onPlayYouTubeQueue(state.ytQueue, idx, state.source)
+                                                                mode = PlayerMode.COVER
+                                                            }
+                                                            .padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
+                                                    ) {
+                                                        RemoteCoverImage(
+                                                            url = qYt.thumbnailUrl,
+                                                            highResVideoId = qYt.videoId,
+                                                            size = 46.dp,
+                                                            radius = 8.dp,
+                                                            contentDescription = qYt.title
+                                                        )
+                                                        Spacer(modifier = Modifier.width(12.dp))
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(qYt.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium), color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text(qYt.channelTitle, style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        }
+                                                        IconButton(onClick = { onOpenYouTubeTrackMenu(qYt) }) {
+                                                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "Más opciones", tint = OnArt.dim, modifier = Modifier.size(20.dp))
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1054,34 +1128,39 @@ fun PlayerScreen(
                                                 val absIdx = state.index + 1 + relIdx
                                                 val qTrack = Catalog.getTrack(trackId, state.localTracks)
                                                 if (qTrack != null) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clickable(enabled = !editingQueue) { onJumpTo(absIdx) }
-                                                            .padding(vertical = 8.dp)
+                                                    SwipeTrackRow(
+                                                        state = state,
+                                                        onSwipeRemove = { onRemoveFromQueue(absIdx) }
                                                     ) {
-                                                        CoverImage(resId = Catalog.coverResOf(qTrack), size = 44.dp, radius = 8.dp)
-                                                        Spacer(modifier = Modifier.width(12.dp))
-                                                        Column(modifier = Modifier.weight(1f)) {
-                                                            Text(qTrack.title, style = MaterialTheme.typography.titleSmall, color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                            Text(Catalog.artistNames(qTrack), style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        }
-                                                        if (editingQueue) {
-                                                            IconButton(
-                                                                enabled = relIdx > 0,
-                                                                onClick = { onMoveQueueItem(absIdx, absIdx - 1) }
-                                                            ) {
-                                                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Subir", tint = if (relIdx > 0) OnArt.fg else OnArt.faint, modifier = Modifier.size(18.dp))
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clickable(enabled = !editingQueue) { onJumpTo(absIdx) }
+                                                                .padding(vertical = 8.dp)
+                                                        ) {
+                                                            CoverImage(resId = Catalog.coverResOf(qTrack), size = 44.dp, radius = 8.dp)
+                                                            Spacer(modifier = Modifier.width(12.dp))
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(qTrack.title, style = MaterialTheme.typography.titleSmall, color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                Text(Catalog.artistNames(qTrack), style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                             }
-                                                            IconButton(
-                                                                enabled = relIdx < upcoming.lastIndex,
-                                                                onClick = { onMoveQueueItem(absIdx, absIdx + 1) }
-                                                            ) {
-                                                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Bajar", tint = if (relIdx < upcoming.lastIndex) OnArt.fg else OnArt.faint, modifier = Modifier.size(18.dp))
-                                                            }
-                                                            IconButton(onClick = { onRemoveFromQueue(absIdx) }) {
-                                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar", tint = OnArt.fg, modifier = Modifier.size(18.dp))
+                                                            if (editingQueue) {
+                                                                IconButton(
+                                                                    enabled = relIdx > 0,
+                                                                    onClick = { onMoveQueueItem(absIdx, absIdx - 1) }
+                                                                ) {
+                                                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Subir", tint = if (relIdx > 0) OnArt.fg else OnArt.faint, modifier = Modifier.size(18.dp))
+                                                                }
+                                                                IconButton(
+                                                                    enabled = relIdx < upcoming.lastIndex,
+                                                                    onClick = { onMoveQueueItem(absIdx, absIdx + 1) }
+                                                                ) {
+                                                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Bajar", tint = if (relIdx < upcoming.lastIndex) OnArt.fg else OnArt.faint, modifier = Modifier.size(18.dp))
+                                                                }
+                                                                IconButton(onClick = { onRemoveFromQueue(absIdx) }) {
+                                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Quitar", tint = OnArt.fg, modifier = Modifier.size(18.dp))
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1100,18 +1179,41 @@ fun PlayerScreen(
             val isYtPlayback = activeYt != null
             val activePos = if (isYtPlayback) state.ytPosition else state.position
             val activeDur = if (isYtPlayback) state.ytDuration else (track?.duration ?: 0)
+            val effectiveDur = if (activeDur > 0) activeDur else if (isYtPlayback) 240 else 180
+            val effectiveDurF = effectiveDur.toFloat()
             val durationF = activeDur.coerceAtLeast(1).toFloat()
 
+            var isScrubbing by remember(track?.id, activeYt?.videoId) { mutableStateOf(false) }
+            var scrubFrac by remember(track?.id, activeYt?.videoId) { mutableFloatStateOf(0f) }
+            val displayFrac = if (isScrubbing) {
+                scrubFrac
+            } else if (activeDur > 0) {
+                (activePos.toFloat() / durationF).coerceIn(0f, 1f)
+            } else 0f
+            val shownPos = if (isScrubbing) (scrubFrac * effectiveDurF).toInt() else activePos
+            val isUltraActive = state.getSettingString("calidad", "wifi") == "ultra" ||
+                state.getSettingBool("calidad", "ultraDsp") ||
+                state.getSettingString("calidad", "refuerzoVolumen") == "ultra"
+
             FluidBar(
-                value = if (activeDur > 0) (activePos.toFloat() / durationF).coerceIn(0f, 1f) else 0f,
+                value = displayFrac,
                 onValueChange = { frac ->
-                    if (activeDur > 0) onSeek((frac * durationF).toInt())
+                    isScrubbing = true
+                    scrubFrac = frac.coerceIn(0f, 1f)
+                    if (!isYtPlayback) {
+                        onSeek((scrubFrac * effectiveDurF).toInt())
+                    }
+                },
+                onValueChangeFinished = {
+                    val targetSec = (scrubFrac * effectiveDurF).toInt()
+                    onSeek(targetSec)
+                    isScrubbing = false
                 },
                 activeColor = OnArt.fg,
                 trackColor = OnArt.fill,
                 restingHeight = 6.dp,
                 activeHeight = 12.dp,
-                touchHeight = 36.dp,
+                touchHeight = 40.dp,
                 modifier = Modifier.testTag("player_scrubber")
             )
             Row(
@@ -1119,26 +1221,27 @@ fun PlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(Catalog.formatTime(activePos), style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
+                Text(Catalog.formatTime(shownPos), style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(OnArt.fill)
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
+                    val ultraBadge = if (isUltraActive) " · ULTRA" else ""
                     Text(
                         text = when {
-                            isYtPlayback && isPureYt && state.ytQueue.size > 1 -> "YouTube Oficial · ${state.ytQueueIndex + 1}/${state.ytQueue.size}"
-                            isYtPlayback -> "YouTube Oficial"
-                            track?.localUri != null -> "Audio local · Lossless"
-                            else -> "ESSNT"
+                            isYtPlayback && isPureYt && state.ytQueue.size > 1 -> "YouTube Oficial$ultraBadge · ${state.ytQueueIndex + 1}/${state.ytQueue.size}"
+                            isYtPlayback -> "YouTube Oficial$ultraBadge"
+                            track?.localUri != null -> if (isUltraActive) "Audio local · ULTRA 24-bit" else "Audio local · Lossless"
+                            else -> "ESSNT$ultraBadge"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         color = OnArt.dim
                     )
                 }
                 Text(
-                    text = if (activeDur > 0) "-${Catalog.formatTime((activeDur - activePos).coerceAtLeast(0))}" else "--:--",
+                    text = if (activeDur > 0) "-${Catalog.formatTime((activeDur - shownPos).coerceAtLeast(0))}" else if (isScrubbing) Catalog.formatTime(shownPos) else "--:--",
                     style = MaterialTheme.typography.labelSmall,
                     color = OnArt.dim
                 )
@@ -1486,12 +1589,14 @@ fun PlayerScreen(
         }
     }
 
-    // Speed & Sleep Timer Push Bubble
+    // Speed, ULTRA Audio Quality & Sleep Timer Push Bubble
     if (showSpeedSheet) {
         GlassBubbleDialog(onDismissRequest = { showSpeedSheet = false }) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.padding(20.dp)
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
             ) {
                 Text("Velocidad de reproducción", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1512,6 +1617,66 @@ fun PlayerScreen(
                                 color = if (active) visuals.accentForeground else visuals.foreground
                             )
                         }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = visuals.foreground)
+                    Text("Calidad de audio", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
+                }
+                val currentQuality = state.getSettingString("calidad", "wifi")
+                val ultraDspOn = state.getSettingBool("calidad", "ultraDsp")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        "normal" to "Normal",
+                        "high" to "Alta",
+                        "lossless" to "Hi-Fi",
+                        "ultra" to "ULTRA"
+                    ).forEach { (key, label) ->
+                        val active = currentQuality == key
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .background(if (active) visuals.accent else visuals.surfaceElevated)
+                                .clickable { onSetQualityTier(key) }
+                                .testTag("player_quality_$key")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                                color = if (active) visuals.accentForeground else visuals.foreground
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (ultraDspOn) visuals.accent.copy(alpha = 0.14f) else visuals.surfaceElevated)
+                        .clickable { onToggleUltraDsp(!ultraDspOn) }
+                        .padding(horizontal = 14.dp)
+                        .testTag("player_ultra_dsp_toggle")
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Motor ULTRA Hi-Res",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = visuals.foreground
+                        )
+                        Text(
+                            text = if (ultraDspOn) "Claridad 24-bit y rango dinámico al máximo" else "Toca para activar mejoras de estudio",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                    if (ultraDspOn) {
+                        Icon(Icons.Rounded.Check, contentDescription = "Activo", tint = visuals.accent)
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -1612,7 +1777,7 @@ private fun CompactYouTubeHeader(
     liked: Boolean,
     onBackToCover: () -> Unit,
     onToggleLike: () -> Unit,
-    onOpenExternal: () -> Unit
+    onOpenMore: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1623,8 +1788,6 @@ private fun CompactYouTubeHeader(
         RemoteCoverImage(
             url = yt.thumbnailUrl,
             highResVideoId = yt.videoId,
-            trackTitle = yt.title,
-            artistName = yt.channelTitle,
             size = 50.dp,
             radius = 10.dp,
             contentDescription = yt.title,
@@ -1648,8 +1811,8 @@ private fun CompactYouTubeHeader(
             )
         }
         StarBounceButton(liked = liked, onClick = onToggleLike, onArt = true)
-        IconButton(onClick = onOpenExternal) {
-            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir en YouTube", tint = OnArt.fg)
+        IconButton(onClick = onOpenMore) {
+            Icon(Icons.Rounded.MoreHoriz, contentDescription = "Más opciones", tint = OnArt.fg)
         }
     }
 }
@@ -1672,27 +1835,6 @@ private fun LyricsView(
     }
     val listState = rememberLazyListState()
 
-    // Continuous rhythmic heartbeat pulse while music is playing
-    val infiniteTransition = rememberInfiniteTransition(label = "lyricHeartbeat")
-    val beatPulse by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.045f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
-            repeatMode = AnimRepeatMode.Reverse
-        ),
-        label = "beatScale"
-    )
-    val dotGlow by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
-            repeatMode = AnimRepeatMode.Reverse
-        ),
-        label = "beatDotGlow"
-    )
-
     if (state.lyricsLoading && lyrics == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1705,13 +1847,13 @@ private fun LyricsView(
 
     val synced = lyrics?.synced
     if (synced != null && synced.isNotEmpty()) {
-        // Slight lookahead (+0.14s) keeps lyrics crisp & locked to the vocal beat
-        val activeIdx = synced.indexOfLast { it.at <= positionSecFloat + 0.14f }
-        LaunchedEffect(activeIdx) {
+        // Slight lookahead (+0.18s) keeps each verse synced right as the vocalist enters
+        val activeIdx = synced.indexOfLast { it.at <= positionSecFloat + 0.18f }
+        LaunchedEffect(lyricsKey, activeIdx) {
             if (activeIdx >= 0) {
-                listState.animateScrollToItem(
-                    index = (activeIdx - 2).coerceAtLeast(0)
-                )
+                runCatching {
+                    listState.animateScrollToItem(index = (activeIdx - 2).coerceAtLeast(0))
+                }
             }
         }
         LazyColumn(
@@ -1722,36 +1864,30 @@ private fun LyricsView(
             itemsIndexed(synced, key = { i, line -> "$lyricsKey-$i-${line.at}" }) { i, line ->
                 val isActive = i == activeIdx
                 val isPast = activeIdx >= 0 && i < activeIdx
-                val jumpOffset = remember { Animatable(0f) }
+                // Single smooth breathing swell ONCE when this line becomes active, then calm settle
+                val breathWave = remember(lyricsKey, i) { Animatable(0f) }
 
-                LaunchedEffect(isActive) {
+                LaunchedEffect(isActive, isPlaying) {
                     if (isActive) {
-                        jumpOffset.snapTo(14f)
-                        jumpOffset.animateTo(
-                            targetValue = -4f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium
+                        if (isPlaying) {
+                            breathWave.snapTo(0f)
+                            breathWave.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
                             )
-                        )
+                            breathWave.animateTo(
+                                targetValue = 0.28f,
+                                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                            )
+                        } else {
+                            breathWave.animateTo(0.28f, tween(220))
+                        }
                     } else {
-                        jumpOffset.animateTo(0f, tween(220))
+                        breathWave.animateTo(0f, tween(260))
                     }
                 }
 
-                val targetScale = when {
-                    isActive && isPlaying -> 1.055f * beatPulse
-                    isActive -> 1.04f
-                    else -> 0.96f
-                }
-                val lineScale by animateFloatAsState(
-                    targetValue = targetScale,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessLow
-                    ),
-                    label = "lyricBounceScale"
-                )
+                val targetScale = if (isActive) 1.0f + (breathWave.value * 0.065f) else 0.96f
                 val alpha by animateFloatAsState(
                     targetValue = when {
                         isActive -> 1f
@@ -1763,10 +1899,7 @@ private fun LyricsView(
                 )
                 val startPad by animateDpAsState(
                     targetValue = if (isActive) 10.dp else 0.dp,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
+                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
                     label = "lyricIndent"
                 )
 
@@ -1775,9 +1908,8 @@ private fun LyricsView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
-                            translationY = jumpOffset.value
-                            scaleX = lineScale
-                            scaleY = lineScale
+                            scaleX = targetScale
+                            scaleY = targetScale
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                         }
                         .clickable { onSeek(line.at.toInt()) }
@@ -1787,9 +1919,9 @@ private fun LyricsView(
                         Box(
                             modifier = Modifier
                                 .padding(end = 10.dp)
-                                .size(if (isPlaying) 9.dp else 7.dp)
+                                .size((6f + breathWave.value * 3f).dp)
                                 .clip(CircleShape)
-                                .background(OnArt.fg.copy(alpha = if (isPlaying) dotGlow else 0.85f))
+                                .background(OnArt.fg.copy(alpha = 0.72f + breathWave.value * 0.28f))
                         )
                     }
                     Text(
@@ -1914,6 +2046,62 @@ private fun CapsuleHairlineDivider() {
             .height(20.dp)
             .background(OnArt.fg.copy(alpha = 0.16f))
     )
+}
+
+private fun extractAmbientCoverColors(bitmap: Bitmap?, fallbackTint: Color): Triple<Color, Color, Color> {
+    if (bitmap == null || bitmap.width <= 0 || bitmap.height <= 0) {
+        return Triple(
+            mixColor(fallbackTint, Color.Black, 0.18f),
+            mixColor(fallbackTint, Color.Black, 0.38f),
+            mixColor(fallbackTint, Color.Black, 0.54f)
+        )
+    }
+    return runCatching {
+        fun sampleBand(yStartFrac: Float, yEndFrac: Float): Color {
+            val w = bitmap.width
+            val h = bitmap.height
+            val yStart = (h * yStartFrac).toInt().coerceIn(0, h - 1)
+            val yEnd = (h * yEndFrac).toInt().coerceIn(yStart + 1, h)
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var count = 0
+            val xStep = (w / 6).coerceAtLeast(1)
+            val yStep = ((yEnd - yStart) / 4).coerceAtLeast(1)
+            var y = yStart
+            while (y < yEnd) {
+                var x = (w / 10).coerceAtLeast(0)
+                while (x < w) {
+                    val px = bitmap.getPixel(x, y)
+                    rSum += android.graphics.Color.red(px)
+                    gSum += android.graphics.Color.green(px)
+                    bSum += android.graphics.Color.blue(px)
+                    count++
+                    x += xStep
+                }
+                y += yStep
+            }
+            if (count == 0) return fallbackTint
+            val raw = Color(
+                red = (rSum / count).toInt().coerceIn(0, 255),
+                green = (gSum / count).toInt().coerceIn(0, 255),
+                blue = (bSum / count).toInt().coerceIn(0, 255)
+            )
+            // Keep rich cover hue while ensuring crisp readability for white foreground controls
+            return mixColor(raw, Color(0xFF0A0A0D), 0.34f)
+        }
+        Triple(
+            sampleBand(0.05f, 0.35f),
+            sampleBand(0.45f, 0.80f),
+            sampleBand(0.70f, 0.96f)
+        )
+    }.getOrElse {
+        Triple(
+            mixColor(fallbackTint, Color.Black, 0.20f),
+            mixColor(fallbackTint, Color.Black, 0.40f),
+            mixColor(fallbackTint, Color.Black, 0.56f)
+        )
+    }
 }
 
 

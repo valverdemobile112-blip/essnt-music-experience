@@ -45,6 +45,7 @@ import com.example.data.YouTubeTrack
 import com.example.ui.components.EmptyState
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.SectionTitle
+import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
@@ -59,7 +60,9 @@ fun ExploreScreen(
     onOpenSearch: () -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit,
+    onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
     onRetryHomeCharts: () -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
@@ -186,20 +189,26 @@ fun ExploreScreen(
             }
             else -> {
                 itemsIndexed(state.homeCharts, key = { _, t -> "explore-${t.videoId}" }) { i, yt ->
-                    YouTubeTrackRow(
-                        track = yt,
-                        rank = i + 1,
-                        isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                        onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias · YouTube") },
-                        onLyrics = {
-                            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                            onFetchLyricsForYouTube(title, artist)
-                        },
-                        onMore = if (state.isYouTubeConnected) ({ onOpenYouTubePlaylistPicker(yt) }) else null,
-                        onOpenExternal = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                        }
-                    )
+                    SwipeTrackRow(
+                        state = state,
+                        onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                        onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
+                    ) {
+                        YouTubeTrackRow(
+                            track = yt,
+                            rank = i + 1,
+                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                            onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias · YouTube") },
+                            onLyrics = {
+                                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                                onFetchLyricsForYouTube(title, artist)
+                            },
+                            onMore = { onOpenYouTubeTrackMenu(yt) },
+                            onOpenExternal = {
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                            }
+                        )
+                    }
                 }
             }
         }

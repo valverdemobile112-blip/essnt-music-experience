@@ -257,4 +257,63 @@ class StoreTest {
         assertFalse(com.example.data.UpdaterApi.isNewerVersion("4.0.9", "4.1.1"))
         assertEquals(0, com.example.data.UpdaterApi.compareVersions("v4.1", "4.1.0"))
     }
+
+    @Test
+    fun gesturesAndUltraAudioSettings_areConfiguredInSchema() {
+        val state = EssntUiState()
+        assertEquals(15, com.example.data.SettingsSchema.sections.size)
+        val gestos = com.example.data.SettingsSchema.getSection("gestos")
+        assertTrue(gestos != null)
+        assertTrue(state.getSettingBool("gestos", "deslizarSiguiente"))
+        assertTrue(state.getSettingBool("gestos", "deslizarEliminar"))
+        assertTrue(state.getSettingBool("gestos", "deslizarReproductor"))
+        assertTrue(state.getSettingBool("gestos", "hapticaGestos"))
+
+        val wifiChoice = com.example.data.SettingsSchema.getItem("calidad", "wifi") as com.example.data.SettingItem.Choice
+        assertTrue(wifiChoice.options.any { it.value == "ultra" })
+        assertEquals("ultra", state.getSettingString("calidad", "wifi"))
+        assertTrue(state.getSettingBool("calidad", "ultraDsp"))
+        assertEquals("ultra", state.getSettingString("calidad", "refuerzoVolumen"))
+    }
+
+    @Test
+    fun dashboardApiOverride_preservesBuiltInKeyAndPlaylistSupportsYtTracks() {
+        val originalBuiltIn = YouTubeApi.builtInApiKey
+        try {
+            YouTubeApi.setDashboardApiKeyOverride("AIzaCustomDashboardTestKey12345")
+            assertEquals(originalBuiltIn, YouTubeApi.builtInApiKey)
+            assertTrue(YouTubeApi.isConfigured)
+        } finally {
+            YouTubeApi.setDashboardApiKeyOverride(null)
+            assertEquals(originalBuiltIn, YouTubeApi.builtInApiKey)
+        }
+
+        val ytTrack = com.example.data.YouTubeTrack(
+            videoId = "QlZNGcVfeF0",
+            title = "Columbia",
+            channelTitle = "Quevedo",
+            url = "https://www.youtube.com/watch?v=QlZNGcVfeF0"
+        )
+        val playlist = com.example.data.Playlist(
+            id = "pl-custom",
+            title = "Favoritas",
+            description = "",
+            owner = "Tú",
+            trackIds = emptyList(),
+            ytTracks = listOf(ytTrack)
+        )
+        assertEquals(1, playlist.ytTracks.size)
+        assertEquals("QlZNGcVfeF0", playlist.ytTracks.first().videoId)
+
+        val conn = com.example.data.DashboardApiConnection(
+            id = "conn-1",
+            provider = com.example.data.ApiProviderType.SPOTIFY,
+            name = "Spotify",
+            apiKeyOrToken = "client_id",
+            connected = true,
+            statusDetail = "Conectado"
+        )
+        assertEquals(com.example.data.ApiProviderType.SPOTIFY, conn.provider)
+        assertTrue(conn.connected)
+    }
 }
