@@ -567,7 +567,8 @@ fun EssntApp(
                 onShufflePlay = { ids, src -> store.shufflePlay(ids, src) },
                 onOpenTrackMenu = { store.openTrackMenu(it) },
                 onPlayNextLocal = { tid -> store.playNext(tid) },
-                onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) }
+                onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
+                onOpenPlayer = { showPlayer = true }
             )
             is Route.Playlist -> PlaylistScreen(
                 playlistId = r.id,
@@ -598,7 +599,8 @@ fun EssntApp(
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
                 onRemoveLocalFromPlaylist = { pid, tid -> store.removeFromPlaylist(pid, tid) },
-                onRemoveYouTubeFromPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) }
+                onRemoveYouTubeFromPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
+                onOpenPlayer = { showPlayer = true }
             )
             is Route.Artist -> ArtistScreen(
                 artistId = r.id,
@@ -658,7 +660,8 @@ fun EssntApp(
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
-                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
+                onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                onOpenPlayer = { showPlayer = true }
             )
             is Route.PlaylistEdit -> PlaylistEditScreen(
                 playlistId = r.id,

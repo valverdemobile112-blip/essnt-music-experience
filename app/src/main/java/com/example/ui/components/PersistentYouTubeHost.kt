@@ -83,6 +83,25 @@ private class BackgroundFriendlyWebView(context: Context) : WebView(context) {
             super.onWindowVisibilityChanged(visibility)
         }
     }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.onVisibilityChanged(changedView, View.VISIBLE)
+        } else {
+            super.onVisibilityChanged(changedView, visibility)
+        }
+    }
+
+    override fun dispatchWindowVisibilityChanged(visibility: Int) {
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.dispatchWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.dispatchWindowVisibilityChanged(visibility)
+        }
+    }
+
+    override fun getVisibility(): Int = if (keepAliveInBackground) View.VISIBLE else super.getVisibility()
+    override fun getWindowVisibility(): Int = if (keepAliveInBackground) View.VISIBLE else super.getWindowVisibility()
 }
 
 fun describeYouTubePlaybackError(code: Int): String = when (code) {

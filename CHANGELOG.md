@@ -1,5 +1,14 @@
 # Changelog — ESSNT MUSIC
 
+## [7.0.0] — 2026-12-28 (versionCode 700)
+### Novedades principales de la versión 7.0.0
+- **Video en vivo en cabecera de playlists (Live Video Hero Cover)**:
+  - Al escuchar música mientras navegas por una playlist (o álbum), la portada superior reproduce automáticamente el videoclip oficial de la canción que estás escuchando, en bucle cinematográfico silenciado con fundido suave al color de la lista y badge dinámico de ecualizador en vivo. Al pausar o cambiar de canción, la portada original se preserva íntegramente como respaldo visual ("sin borrar nada").
+- **Nuevo logo oficial v7.0.0**:
+  - Incorporado el nuevo logotipo e isotipo oficial en alta resolución en todas las pantallas de la aplicación (Inicio, Perfil, Reproductor, Biblioteca, Replay, Ajustes y Pantalla de inicio) así como en los iconos de la app (launcher adaptive y legacy).
+- **Avance continuo garantizado en segundo plano**:
+  - Solucionado el problema donde la música no pasaba automáticamente a la siguiente pista al estar en segundo plano o con la pantalla apagada. El reloj maestro del servicio en primer plano ahora contabiliza de manera autónoma el progreso y ejecuta la transición fluida a la siguiente canción sin necesidad de abrir la aplicación.
+
 ## [6.2.0] — 2026-12-28 (versionCode 620)
 ### Novedades principales de la versión 6.2.0
 - **Importación completa de playlists masivas de YouTube (hasta 1000+ canciones)**:

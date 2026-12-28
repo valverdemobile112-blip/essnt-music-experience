@@ -76,6 +76,7 @@ import com.example.ui.components.CoverImage
 import com.example.ui.components.EmptyState
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.MosaicCover
+import com.example.ui.components.PlaylistLiveHeroVideo
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
@@ -99,7 +100,8 @@ fun AlbumScreen(
     onShufflePlay: (List<String>, String) -> Unit,
     onOpenTrackMenu: (String) -> Unit,
     onPlayNextLocal: (String) -> Unit = {},
-    onOpenTrackPicker: (String) -> Unit = {}
+    onOpenTrackPicker: (String) -> Unit = {},
+    onOpenPlayer: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     val album = Catalog.getAlbum(albumId)
@@ -111,6 +113,18 @@ fun AlbumScreen(
     val saved = album.id in state.savedAlbums
     val songs = Catalog.albumTracks(album.id)
 
+    var albumTrackVideoId by remember(state.currentTrackId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.currentTrackId, state.playing) {
+        val cur = state.currentTrack
+        if (cur != null && cur.albumId == album.id && state.activeYouTubeTrack == null && state.playing) {
+            val query = "${cur.title} ${Catalog.artistNames(cur)}".trim()
+            YouTubeApi.searchOfficialAudio(query, maxResults = 1).onSuccess { list ->
+                albumTrackVideoId = list.firstOrNull()?.videoId
+            }
+        }
+    }
+    val activeVideoId = if (state.playing) (state.activeYouTubeTrack?.videoId ?: albumTrackVideoId) else null
+
     CollectionTemplate(
         state = state,
         title = album.title,
@@ -119,12 +133,20 @@ fun AlbumScreen(
         meta = "${album.kind} · ${album.year} · ${songs.size} pistas · ${Catalog.totalLabel(songs.map { it.id })}",
         tintHex = album.tintHex,
         heroContent = {
-            Image(
-                painter = painterResource(id = album.coverRes),
-                contentDescription = album.title,
-                contentScale = ContentScale.Crop,
+            PlaylistLiveHeroVideo(
+                videoId = activeVideoId,
+                isPlaying = state.playing,
+                activeTrackTitle = state.activeYouTubeTrack?.title ?: state.currentTrack?.title,
+                onTap = onOpenPlayer,
                 modifier = Modifier.fillMaxSize()
-            )
+            ) {
+                Image(
+                    painter = painterResource(id = album.coverRes),
+                    contentDescription = album.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         },
         tracks = songs,
         currentTrackId = state.currentTrackId,
@@ -161,7 +183,8 @@ fun PlaylistScreen(
     onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
     onOpenTrackPicker: (String) -> Unit = {},
     onRemoveLocalFromPlaylist: (String, String) -> Unit = { _, _ -> },
-    onRemoveYouTubeFromPlaylist: (String, String) -> Unit = { _, _ -> }
+    onRemoveYouTubeFromPlaylist: (String, String) -> Unit = { _, _ -> },
+    onOpenPlayer: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     val pl = if (playlistId == "liked") {
@@ -179,6 +202,21 @@ fun PlaylistScreen(
     val isMine = state.playlists.any { it.id == pl.id }
     val tintHex = songs.firstOrNull()?.let { Catalog.tintOf(it) } ?: "#3C3C42"
 
+    var localMatchedYtVideoId by remember(state.currentTrackId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.currentTrackId, state.playing) {
+        val cur = state.currentTrack
+        if (cur != null && state.activeYouTubeTrack == null && state.playing) {
+            val query = "${cur.title} ${Catalog.artistNames(cur)}".trim()
+            YouTubeApi.searchOfficialAudio(query, maxResults = 1).onSuccess { list ->
+                localMatchedYtVideoId = list.firstOrNull()?.videoId
+            }
+        }
+    }
+    val activeVideoId = if (state.playing) {
+        state.activeYouTubeTrack?.videoId ?: localMatchedYtVideoId
+    } else null
+    val activeTitle = state.activeYouTubeTrack?.title ?: state.currentTrack?.title
+
     CollectionTemplate(
         state = state,
         title = pl.title,
@@ -191,16 +229,24 @@ fun PlaylistScreen(
         },
         tintHex = tintHex,
         heroContent = {
-            if (songs.isEmpty() && ytSongs.isNotEmpty()) {
-                RemoteCoverImage(
-                    url = ytSongs.first().thumbnailUrl,
-                    highResVideoId = ytSongs.first().videoId,
-                    radius = 0.dp,
-                    contentDescription = pl.title,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                MosaicCover(tracks = songs, modifier = Modifier.fillMaxSize(), radius = 0.dp)
+            PlaylistLiveHeroVideo(
+                videoId = activeVideoId,
+                isPlaying = state.playing,
+                activeTrackTitle = activeTitle,
+                onTap = onOpenPlayer,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (songs.isEmpty() && ytSongs.isNotEmpty()) {
+                    RemoteCoverImage(
+                        url = ytSongs.first().thumbnailUrl,
+                        highResVideoId = ytSongs.first().videoId,
+                        radius = 0.dp,
+                        contentDescription = pl.title,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    MosaicCover(tracks = songs, modifier = Modifier.fillMaxSize(), radius = 0.dp)
+                }
             }
         },
         tracks = songs,
@@ -678,7 +724,8 @@ fun YouTubePlaylistScreen(
     onFetchLyricsForYouTube: (String, String) -> Unit,
     onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
     onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
-    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {}
+    onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onOpenPlayer: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
@@ -696,13 +743,22 @@ fun YouTubePlaylistScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             item {
+                val activeVideoId = if (state.playing) state.activeYouTubeTrack?.videoId else null
                 Box(modifier = Modifier.fillMaxWidth().aspectRatio(1.1f)) {
-                    RemoteCoverImage(
-                        url = pl.thumbnailUrl,
-                        radius = 0.dp,
-                        contentDescription = pl.title,
+                    PlaylistLiveHeroVideo(
+                        videoId = activeVideoId,
+                        isPlaying = state.playing,
+                        activeTrackTitle = state.activeYouTubeTrack?.title,
+                        onTap = onOpenPlayer,
                         modifier = Modifier.fillMaxSize()
-                    )
+                    ) {
+                        RemoteCoverImage(
+                            url = pl.thumbnailUrl,
+                            radius = 0.dp,
+                            contentDescription = pl.title,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

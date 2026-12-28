@@ -467,52 +467,48 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             var subTick = 0
+            var lastTickMs = System.currentTimeMillis()
             while (isActive) {
                 delay(200)
+                val nowMs = System.currentTimeMillis()
+                val deltaMs = (nowMs - lastTickMs).coerceIn(40L, 1200L)
+                lastTickMs = nowMs
                 subTick = (subTick + 1) % 5
                 val isFullSecond = subTick == 0
                 val s = _state.value
                 if (!s.playing) continue
-                if (isFullSecond && s.sleepAt != null && System.currentTimeMillis() >= s.sleepAt) {
+                if (isFullSecond && s.sleepAt != null && nowMs >= s.sleepAt) {
                     pauseMediaPlayer()
                     _state.update { it.copy(playing = false, sleepAt = null) }
                     showToast("Temporizador finalizado")
                     continue
                 }
                 if (s.activeYouTubeTrack != null) {
-                    val nowMs = System.currentTimeMillis()
-                    val elapsedSinceReport = nowMs - lastYtProgressAtMs
                     val dur = s.ytDurationSec
                     val crossfadeSec = s.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
-                    val canTriggerCrossfade = crossfadeSec > 0 && dur > crossfadeSec + 6f && s.repeat != RepeatMode.ONE
-                    // Keep lyrics & time advancing smoothly if WebView throttles JS ticks
-                    val effectivePos = if (lastYtProgressAtMs > 0L && elapsedSinceReport >= 320L) {
-                        val stepSec = 0.2f * s.playbackSpeed.coerceIn(0.5f, 2f)
-                        val nextFloat = (s.ytPositionSec + stepSec).let {
-                            if (dur > 0f) it.coerceAtMost(dur) else it
-                        }
-                        _state.update {
-                            it.copy(
-                                ytPositionSec = nextFloat,
-                                ytPosition = nextFloat.toInt(),
-                                seconds = if (isFullSecond) it.seconds + 1 else it.seconds
-                            )
-                        }
-                        nextFloat
-                    } else {
-                        if (isFullSecond) _state.update { it.copy(seconds = it.seconds + 1) }
-                        s.ytPositionSec
+                    val canTriggerCrossfade = crossfadeSec > 0 && dur > crossfadeSec + 5f && s.repeat != RepeatMode.ONE
+                    
+                    // Increment position smoothly and continuously in both foreground and background
+                    val stepSec = (deltaMs / 1000f) * s.playbackSpeed.coerceIn(0.5f, 2f)
+                    val nextFloat = if (dur > 0f) (s.ytPositionSec + stepSec).coerceAtMost(dur) else s.ytPositionSec + stepSec
+                    _state.update {
+                        it.copy(
+                            ytPositionSec = nextFloat,
+                            ytPosition = nextFloat.toInt(),
+                            seconds = if (isFullSecond) it.seconds + 1 else it.seconds
+                        )
                     }
-                    // Fallback end/crossfade watchdog in case WebView suspends JS timers near track end
+
+                    // Autonomously advance to next song when duration is reached or inside crossfade window
                     if (dur > 3f && s.playing) {
-                        val rem = dur - effectivePos
+                        val rem = dur - nextFloat
                         if (canTriggerCrossfade && rem in 0.05f..crossfadeSec.toFloat() &&
                             ytCrossfadeTriggeredVideoId != s.activeYouTubeTrack.videoId &&
                             canAdvanceYouTubeQueue(s)
                         ) {
                             ytCrossfadeTriggeredVideoId = s.activeYouTubeTrack.videoId
                             next(auto = true)
-                        } else if (rem <= 0.15f && lastYtProgressAtMs > 0L && elapsedSinceReport >= 400L) {
+                        } else if (rem <= 0.35f) {
                             next(auto = true)
                         }
                     }

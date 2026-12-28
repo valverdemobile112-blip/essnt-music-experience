@@ -336,8 +336,8 @@ class StoreTest {
             settings = normalOnly.settings + ("calidad.refuerzoVolumen" to "ultra")
         )
         assertTrue(boostOnly.isUltraAudioActive)
-        assertTrue(UpdaterApi.isNewerVersion("5.3.0", "5.2.3"))
-        assertFalse(UpdaterApi.isNewerVersion("5.3.0", "5.3.0"))
+        assertTrue(UpdaterApi.isNewerVersion("7.0.0", "6.2.0"))
+        assertFalse(UpdaterApi.isNewerVersion("7.0.0", "7.0.0"))
         assertEquals(0, defaults.activeYtDeck)
         assertNull(defaults.outgoingYouTubeTrack)
     }
