@@ -147,8 +147,6 @@ import com.example.data.RepeatMode
 import com.example.data.Track
 import com.example.data.YouTubeApi
 import com.example.data.YouTubeTrack
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import com.example.ui.components.CoverImage
 import com.example.ui.components.ExplicitBadge
 import com.example.ui.components.FluidBar
@@ -236,12 +234,6 @@ fun PlayerScreen(
     }
 
     BackHandler { animateClose() }
-
-    LaunchedEffect(activeYt?.videoId) {
-        if (activeYt != null && isPureYt && mode == PlayerMode.QUEUE) {
-            mode = PlayerMode.COVER
-        }
-    }
 
     LaunchedEffect(mediaView, track?.id) {
         if (mediaView == MediaView.VIDEO && track != null && activeYt == null && YouTubeApi.isConfigured) {
@@ -1191,9 +1183,7 @@ fun PlayerScreen(
                 (activePos.toFloat() / durationF).coerceIn(0f, 1f)
             } else 0f
             val shownPos = if (isScrubbing) (scrubFrac * effectiveDurF).toInt() else activePos
-            val isUltraActive = state.getSettingString("calidad", "wifi") == "ultra" ||
-                state.getSettingBool("calidad", "ultraDsp") ||
-                state.getSettingString("calidad", "refuerzoVolumen") == "ultra"
+            val isUltraActive = state.isUltraAudioActive
 
             FluidBar(
                 value = displayFrac,
@@ -1595,7 +1585,7 @@ fun PlayerScreen(
             Column(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
                     .padding(20.dp)
             ) {
                 Text("Velocidad de reproducción", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)

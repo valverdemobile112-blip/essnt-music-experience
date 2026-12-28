@@ -137,6 +137,7 @@ fun PersistentYouTubePlayerCard(
     val latestVolume by rememberUpdatedState(volume)
     val latestBoost by rememberUpdatedState(volumeBoostFactor)
     val latestSpeed by rememberUpdatedState(playbackSpeed)
+    val latestUltra by rememberUpdatedState(ultraAudioMode)
 
     val useNoCookie = embedAttempt >= 1
     val html = remember(video.videoId, reloadNonce, useNoCookie) {
@@ -258,7 +259,7 @@ fun PersistentYouTubePlayerCard(
                                     latestOnPlaybackError(null)
                                     val pct = (latestVolume * 100f).toInt().coerceIn(0, 100)
                                     evaluateJavascript(
-                                        "window.essntInitState(${if (latestPlaying) "true" else "false"}, $pct, $latestSpeed, $latestBoost, ${if (ultraAudioMode) "true" else "false"});",
+                                        "window.essntInitState(${if (latestPlaying) "true" else "false"}, $pct, $latestSpeed, $latestBoost, ${if (latestUltra) "true" else "false"});",
                                         null
                                     )
                                 }

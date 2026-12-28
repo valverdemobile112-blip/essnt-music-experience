@@ -274,6 +274,7 @@ class EssntPlaybackService : Service() {
     override fun onDestroy() {
         releaseLocks()
         artExecutor.shutdownNow()
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching {
             mediaSession?.isActive = false
             mediaSession?.release()

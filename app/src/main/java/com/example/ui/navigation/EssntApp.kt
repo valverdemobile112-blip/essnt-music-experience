@@ -73,8 +73,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import com.example.data.Catalog
@@ -215,9 +213,7 @@ fun EssntApp(
         else -> 1.0f
     }
     val keepBgAlive = state.getSettingBool("reproduccion", "segundoPlano")
-    val ultraAudioEnabled = state.getSettingBool("calidad", "ultraDsp") ||
-        state.getSettingString("calidad", "wifi") == "ultra" ||
-        state.getSettingString("calidad", "refuerzoVolumen") == "ultra"
+    val ultraAudioEnabled = state.isUltraAudioActive
 
     fun push(route: Route) {
         if (route is Route.Player) {
@@ -906,8 +902,8 @@ fun EssntApp(
             onCloseIntegrationsSheet = { store.setIntegrationsSheetVisible(false) },
             onOpenAccountSwitcher = { store.setAccountSwitcherVisible(true) },
             onOpenIntegrationsSheet = { store.setIntegrationsSheetVisible(true) },
-            onOpenLocalMusic = { push(Route.LocalMusic) },
-            onOpenDashboard = { push(Route.MyDashboard) },
+            onOpenLocalMusic = { showPlayer = false; push(Route.LocalMusic) },
+            onOpenDashboard = { showPlayer = false; push(Route.MyDashboard) },
             onToggleLike = { store.toggleLike(it) },
             onToggleYtLike = { store.toggleYtLike(it) },
             onDislike = { if (state.currentTrackId == it) store.next() },
@@ -917,8 +913,8 @@ fun EssntApp(
             onAddToQueue = { store.addToQueue(it) },
             onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
             onAddYouTubeToQueue = { yt -> store.addYouTubeToQueue(yt) },
-            onOpenAlbum = { push(Route.Album(it)) },
-            onOpenArtist = { push(Route.Artist(it)) },
+            onOpenAlbum = { showPlayer = false; push(Route.Album(it)) },
+            onOpenArtist = { showPlayer = false; push(Route.Artist(it)) },
             onOpenYouTubeAlbum = { yt ->
                 store.openYouTubeTrackAlbum(yt) { showPlayer = true }
             },
@@ -931,7 +927,7 @@ fun EssntApp(
             onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
             onSetSleep = { store.setSleep(it) },
             onAddToPlaylist = { pid, tid -> store.addToPlaylist(pid, tid) },
-            onCreatePlaylistWithTrack = { tid -> push(Route.PlaylistEdit(addTrackId = tid)) },
+            onCreatePlaylistWithTrack = { tid -> showPlayer = false; push(Route.PlaylistEdit(addTrackId = tid)) },
             onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
             onAddYouTubeToLocalPlaylist = { pid, yt -> store.addYouTubeToLocalPlaylist(pid, yt) },
             onRemoveYouTubeFromLocalPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
@@ -939,10 +935,10 @@ fun EssntApp(
                 store.createLocalPlaylistWithYouTubeTrack(title, yt = yt)
             },
             onSwitchAccount = { store.switchAccount(it) },
-            onAddAccount = { push(Route.Login) },
+            onAddAccount = { showPlayer = false; push(Route.Login) },
             onOpenAvatarEditor = { showAvatarEditor = true },
-            onOpenSettings = { push(Route.SettingsIndex) },
-            onOpenAccountSettings = { push(Route.SettingsSection("cuenta")) },
+            onOpenSettings = { showPlayer = false; push(Route.SettingsIndex) },
+            onOpenAccountSettings = { showPlayer = false; push(Route.SettingsSection("cuenta")) },
             onCloseLiveLyricsBubble = { store.dismissLiveLyricsBubble() },
             onInstallUpdate = { store.startUpdateDownload() },
             onCancelUpdateDownload = { store.cancelUpdateDownload() },
@@ -966,7 +962,6 @@ fun EssntApp(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
                         .padding(20.dp)
                 ) {
                     Text(

@@ -30,8 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -165,7 +163,7 @@ fun GlobalSheetsHost(
         GlassBubbleDialog(onDismissRequest = onCloseMenu) {
             Column(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
                     .padding(top = 14.dp, bottom = 14.dp)
             ) {
                 Row(
@@ -290,7 +288,7 @@ fun GlobalSheetsHost(
         GlassBubbleDialog(onDismissRequest = onCloseYouTubeTrackMenu) {
             Column(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
                     .padding(top = 14.dp, bottom = 14.dp)
                     .testTag("youtube_track_push_menu")
             ) {
@@ -1505,11 +1503,12 @@ fun GlobalSheetsHost(
     if (ytPickerTrack != null) {
         var creatingNew by remember(ytPickerTrack.videoId) { mutableStateOf(false) }
         var newListTitle by remember(ytPickerTrack.videoId) { mutableStateOf("") }
+        var addingPlaylistId by remember(ytPickerTrack.videoId) { mutableStateOf<String?>(null) }
 
         GlassBubbleDialog(onDismissRequest = onCloseYouTubePlaylistPicker) {
             Column(
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
+                    .fillMaxWidth()
                     .padding(vertical = 16.dp)
                     .testTag("youtube_playlist_picker_sheet")
             ) {
@@ -1663,11 +1662,15 @@ fun GlobalSheetsHost(
                     }
                 } else {
                     state.ytUserPlaylists.forEach { pl ->
+                        val isAddingThis = addingPlaylistId == pl.id
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onAddVideoToYouTubePlaylist(pl, ytPickerTrack) }
+                                .clickable(enabled = addingPlaylistId == null) {
+                                    addingPlaylistId = pl.id
+                                    onAddVideoToYouTubePlaylist(pl, ytPickerTrack)
+                                }
                                 .padding(horizontal = 20.dp, vertical = 10.dp)
                         ) {
                             RemoteCoverImage(url = pl.thumbnailUrl, size = 46.dp, radius = 10.dp, contentDescription = pl.title)
@@ -1676,7 +1679,15 @@ fun GlobalSheetsHost(
                                 Text(pl.title, style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
                                 Text("${pl.itemCount} videos", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                             }
-                            Icon(Icons.Rounded.Add, contentDescription = "Añadir", tint = visuals.foreground)
+                            if (isAddingThis) {
+                                CircularProgressIndicator(
+                                    color = visuals.foreground,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Add, contentDescription = "Añadir", tint = visuals.foreground)
+                            }
                         }
                     }
                 }

@@ -203,6 +203,12 @@ data class EssntUiState(
         return (item as? SettingItem.Toggle)?.default ?: false
     }
 
+    val isUltraAudioActive: Boolean
+        get() = getSettingBool("calidad", "ultraDsp") ||
+            getSettingString("calidad", "wifi") == "ultra" ||
+            getSettingString("calidad", "datos") == "ultra" ||
+            getSettingString("calidad", "refuerzoVolumen") == "ultra"
+
     fun getSettingString(section: String, key: String): String {
         val raw = settings[SettingsSchema.settingKey(section, key)]
         if (raw != null) return raw
@@ -253,10 +259,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 pauseMediaPlayer()
                 _state.update { it.copy(playing = false) }
+                syncPlaybackService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 pauseMediaPlayer()
                 _state.update { it.copy(playing = false) }
+                syncPlaybackService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 val duck = (_state.value.volume * 0.35f).coerceIn(0f, 1f)
@@ -566,12 +574,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun isUltraQualitySelected(): Boolean {
-        val s = _state.value
-        return s.getSettingBool("calidad", "ultraDsp") ||
-            s.getSettingString("calidad", "wifi") == "ultra" ||
-            s.getSettingString("calidad", "datos") == "ultra"
-    }
+    private fun isUltraQualitySelected(): Boolean = _state.value.isUltraAudioActive
 
     private fun computeLoudnessGainMb(): Int {
         val s = _state.value

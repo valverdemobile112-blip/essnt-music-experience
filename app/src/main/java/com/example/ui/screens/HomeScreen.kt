@@ -237,7 +237,7 @@ fun HomeScreen(
                                     .clip(RoundedCornerShape(visuals.cardRadius.dp))
                                     .background(OnArt.deep)
                                     .clickable {
-                                        onPlayYouTubeQueue(state.homeCharts, idx, "Top Picks · YouTube")
+                                        onPlayYouTubeQueue(distinctHomeCharts, idx, "Top Picks · YouTube")
                                     }
                                     .testTag("home_pick_${yt.videoId}")
                             ) {
@@ -566,12 +566,12 @@ fun HomeScreen(
             item {
                 SectionTitle(title = "Descubrimiento diario")
                 ShelfRow(items = discoverCharts) { yt ->
-                    val idx = state.homeCharts.indexOfFirst { it.videoId == yt.videoId }.coerceAtLeast(0)
+                    val idx = distinctHomeCharts.indexOfFirst { it.videoId == yt.videoId }.coerceAtLeast(0)
                     Column(
                         modifier = Modifier
                             .width(154.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onPlayYouTubeQueue(state.homeCharts, idx, "Descubrimiento diario") }
+                            .clickable { onPlayYouTubeQueue(distinctHomeCharts, idx, "Descubrimiento diario") }
                     ) {
                         RemoteCoverImage(
                             url = yt.thumbnailUrl,
@@ -607,7 +607,7 @@ fun HomeScreen(
                         track = yt,
                         rank = i + 1,
                         isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                        onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias globales") },
+                        onClick = { onPlayYouTubeQueue(distinctHomeCharts, i, "Tendencias globales") },
                         onLyrics = {
                             val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
                             onFetchLyricsForYouTube(title, artist)
@@ -681,12 +681,12 @@ fun HomeScreen(
             item {
                 SectionTitle(title = "Más música para ti")
                 ShelfRow(items = moreForYouCharts) { yt ->
-                    val idx = state.homeCharts.indexOfFirst { it.videoId == yt.videoId }.coerceAtLeast(0)
+                    val idx = distinctHomeCharts.indexOfFirst { it.videoId == yt.videoId }.coerceAtLeast(0)
                     Column(
                         modifier = Modifier
                             .width(154.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onPlayYouTubeQueue(state.homeCharts, idx, "Más música para ti") }
+                            .clickable { onPlayYouTubeQueue(distinctHomeCharts, idx, "Más música para ti") }
                     ) {
                         RemoteCoverImage(
                             url = yt.thumbnailUrl,

@@ -316,4 +316,27 @@ class StoreTest {
         assertEquals(com.example.data.ApiProviderType.SPOTIFY, conn.provider)
         assertTrue(conn.connected)
     }
+
+    @Test
+    fun ultraAudioActiveFlag_andVersionProgression_areConsistent() {
+        val defaults = EssntUiState()
+        assertTrue(defaults.isUltraAudioActive)
+
+        val normalOnly = EssntUiState(
+            settings = mapOf(
+                "calidad.wifi" to "high",
+                "calidad.datos" to "normal",
+                "calidad.ultraDsp" to "false",
+                "calidad.refuerzoVolumen" to "off"
+            )
+        )
+        assertFalse(normalOnly.isUltraAudioActive)
+
+        val boostOnly = normalOnly.copy(
+            settings = normalOnly.settings + ("calidad.refuerzoVolumen" to "ultra")
+        )
+        assertTrue(boostOnly.isUltraAudioActive)
+        assertTrue(UpdaterApi.isNewerVersion("5.2.3", "5.2.2"))
+        assertFalse(UpdaterApi.isNewerVersion("5.2.3", "5.2.3"))
+    }
 }

@@ -90,6 +90,7 @@ fun FluidBar(
                     },
                     onDragCancel = {
                         dragging = false
+                        onValueChangeFinished?.invoke()
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()

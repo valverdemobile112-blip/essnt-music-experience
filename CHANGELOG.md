@@ -1,5 +1,20 @@
 # Changelog — ESSNT MUSIC
 
+## [5.2.3] — 2026-12-28 (versionCode 523)
+### Auditoría total y corrección de errores críticos
+- **Cierre inesperado corregido al abrir el menú Push de los 3 puntos (`⋮`) y diálogos flotantes**:
+  - Detectada y eliminada la causa raíz (`IllegalStateException` por doble `verticalScroll` anidado dentro de `GlassBubbleDialog`) en los **5 diálogos afectados**: menú Push de canciones de YouTube, menú Push de canciones locales/catálogo, selector de playlists de YouTube, menú de velocidad/calidad ULTRA/temporizador del reproductor y editor de avatar.
+  - Añadido soporte automático de márgenes para barras del sistema y teclado (`statusBarsPadding`, `navigationBarsPadding`, `imePadding`) en `GlassBubbleDialog`.
+- **Navegación desde el Reproductor corregida**:
+  - Tocar *Entrar al álbum*, *Entrar al artista*, *Nueva lista*, *Configuraciones*, *My Dashboard* o *Música local* desde el menú Push con el reproductor abierto ahora cierra el reproductor primero para mostrar la pantalla destino al frente.
+- **Barra de progreso (`FluidBar`) y reproducción**:
+  - Solucionado bloqueo de la barra si un arrastre se cancelaba fuera del control (`onDragCancel` ahora finaliza el seek limpio).
+  - Conservada la pestaña **Cola** en el reproductor cuando avanza automáticamente a la siguiente canción de YouTube.
+  - Sincronizado el estado `playing` y el servicio en primer plano al perder foco de audio (`AUDIOFOCUS_LOSS`) y limpieza explícita de notificación al detener `EssntPlaybackService`.
+- **Consistencia de audio ULTRA, Home y Playlists**:
+  - Unificada la lógica `isUltraAudioActive` entre `EssntStore`, `EssntApp`, `PlayerScreen` y `PersistentYouTubePlayerCard` (conservando modo ULTRA tras recargas de WebView).
+  - Índices alineados con listas deduplicadas (`distinctHomeCharts`) en todas las tarjetas de Inicio y bloqueo anti-doble toque al añadir canciones a playlists de YouTube.
+
 ## [5.2.2] — 2026-12-28 (versionCode 522)
 ### Novedades añadidas a v5.2.2
 - **Menú Push completo en los tres puntitos (`⋮`) de todas las canciones**:
