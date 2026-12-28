@@ -285,14 +285,24 @@ class EssntPlaybackService : Service() {
 
     private fun initMediaSession() {
         runCatching {
+            val intent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                component = android.content.ComponentName(this@EssntPlaybackService, androidx.media.session.MediaButtonReceiver::class.java)
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                this,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             mediaSession = MediaSession(this, "EssntMusicSession").apply {
+                setMediaButtonReceiver(pendingIntent)
                 setCallback(object : MediaSession.Callback() {
                     override fun onPlay() {
-                        if (!isPlaying) PlaybackServiceBridge.onTogglePlay?.invoke()
+                        PlaybackServiceBridge.onTogglePlay?.invoke()
                     }
 
                     override fun onPause() {
-                        if (isPlaying) PlaybackServiceBridge.onTogglePlay?.invoke()
+                        PlaybackServiceBridge.onTogglePlay?.invoke()
                     }
 
                     override fun onSkipToNext() {
