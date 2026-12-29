@@ -259,6 +259,14 @@ private class BackgroundFriendlyWebView(context: Context) : WebView(context) {
 
     override fun getVisibility(): Int = if (keepAliveInBackground) View.VISIBLE else super.getVisibility()
     override fun getWindowVisibility(): Int = if (keepAliveInBackground) View.VISIBLE else super.getWindowVisibility()
+
+    override fun isShown(): Boolean = if (keepAliveInBackground) true else super.isShown()
+    override fun hasWindowFocus(): Boolean = if (keepAliveInBackground) true else super.hasWindowFocus()
+
+    override fun onTouchEvent(event: android.view.MotionEvent?): Boolean {
+        if (alpha < 0.05f) return false
+        return super.onTouchEvent(event)
+    }
 }
 
 fun describeYouTubePlaybackError(code: Int): String = when (code) {
@@ -948,7 +956,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                       endedFired = false;
                       if (window.EssntYtBridge) window.EssntYtBridge.onReady();
                       var loadedId = currentLoadedVideoId();
-                      if (expectedVideoId && loadedId && loadedId !== expectedVideoId) {
+                      if (expectedVideoId && (!loadedId || loadedId !== expectedVideoId)) {
                         if (desiredPlaying && typeof ytPlayer.loadVideoById === 'function') {
                           ytPlayer.loadVideoById({ videoId: expectedVideoId, startSeconds: 0 });
                         } else if (!desiredPlaying && typeof ytPlayer.cueVideoById === 'function') {
@@ -956,6 +964,8 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                         }
                       }
                       applyDesiredState();
+                      setTimeout(applyDesiredState, 150);
+                      setTimeout(applyDesiredState, 500);
                     },
                     onStateChange: function(e) {
                       if (e.data === 1 && isMatchingVideo()) {
@@ -1154,8 +1164,16 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     return;
                   }
                   if (!isMatchingVideo()) return;
-                  if (desiredPlaying && ytReady && st !== 1 && st !== 3 && (now - playWatchdogAt > 900) && (listenTick % 6 === 0)) {
+                  if (desiredPlaying && ytReady && (st === 2 || st === 5 || st === -1) && (now - playWatchdogAt > 600)) {
+                    playWatchdogAt = now;
+                    try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                  }
+                  if (desiredPlaying && ytReady && st !== 1 && st !== 3 && (now - playWatchdogAt > 1000) && (listenTick % 3 === 0)) {
                     applyDesiredState();
+                  }
+                  if (desiredPlaying && !ytReady && (now - playWatchdogAt > 800) && (listenTick % 4 === 0)) {
+                    sendCmd('playVideo', []);
+                    if (desiredVolume > 0) sendCmd('unMute', []);
                   }
                   if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
                     var c = ytPlayer.getCurrentTime() || 0;

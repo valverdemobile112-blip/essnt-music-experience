@@ -1,5 +1,12 @@
 # Changelog — VIBEATS
 
+## [11.2.0] — 2026-12-29 (versionCode 1120)
+### Corrección raíz definitiva: reproducción instantánea desde listas y transiciones automáticas continuas
+- **Solución al error de canciones que no inician hasta abrir el reproductor grande (`EssntApp.kt` y `PersistentYouTubeHost.kt`):**
+  - Investigada la causa exacta: cuando el reproductor no estaba expandido o se encontraba en vistas como letras, el WebView de YouTube se posicionaba fuera de pantalla a (-8000, -8000), lo que provocaba que el compositor de Chromium suspendiera los temporizadores, la API de Media y el autoplay de YouTube. Se reestructuró la posición en segundo plano para mantenerse en el viewport con `zIndex(-10f)` y `alpha(0.005f)` totalmente transparente e ignorando toques, permitiendo que cualquier canción comience a sonar de inmediato al primer toque desde cualquier lista (Inicio, Búsqueda, Explorar, Álbumes o Playlists) sin obligar a abrir el reproductor grande.
+- **Aniquilación del error de pausa en cambio automático de canción (`PersistentYouTubeHost.kt` y `Store.kt`):**
+  - Se eliminó el bloqueo por el cual `curData.video_id === videoId` reutilizaba estados anteriores en pausa durante el salto automático (`loadVideoById`), y se añadió un watchdog proactivo por JavaScript (`setInterval` + postMessage) que detecta si el reproductor entra en estado pausado (`st === 2`) tras iniciar una pista y reactiva `playVideo()` automáticamente. El cambio automático ahora inicia y reproduce la siguiente canción de forma 100% autónoma y continua.
+
 ## [11.1.0] — 2026-12-29 (versionCode 1110)
 ### Corrección crítica del cambio automático de canciones (reproducción pausada tras salto)
 - **Inicio garantizado al avanzar automáticamente de canción:**

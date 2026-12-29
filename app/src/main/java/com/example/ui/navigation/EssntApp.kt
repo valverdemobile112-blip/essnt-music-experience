@@ -74,6 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -383,8 +384,8 @@ fun EssntApp(
                         Modifier
                             .zIndex(-10f)
                             .align(Alignment.TopStart)
-                            .offset { IntOffset(-8000, -8000) }
-                            .size(160.dp, 90.dp)
+                            .alpha(0.005f)
+                            .size(240.dp, 160.dp)
                     }
                     val deckVolume = when {
                         isActiveDeck -> (state.volume * state.ytCrossfadeFactor).coerceIn(0f, 1f)
