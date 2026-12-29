@@ -140,11 +140,12 @@ fun HomeScreen(
                 EssntLogo(size = 30.dp)
                 Spacer(modifier = Modifier.width(12.dp))
                 if (showReplayChip) {
+                    val vmState = remember { com.example.data.VibeMintCalendar.currentState() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
-                            .height(36.dp)
+                            .height(48.dp)
                             .clip(CircleShape)
                             .background(visuals.foreground)
                             .clickable(onClick = onOpenReplay)
@@ -152,16 +153,17 @@ fun HomeScreen(
                             .testTag("home_replay_pill")
                     ) {
                         Text(
-                            text = if (Catalog.isReplaySeasonActive()) "REPLAY’26" else "REPLAY",
+                            text = if (vmState.isOpen) "VIBEMINT ${vmState.year} · ${vmState.primaryLabel}" else "VIBEMINT ${vmState.year}",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
+                                letterSpacing = 0.5.sp
                             ),
-                            color = visuals.background
+                            color = visuals.background,
+                            maxLines = 1
                         )
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Abrir Replay",
+                            contentDescription = "Abrir VibeMint",
                             tint = visuals.background,
                             modifier = Modifier.size(16.dp)
                         )
@@ -721,7 +723,7 @@ fun HomeScreen(
                 ) {
                     EssntLogo(size = 24.dp)
                     Text(
-                        text = "ESSNT MUSIC",
+                        text = "VIBEATS",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
@@ -730,7 +732,7 @@ fun HomeScreen(
                     )
                 }
                 Text(
-                    text = "Portadas en alta resolución de cada video, letras en vivo sincronizadas vía LRCLIB, perfiles reales de artistas y reproducción oficial de YouTube en segundo plano.",
+                    text = "Portadas en alta resolución, EXTREME MODE con procesamiento DSP real, letras sincronizadas con Traducción inteligente y reproducción en segundo plano sin interrupciones.",
                     style = MaterialTheme.typography.bodySmall,
                     color = visuals.mutedForeground
                 )

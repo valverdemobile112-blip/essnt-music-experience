@@ -89,7 +89,7 @@ fun SettingsIndexScreen(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text("Configuración", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
-                    Text("ESSNT MUSIC ${BuildConfig.VERSION_NAME} · ${SettingsSchema.sections.size} bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                    Text("VIBEATS ${BuildConfig.VERSION_NAME} · ${SettingsSchema.sections.size} bloques", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                 }
             }
         }
@@ -148,7 +148,7 @@ fun SettingsIndexScreen(
         item {
             Spacer(modifier = Modifier.height(20.dp))
             Text(
-                text = "ESSNT 4.0 · MÓDULOS Y DATOS",
+                text = "VIBEATS · MÓDULOS Y DATOS",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
                 color = visuals.mutedForeground,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
@@ -315,7 +315,7 @@ fun SettingsIndexScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 30.dp)
             ) {
                 EssntLogo(size = 28.dp, color = visuals.mutedForeground)
-                Text("ESSNT MUSIC · versión ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                Text("VIBEATS · versión ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
             }
         }
     }

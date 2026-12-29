@@ -39,7 +39,7 @@ object EssntModuleRegistry {
     private val baseDescriptors: List<EssntModuleDescriptor> = listOf(
         EssntModuleDescriptor(
             id = EssntModuleId.FLOW.id,
-            name = "ESSNT Flow",
+            name = "VIBEATS Flow",
             version = "1.0.0",
             description = "Sesiones de escucha y colas inteligentes guardables y recuperables.",
             dependencies = emptyList(),
@@ -48,7 +48,7 @@ object EssntModuleRegistry {
         ),
         EssntModuleDescriptor(
             id = EssntModuleId.SMART_LIBRARY.id,
-            name = "ESSNT Smart Library",
+            name = "VIBEATS Smart Library",
             version = "1.0.0",
             description = "Detección de duplicados, metadatos incompletos y filtros avanzados.",
             dependencies = emptyList(),
@@ -57,7 +57,7 @@ object EssntModuleRegistry {
         ),
         EssntModuleDescriptor(
             id = EssntModuleId.STATS.id,
-            name = "ESSNT Listening Stats",
+            name = "VIBEATS Listening Stats",
             version = "1.0.0",
             description = "Canciones y artistas más escuchados, tiempo total y resúmenes por período.",
             dependencies = emptyList(),
@@ -66,7 +66,7 @@ object EssntModuleRegistry {
         ),
         EssntModuleDescriptor(
             id = EssntModuleId.LYRICS.id,
-            name = "ESSNT Lyrics",
+            name = "VIBEATS Lyrics",
             version = "1.2.0",
             description = "Letras sincronizadas LRC y locales integradas al reproductor (LRCLIB).",
             dependencies = emptyList(),
@@ -75,7 +75,7 @@ object EssntModuleRegistry {
         ),
         EssntModuleDescriptor(
             id = EssntModuleId.DISCOVER.id,
-            name = "ESSNT Discover",
+            name = "VIBEATS Discover",
             version = "1.2.0",
             description = "Exploración musical, tendencias y búsqueda oficial compatible con YouTube.",
             dependencies = emptyList(),
@@ -84,7 +84,7 @@ object EssntModuleRegistry {
         ),
         EssntModuleDescriptor(
             id = EssntModuleId.BACKUP.id,
-            name = "ESSNT Backup",
+            name = "VIBEATS Backup",
             version = "1.0.0",
             description = "Copias de seguridad seguras en JSON de listas, sesiones y ajustes (sin credenciales).",
             dependencies = listOf(EssntModuleId.FLOW.id),

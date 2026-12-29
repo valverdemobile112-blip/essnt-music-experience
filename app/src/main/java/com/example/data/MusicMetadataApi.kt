@@ -131,6 +131,66 @@ object MusicMetadataApi {
             found
         }
 
+    private val albumNameCache = object : LinkedHashMap<String, Pair<String, String?>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, String?>>?): Boolean = size > 200
+    }
+
+    /**
+     * Resolves the real studio album name (and artwork URL) from iTunes Search API.
+     * Falls back to cleaning single suffixes only if no full album entry exists.
+     */
+    suspend fun resolveAlbumInfo(rawTitle: String, rawChannel: String): Pair<String, String?>? =
+        withContext(Dispatchers.IO) {
+            val (artist, title) = cleanTrackQuery(rawTitle, rawChannel)
+            val cacheKey = "${artist.lowercase()}::${title.lowercase()}"
+            synchronized(albumNameCache) {
+                albumNameCache[cacheKey]?.let { return@withContext it }
+            }
+            val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ").trim()
+            if (query.length < 2) return@withContext null
+
+            val found = networkSemaphore.withPermit {
+                runCatching {
+                    val enc = URLEncoder.encode(query, "UTF-8")
+                    val (code, body) = httpGet("https://itunes.apple.com/search?term=$enc&media=music&entity=song&limit=6")
+                    if (code !in 200..299) return@runCatching null
+                    val results = jsonParser.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@runCatching null
+                    val tLow = title.lowercase()
+                    val aLow = artist.lowercase()
+                    var best: Pair<String, String?>? = null
+                    var bestScore = -1
+                    for (el in results) {
+                        val obj = el as? JsonObject ?: continue
+                        val collection = obj["collectionName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                        if (collection.isEmpty()) continue
+                        val trackName = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
+                        val artistName = obj["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
+                        val art = obj["artworkUrl100"]?.jsonPrimitive?.contentOrNull?.replace("100x100bb", "600x600bb")
+                        var score = 0
+                        if (trackName == tLow) score += 6
+                        else if (tLow.isNotEmpty() && (trackName.contains(tLow) || tLow.contains(trackName))) score += 3
+                        if (aLow.isNotEmpty() && (artistName.contains(aLow) || aLow.contains(artistName))) score += 5
+                        // Prefer full albums over " - Single" releases
+                        val isSingle = collection.endsWith("- Single", ignoreCase = true) || collection.endsWith("Single", ignoreCase = true)
+                        if (!isSingle) score += 4
+                        if (score > bestScore) {
+                            bestScore = score
+                            val cleanAlbum = collection
+                                .replace(Regex("""\s*-\s*Single$""", RegexOption.IGNORE_CASE), "")
+                                .trim()
+                                .ifBlank { collection }
+                            best = cleanAlbum to art
+                        }
+                    }
+                    if (bestScore >= 3) best else null
+                }.getOrNull()
+            }
+            if (found != null) {
+                synchronized(albumNameCache) { albumNameCache[cacheKey] = found }
+            }
+            found
+        }
+
     /**
      * Lightweight rate-limited portrait lookup for HomeScreen's circular "Artistas destacados" shelf.
      * Avoids heavy HTML scraping on app launch so memory and UI stay completely smooth.

@@ -86,7 +86,7 @@ fun FlowSessionsScreen(
                 GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
-                    Text("ESSNT Flow", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
+                    Text("VIBEATS Flow", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
                     Text("Sesiones inteligentes y colas guardadas", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                 }
             }

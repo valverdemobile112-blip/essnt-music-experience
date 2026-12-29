@@ -85,7 +85,7 @@ object AvatarCatalog {
         AvatarPalette("Aurora Menta", listOf(Color(0xFF0D9488), Color(0xFF34D399))),
         AvatarPalette("Ámbar Fuego", listOf(Color(0xFFFBBF24), Color(0xFFEA580C))),
         AvatarPalette("Fucsia Prisma", listOf(Color(0xFF6D28D9), Color(0xFFE879F9))),
-        AvatarPalette("Grafito ESSNT", listOf(Color(0xFF3F3F46), Color(0xFF09090B)))
+        AvatarPalette("Grafito VIBEATS", listOf(Color(0xFF3F3F46), Color(0xFF09090B)))
     )
 
     val styles: List<Pair<String, String>> = listOf(

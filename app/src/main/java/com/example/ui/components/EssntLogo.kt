@@ -26,10 +26,10 @@ fun EssntLogo(
     val width = size * 1.514f
     Image(
         painter = painterResource(R.drawable.ic_essnt_logo_v7),
-        contentDescription = "ESSNT MUSIC",
+        contentDescription = "VIBEATS",
         contentScale = ContentScale.Fit,
         modifier = modifier
             .size(width = width, height = size)
-            .semantics { contentDescription = "ESSNT MUSIC" }
+            .semantics { contentDescription = "VIBEATS" }
     )
 }

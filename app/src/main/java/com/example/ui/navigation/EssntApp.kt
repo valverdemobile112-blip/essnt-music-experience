@@ -250,6 +250,8 @@ fun EssntApp(
     }
     val keepBgAlive = state.getSettingBool("reproduccion", "segundoPlano")
     val ultraAudioEnabled = state.isUltraAudioActive
+    val extremeModeEnabled = state.isExtremeModeActive
+    val extremeIntensity = state.extremeIntensity
 
     fun push(route: Route) {
         if (route is Route.Player) {
@@ -322,15 +324,21 @@ fun EssntApp(
         } else {
             listBottomPadding
         }
-        // Dual persistent root-level YouTube decks (Deck 0 & Deck 1) for true overlapping crossfades
+        // Dual persistent root-level YouTube decks (Deck 0 & Deck 1):
+        // Keep BOTH WebViews mounted once YouTube playback starts so the idle deck stays warm
+        // with iframe_api ready and pre-cues the next song for true overlapping crossfades.
         val outgoingYt = state.outgoingYouTubeTrack
+        val preCuedYt = state.preCuedYouTubeTrack
+        val hasYtSession = activeYt != null || outgoingYt != null || preCuedYt != null
         listOf(0, 1).forEach { deck ->
             key(deck) {
                 val isActiveDeck = activeYt != null && state.activeYtDeck == deck
                 val isOutgoing = outgoingYt != null && state.outgoingYtDeck == deck && !isActiveDeck
+                val isIdleCue = !isActiveDeck && !isOutgoing && hasYtSession
                 val deckTrack = when {
                     isActiveDeck -> activeYt
                     isOutgoing -> outgoingYt
+                    isIdleCue -> preCuedYt ?: activeYt
                     else -> null
                 }
                 if (deckTrack != null) {
@@ -350,21 +358,24 @@ fun EssntApp(
                             .size(160.dp, 90.dp)
                             .graphicsLayer { alpha = 0.01f }
                     }
-                    val deckVolume = if (isActiveDeck) {
-                        (state.volume * state.ytCrossfadeFactor).coerceIn(0f, 1f)
-                    } else {
-                        (state.volume * state.outgoingYtVolumeFactor).coerceIn(0f, 1f)
+                    val deckVolume = when {
+                        isActiveDeck -> (state.volume * state.ytCrossfadeFactor).coerceIn(0f, 1f)
+                        isOutgoing -> (state.volume * state.outgoingYtVolumeFactor).coerceIn(0f, 1f)
+                        else -> 0f
                     }
                     PersistentYouTubePlayerCard(
                         deckIndex = deck,
                         video = deckTrack,
-                        playing = state.playing,
+                        playing = if (isIdleCue) false else state.playing,
                         volume = deckVolume,
                         volumeBoostFactor = boostFactor,
                         playbackSpeed = state.playbackSpeed,
                         keepAliveInBackground = keepBgAlive,
                         ultraAudioMode = ultraAudioEnabled,
+                        extremeMode = extremeModeEnabled,
+                        extremeIntensity = extremeIntensity,
                         isOutgoingDeck = isOutgoing,
+                        isIdleCueDeck = isIdleCue,
                         seekSerial = if (isActiveDeck) state.ytSeekSerial else 0L,
                         seekTargetSec = if (isActiveDeck) state.ytSeekTargetSec else 0,
                         externalReloadSignal = if (isActiveDeck) ytReloadSignal else 0,
@@ -559,7 +570,7 @@ fun EssntApp(
                 state = state,
                 onClose = { pop() },
                 onPlayYouTube = { list, i ->
-                    store.playYouTubeQueue(list, i, "Replay 2026")
+                    store.playYouTubeQueue(list, i, "VibeMint ${com.example.data.VibeMintCalendar.currentState().year}")
                 },
                 onOpenArtistProfile = { name ->
                     store.loadArtistProfile(name)
@@ -992,6 +1003,17 @@ fun EssntApp(
                 onToggleUltraDsp = { enabled ->
                     store.setSetting("calidad", "ultraDsp", enabled)
                     store.showToast(if (enabled) "Motor ULTRA Hi-Res activado" else "Motor ULTRA desactivado")
+                },
+                onToggleExtremeMode = { enabled ->
+                    store.setSetting("calidad", "extremeMode", enabled)
+                    store.showToast(if (enabled) "EXTREME MODE activado" else "EXTREME MODE desactivado")
+                },
+                onSetExtremeIntensity = { pct ->
+                    store.setSetting("calidad", "extremeIntensity", pct.coerceIn(0, 100).toString())
+                },
+                onToggleSmartTranslation = { enabled ->
+                    store.setSetting("idioma", "traduccionInteligente", enabled)
+                    store.showToast(if (enabled) "Traducción inteligente activada" else "Traducción inteligente desactivada")
                 },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onRemoveFromYtQueue = { idx -> store.removeFromYtQueue(idx) },

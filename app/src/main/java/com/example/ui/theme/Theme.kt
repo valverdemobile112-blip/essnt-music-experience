@@ -39,7 +39,7 @@ val DestructiveDark = Color(0xFFFF5A50)
 
 // Accent options selectable in Settings -> Apariencia
 enum class AccentPreset(val key: String, val label: String, val light: Color, val dark: Color) {
-    MONO("mono", "Monocromo ESSNT", Color(0xFF0A0A0B), Color(0xFFF4F2EE)),
+    MONO("mono", "Monocromo VIBEATS", Color(0xFF0A0A0B), Color(0xFFF4F2EE)),
     CRIMSON("crimson", "Carmesí", Color(0xFFD92647), Color(0xFFFF4F6D)),
     COBALT("cobalt", "Cobalto", Color(0xFF1E4EE0), Color(0xFF5D8BFF)),
     AMBER("amber", "Ámbar", Color(0xFFB55D0F), Color(0xFFF5A142)),

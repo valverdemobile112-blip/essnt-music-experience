@@ -52,14 +52,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.MusicMetadataApi
 import com.example.data.ReplayRank
 import com.example.data.ReplayStats
 import com.example.data.YouTubeTrack
 import com.example.ui.components.GlassIconButton
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.theme.OnArt
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /**
  * Rich gradient Tops & Listening Experience screen opened from Library carousel cards.
@@ -79,6 +85,56 @@ fun LibraryExperienceScreen(
 
     val year = remember { ReplayStats.yearAt(System.currentTimeMillis()) }
     val summary = remember(state.replayPlays, year) { ReplayStats.summarize(state.replayPlays, year) }
+    val resolvedAlbumsMap = remember { mutableStateMapOf<String, Pair<String, String?>>() }
+    LaunchedEffect(state.replayPlays, summary.albums) {
+        val candidates = state.replayPlays
+            .filter { ReplayStats.entryYear(it) == year || state.replayPlays.size < 8 }
+            .sortedByDescending { it.count }
+            .take(18)
+        if (candidates.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            candidates.map { play ->
+                async {
+                    if (resolvedAlbumsMap.containsKey(play.track.videoId)) return@async
+                    val info = runCatching {
+                        MusicMetadataApi.resolveAlbumInfo(play.track.title, play.track.channelTitle)
+                    }.getOrNull()
+                    if (info != null) {
+                        resolvedAlbumsMap[play.track.videoId] = info
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+    val effectiveAlbums = remember(summary.albums, resolvedAlbumsMap.toMap(), state.replayPlays) {
+        if (summary.albums.size >= 5) {
+            summary.albums.map { rank ->
+                val info = resolvedAlbumsMap[rank.track.videoId]
+                if (info?.second != null) rank.copy(track = rank.track.copy(thumbnailUrl = info.second)) else rank
+            }
+        } else {
+            val grouped = mutableMapOf<String, MutableList<Pair<com.example.data.ReplayPlay, String?>>>()
+            state.replayPlays
+                .filter { ReplayStats.entryYear(it) == year || state.replayPlays.size < 8 }
+                .forEach { play ->
+                    val resolved = resolvedAlbumsMap[play.track.videoId]
+                    val albumTitle = play.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: return@forEach
+                    grouped.getOrPut(albumTitle.lowercase()) { mutableListOf() }.add(play to resolved?.second)
+                }
+            val built = grouped.values.map { list ->
+                val lead = list.maxByOrNull { it.first.count }!!
+                val resolved = resolvedAlbumsMap[lead.first.track.videoId]
+                val name = lead.first.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: lead.first.track.title
+                ReplayRank(
+                    name = name,
+                    subtitle = ReplayStats.primaryArtistName(lead.first.track.title, lead.first.track.channelTitle),
+                    count = list.sumOf { it.first.count },
+                    track = lead.first.track.copy(thumbnailUrl = lead.second ?: lead.first.track.thumbnailUrl)
+                )
+            }.sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name }).take(5)
+            if (built.isNotEmpty()) built else summary.albums
+        }
+    }
     var activeFilter by remember(initialSection) { mutableStateOf(initialSection) }
     val filters = listOf(
         "todo" to "Todo",
@@ -325,11 +381,11 @@ fun LibraryExperienceScreen(
                         title = "Top 5 Álbumes",
                         gradient = Brush.linearGradient(listOf(Color(0x55D84315), Color(0x223E2723)))
                     ) {
-                        if (summary.albums.isEmpty()) {
-                            EmptyRankHint("Los álbumes aparecen automáticamente al reproducir música.")
+                        if (effectiveAlbums.isEmpty()) {
+                            EmptyRankHint("Los álbumes reales se identifican automáticamente desde iTunes al reproducir música.")
                         } else {
-                            val sumCounts = summary.albums.sumOf { it.count }.coerceAtLeast(1)
-                            summary.albums.forEachIndexed { idx, rank ->
+                            val sumCounts = effectiveAlbums.sumOf { it.count }.coerceAtLeast(1)
+                            effectiveAlbums.forEachIndexed { idx, rank ->
                                 RankRowItem(
                                     index = idx + 1,
                                     rank = rank,

@@ -326,30 +326,145 @@ fun WelcomeOnboardingScreen(
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(20.dp)
+                                verticalArrangement = Arrangement.spacedBy(18.dp)
                             ) {
-                                EssntLogo(
-                                    size = 84.dp,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
+                                // Animated pulsing halo + equalizer bars flanking the logo
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    modifier = Modifier.padding(top = 6.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        listOf(0.45f, 0.85f, 0.6f, 1f).forEachIndexed { i, base ->
+                                            val frac = ((base + (pulse - 0.5f) * (if (i % 2 == 0) 0.5f else -0.5f))).coerceIn(0.22f, 1f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(4.dp)
+                                                    .height((14 + frac * 34).dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        Brush.verticalGradient(listOf(Color(0xFFFF2D55), Color(0xFF7C3AED)))
+                                                    )
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(116.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.radialGradient(
+                                                    listOf(
+                                                        Color(0xFFFF2D55).copy(alpha = 0.28f + 0.14f * pulse),
+                                                        Color(0xFF7C3AED).copy(alpha = 0.16f),
+                                                        Color.Transparent
+                                                    )
+                                                )
+                                            )
+                                            .border(
+                                                width = 1.2.dp,
+                                                brush = Brush.linearGradient(
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.48f),
+                                                        Color(0xFF06B6D4).copy(alpha = 0.40f),
+                                                        Color(0xFFFF2D55).copy(alpha = 0.45f)
+                                                    )
+                                                ),
+                                                shape = CircleShape
+                                            )
+                                    ) {
+                                        EssntLogo(
+                                            size = 76.dp,
+                                            color = Color.White
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        listOf(1f, 0.55f, 0.88f, 0.42f).forEachIndexed { i, base ->
+                                            val frac = ((base + (pulse - 0.5f) * (if (i % 2 == 0) -0.5f else 0.5f))).coerceIn(0.22f, 1f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(4.dp)
+                                                    .height((14 + frac * 34).dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        Brush.verticalGradient(listOf(Color(0xFF06B6D4), Color(0xFF7C3AED)))
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "AUDIO DE NUEVA GENERACIÓN",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            letterSpacing = 1.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White.copy(alpha = 0.88f)
+                                    )
+                                }
 
                                 Text(
-                                    text = "Bienvenido a ESSNT",
+                                    text = "Bienvenido a\nVIBEATS",
                                     style = MaterialTheme.typography.displayMedium.copy(
                                         fontWeight = FontWeight.ExtraBold,
-                                        lineHeight = 44.sp
+                                        lineHeight = 46.sp
                                     ),
                                     color = Color.White,
                                     textAlign = TextAlign.Center
                                 )
 
                                 Text(
-                                    text = "Música en vivo, videos oficiales, letras sincronizadas y tu universo sonoro hecho a tu medida.",
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    text = "Sonido de potencia real, transiciones suaves, letras sincronizadas con traducción al instante y tu resumen anual VibeMint.",
+                                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
                                     color = Color.White.copy(alpha = 0.78f),
                                     textAlign = TextAlign.Center
                                 )
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                ) {
+                                    listOf(
+                                        "EXTREME MODE" to Color(0xFFFF2D55),
+                                        "Traducción inteligente" to Color(0xFF06B6D4),
+                                        "VibeMint anual" to Color(0xFF7C3AED),
+                                        "Crossfade dual" to Color(0xFFFF6B35)
+                                    ).forEach { (feature, accent) ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(accent.copy(alpha = 0.16f))
+                                                .border(0.8.dp, accent.copy(alpha = 0.42f), CircleShape)
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(accent)
+                                            )
+                                            Text(
+                                                text = feature,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             Column(
@@ -410,7 +525,7 @@ fun WelcomeOnboardingScreen(
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "Dinos tu nombre y apellido para personalizar tu perfil en ESSNT.",
+                                    text = "Dinos tu nombre y apellido para personalizar tu perfil en VIBEATS.",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = Color.White.copy(alpha = 0.76f)
                                 )
@@ -492,7 +607,7 @@ fun WelcomeOnboardingScreen(
                                                 color = Color.White
                                             )
                                             Text(
-                                                text = "Así aparecerá tu nombre en ESSNT",
+                                                text = "Así aparecerá tu nombre en VIBEATS",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = Color.White.copy(alpha = 0.65f)
                                             )
@@ -771,7 +886,7 @@ fun WelcomeOnboardingScreen(
                                 )
 
                                 Text(
-                                    text = "Si ya tenías cuenta en ESSNT, recuperaremos tus listas, canciones favoritas e historial automáticamente. Si es tu primera vez, empezarás desde 0.",
+                                    text = "Si ya tenías cuenta en VIBEATS, recuperaremos tus listas, canciones favoritas e historial automáticamente. Si es tu primera vez, empezarás desde 0.",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = Color.White.copy(alpha = 0.78f)
                                 )
@@ -1000,7 +1115,7 @@ fun WelcomeOnboardingScreen(
                         val finalDisplay = listOf(firstName.trim(), lastName.trim())
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
-                            .ifBlank { state.displayUserName.takeIf { it != "Tu perfil" } ?: "a ESSNT" }
+                            .ifBlank { state.displayUserName.takeIf { it != "Tu perfil" } ?: "a VIBEATS" }
 
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1059,7 +1174,7 @@ fun WelcomeOnboardingScreen(
                                 }
 
                                 Text(
-                                    text = if (finalDisplay == "a ESSNT") "¡Todo listo!" else "¡Bienvenido, $finalDisplay!",
+                                    text = if (finalDisplay == "a VIBEATS") "¡Todo listo!" else "¡Bienvenido, $finalDisplay!",
                                     style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
                                     color = Color.White,
                                     textAlign = TextAlign.Center
@@ -1121,7 +1236,7 @@ fun WelcomeOnboardingScreen(
                                     .height(58.dp)
                                     .testTag("onboarding_finish_button")
                             ) {
-                                Text("Entrar a ESSNT MUSIC", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
+                                Text("Entrar a VIBEATS", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
                             }

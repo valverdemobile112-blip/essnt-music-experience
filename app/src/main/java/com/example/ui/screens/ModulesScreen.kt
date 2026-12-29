@@ -76,7 +76,7 @@ fun ModulesScreen(
                 }
             }
             Text(
-                text = "Cada módulo funciona de forma aislada dentro de ESSNT MUSIC. No se ejecuta código externo descargado de Internet.",
+                text = "Cada módulo funciona de forma aislada dentro de VIBEATS. No se ejecuta código externo descargado de Internet.",
                 style = MaterialTheme.typography.bodySmall,
                 color = visuals.mutedForeground,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
@@ -115,7 +115,7 @@ fun ModulesScreen(
                             color = visuals.foreground
                         )
                         Text(
-                            text = "v${module.version} · Min ESSNT ${module.minAppVersion}",
+                            text = "v${module.version} · Min VIBEATS ${module.minAppVersion}",
                             style = MaterialTheme.typography.bodySmall,
                             color = visuals.mutedForeground
                         )

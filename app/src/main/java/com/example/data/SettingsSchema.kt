@@ -92,7 +92,7 @@ object SettingsSchema {
         ChoiceOption("ultra", "ULTRA", "Máxima fidelidad Hi-Res · Sin compresión 24-bit")
     )
 
-    // All 15 categorized blocks for ESSNT MUSIC
+    // All 15 categorized blocks for VIBEATS
     val sections: List<SettingSection> = listOf(
         SettingSection(
             id = "cuenta",
@@ -104,7 +104,7 @@ object SettingsSchema {
                 SettingGroup(
                     title = "Cuenta",
                     items = listOf(
-                        SettingItem.Info("plan", "Plan actual", "ESSNT Libre"),
+                        SettingItem.Info("plan", "Plan actual", "VIBEATS Libre"),
                         SettingItem.Link("gestionar", "Continuar con Google", "Iniciar sesión o cambiar de cuenta", "login"),
                         SettingItem.Link("avatar", "Personalizar avatar", "Estilo, colores vibrantes o foto", "avatar"),
                         SettingItem.Link("bienvenida", "Asistente de bienvenida", "Editar nombre, géneros y cantantes", "onboarding"),
@@ -200,9 +200,28 @@ object SettingsSchema {
                     )
                 ),
                 SettingGroup(
-                    title = "Motor de audio ULTRA",
-                    footer = "ULTRA prioriza transmisión de máxima resolución, ecualización de alta definición, mayor rango dinámico y limitador suave anti-distorsión.",
+                    title = "EXTREME MODE · Potencia real",
+                    footer = "Procesamiento DSP en tiempo real (DynamicsProcessing: pre-EQ, compresor multibanda, graves profundos, claridad vocal y limitador anti-distorsión con techo seguro).",
                     items = listOf(
+                        SettingItem.Toggle(
+                            "extremeMode",
+                            "EXTREME MODE",
+                            "Maximiza sonoridad percibida, graves contundentes y pegada con control de distorsión",
+                            false
+                        ),
+                        SettingItem.Choice(
+                            "extremeIntensity",
+                            "Intensidad EXTREME MODE",
+                            "Ajusta la agresividad dinámica dentro de límites seguros",
+                            default = "70",
+                            options = listOf(
+                                ChoiceOption("25", "Suave (25%)", "Realce natural"),
+                                ChoiceOption("50", "Equilibrada (50%)", "Pegada clara"),
+                                ChoiceOption("70", "Alta (70%)", "Recomendada"),
+                                ChoiceOption("85", "Extrema (85%)", "Máxima energía"),
+                                ChoiceOption("100", "Full Power (100%)", "Tope seguro con limitador")
+                            )
+                        ),
                         SettingItem.Toggle(
                             "ultraDsp",
                             "Procesamiento ULTRA Hi-Res",
@@ -267,7 +286,7 @@ object SettingsSchema {
                             "Color de acento",
                             default = "mono",
                             options = listOf(
-                                ChoiceOption("mono", "Monocromo ESSNT"),
+                                ChoiceOption("mono", "Monocromo VIBEATS"),
                                 ChoiceOption("crimson", "Carmesí"),
                                 ChoiceOption("cobalt", "Cobalto"),
                                 ChoiceOption("amber", "Ámbar"),
@@ -316,7 +335,7 @@ object SettingsSchema {
                     items = listOf(
                         SettingItem.Toggle("fondo", "Fondo dinámico con la portada", null, true),
                         SettingItem.Toggle("portadaAnimada", "Portada que respira al reproducir", null, true),
-                        SettingItem.Toggle("mostrarReplay", "Mostrar acceso Replay en Inicio", null, true)
+                        SettingItem.Toggle("mostrarReplay", "Mostrar acceso VibeMint en Inicio", null, true)
                     )
                 )
             )
@@ -326,7 +345,7 @@ object SettingsSchema {
             blockNumber = 5,
             title = "Notificaciones",
             icon = Icons.Outlined.Notifications,
-            summary = "Lanzamientos, Replay, playlists y avisos",
+            summary = "Lanzamientos, VibeMint, playlists y avisos",
             groups = listOf(
                 SettingGroup(
                     footer = "Las notificaciones remotas se activarán cuando conectes el servicio push del backend.",
@@ -336,7 +355,7 @@ object SettingsSchema {
                         SettingItem.Toggle("albumes", "Nuevos álbumes", null, true),
                         SettingItem.Toggle("recomendaciones", "Recomendaciones personalizadas", null, false),
                         SettingItem.Toggle("playlists", "Actividad de playlists", null, false),
-                        SettingItem.Toggle("actualizaciones", "Avisos de ESSNT Updater", null, true)
+                        SettingItem.Toggle("actualizaciones", "Avisos de VIBEATS Updater", null, true)
                     )
                 )
             )
@@ -478,18 +497,38 @@ object SettingsSchema {
             blockNumber = 11,
             title = "Idioma y región",
             icon = Icons.Outlined.Language,
-            summary = "Idioma de interfaz y formato regional",
+            summary = "22 idiomas, región y traducción inteligente de letras",
             groups = listOf(
                 SettingGroup(
+                    title = "Idioma de la app",
                     items = listOf(
                         SettingItem.Choice(
                             "appIdioma",
                             "Idioma de la aplicación",
                             default = "es",
                             options = listOf(
-                                ChoiceOption("es", "Español"),
-                                ChoiceOption("en", "English"),
-                                ChoiceOption("pt", "Português")
+                                ChoiceOption("es", "Español (Principal)", "Español estándar"),
+                                ChoiceOption("es_latam", "Español (Latinoamérica)", "Neutro latinoamericano"),
+                                ChoiceOption("es_ar", "Español (Argentina)", "Variante rioplatense"),
+                                ChoiceOption("ca", "Català", "Catalán"),
+                                ChoiceOption("gl", "Galego", "Gallego"),
+                                ChoiceOption("en", "English", "Inglés"),
+                                ChoiceOption("pt", "Português", "Portugués"),
+                                ChoiceOption("pt_br", "Português (Brasil)", "Portugués brasileño"),
+                                ChoiceOption("zh_cn", "中文 (简体)", "Chino simplificado"),
+                                ChoiceOption("zh_tw", "中文 (繁體)", "Chino tradicional"),
+                                ChoiceOption("ja", "日本語", "Japonés"),
+                                ChoiceOption("ko", "한국어", "Coreano"),
+                                ChoiceOption("fr", "Français", "Francés"),
+                                ChoiceOption("it", "Italiano", "Italiano"),
+                                ChoiceOption("de", "Deutsch", "Alemán"),
+                                ChoiceOption("ru", "Русский", "Ruso"),
+                                ChoiceOption("ar", "العربية", "Árabe"),
+                                ChoiceOption("hi", "हिन्दी", "Hindi"),
+                                ChoiceOption("tr", "Türkçe", "Turco"),
+                                ChoiceOption("pl", "Polski", "Polaco"),
+                                ChoiceOption("nl", "Nederlands", "Neerlandés"),
+                                ChoiceOption("sv", "Svenska", "Sueco")
                             )
                         ),
                         SettingItem.Choice(
@@ -498,9 +537,27 @@ object SettingsSchema {
                             default = "latam",
                             options = listOf(
                                 ChoiceOption("latam", "Latinoamérica"),
+                                ChoiceOption("ar", "Argentina"),
                                 ChoiceOption("es", "España"),
-                                ChoiceOption("us", "Estados Unidos")
+                                ChoiceOption("us", "Estados Unidos"),
+                                ChoiceOption("br", "Brasil"),
+                                ChoiceOption("jp", "Japón"),
+                                ChoiceOption("kr", "Corea del Sur"),
+                                ChoiceOption("cn", "China"),
+                                ChoiceOption("eu", "Europa")
                             )
+                        )
+                    )
+                ),
+                SettingGroup(
+                    title = "Traducción inteligente",
+                    footer = "Si las letras están en otro idioma (por ejemplo inglés), se traducen automáticamente al idioma de tu app mientras escuchas la canción en su idioma original.",
+                    items = listOf(
+                        SettingItem.Toggle(
+                            "traduccionInteligente",
+                            "Traducción inteligente de letras",
+                            "Muestra el verso traducido debajo de la letra original",
+                            true
                         )
                     )
                 )
@@ -573,7 +630,7 @@ object SettingsSchema {
                         SettingItem.Info("build", "Compilación", com.example.BuildConfig.VERSION_CODE.toString()),
                         SettingItem.Info("licencias", "Fuentes y licencias", "Geist · LRCLIB · Material Icons"),
                         SettingItem.Info("privacidadDoc", "Privacidad", "Tus datos permanecen en este teléfono"),
-                        SettingItem.Info("soporte", "Contacto y soporte", "ESSNT MUSIC Official")
+                        SettingItem.Info("soporte", "Contacto y soporte", "VIBEATS Official")
                     )
                 )
             )

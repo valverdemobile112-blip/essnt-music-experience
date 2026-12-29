@@ -81,6 +81,7 @@ import com.example.data.EssntUiState
 import com.example.data.MusicMetadataApi
 import com.example.data.ReplayRank
 import com.example.data.ReplayStats
+import com.example.data.VibeMintCalendar
 import com.example.data.YouTubeTrack
 import com.example.ui.components.EssntLogo
 import com.example.ui.components.RemoteCoverImage
@@ -88,6 +89,7 @@ import com.example.ui.theme.OnArt
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 
 private data class ReplayThemeColors(
     val top: Color,
@@ -130,7 +132,15 @@ fun ReplayScreen(
 ) {
     BackHandler { onClose() }
     val context = LocalContext.current
-    val year = ReplayStats.yearAt(System.currentTimeMillis())
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val countdown = remember(nowMs) { VibeMintCalendar.currentState(nowMs) }
+    val year = countdown.year
     val summary = remember(state.replayPlays, year) { ReplayStats.summarize(state.replayPlays, year) }
     var scene by remember { mutableIntStateOf(0) }
     var isHolding by remember { mutableStateOf(false) }
@@ -145,7 +155,7 @@ fun ReplayScreen(
         "Top 5 canciones",
         "Top 5 géneros",
         "Top 5 álbumes",
-        "Tu resumen Replay"
+        "Tu resumen VibeMint"
     )
     val sceneCount = titles.size
 
@@ -166,6 +176,62 @@ fun ReplayScreen(
                     }
                 }
             }.awaitAll()
+        }
+    }
+
+    // Dynamically enrich real studio albums & covers if summary.albums is incomplete
+    val resolvedAlbumsMap = remember { mutableStateMapOf<String, Pair<String, String?>>() }
+    LaunchedEffect(state.replayPlays, summary.albums) {
+        val candidates = state.replayPlays
+            .filter { ReplayStats.entryYear(it) == year || state.replayPlays.size < 8 }
+            .sortedByDescending { it.count }
+            .take(15)
+        if (candidates.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            candidates.map { play ->
+                async {
+                    if (resolvedAlbumsMap.containsKey(play.track.videoId)) return@async
+                    val info = runCatching {
+                        MusicMetadataApi.resolveAlbumInfo(play.track.title, play.track.channelTitle)
+                    }.getOrNull()
+                    if (info != null) {
+                        resolvedAlbumsMap[play.track.videoId] = info
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+    val effectiveAlbums = remember(summary.albums, resolvedAlbumsMap.toMap(), state.replayPlays) {
+        if (summary.albums.size >= 5) {
+            summary.albums.map { rank ->
+                val info = resolvedAlbumsMap[rank.track.videoId]
+                if (info?.second != null) {
+                    rank.copy(track = rank.track.copy(thumbnailUrl = info.second))
+                } else rank
+            }
+        } else {
+            val grouped = mutableMapOf<String, MutableList<Pair<com.example.data.ReplayPlay, String?>>>()
+            state.replayPlays
+                .filter { ReplayStats.entryYear(it) == year || state.replayPlays.size < 8 }
+                .forEach { play ->
+                    val resolved = resolvedAlbumsMap[play.track.videoId]
+                    val albumTitle = play.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: return@forEach
+                    grouped.getOrPut(albumTitle.lowercase()) { mutableListOf() }.add(play to resolved?.second)
+                }
+            val built = grouped.values.map { list ->
+                val lead = list.maxByOrNull { it.first.count }!!
+                val resolved = resolvedAlbumsMap[lead.first.track.videoId]
+                val name = lead.first.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: lead.first.track.title
+                val totalPlays = list.sumOf { it.first.count }
+                val cover = lead.second ?: lead.first.track.thumbnailUrl
+                ReplayRank(
+                    name = name,
+                    subtitle = ReplayStats.primaryArtistName(lead.first.track.title, lead.first.track.channelTitle),
+                    count = totalPlays,
+                    track = lead.first.track.copy(thumbnailUrl = cover)
+                )
+            }.sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name }).take(5)
+            if (built.isNotEmpty()) built else summary.albums
         }
     }
 
@@ -299,7 +365,7 @@ fun ReplayScreen(
                         .padding(start = 10.dp)
                 ) {
                     Text(
-                        text = "ESSNT REPLAY $year",
+                        text = "VIBEMINT $year",
                         color = OnArt.fg,
                         style = MaterialTheme.typography.labelLarge.copy(
                             letterSpacing = 1.8.sp,
@@ -316,7 +382,7 @@ fun ReplayScreen(
                 }
                 IconButton(onClick = {
                     val shareText = buildString {
-                        append("Mi ESSNT Replay $year · ${summary.personality.archetype}\n")
+                        append("Mi VIBEATS VibeMint $year · ${summary.personality.archetype}\n")
                         append("${summary.total} reproducciones · ${summary.estimatedMinutes} min de música\n\n")
                         summary.artists.firstOrNull()?.let { append("Artista #1: ${it.name}\n") }
                         summary.songs.firstOrNull()?.let { append("Canción #1: ${it.name} (${it.subtitle})\n") }
@@ -329,15 +395,15 @@ fun ReplayScreen(
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, shareText)
                                 },
-                                "Compartir Replay"
+                                "Compartir VibeMint"
                             )
                         )
                     }
                 }) {
-                    Icon(Icons.Rounded.Share, "Compartir Replay", tint = OnArt.fg)
+                    Icon(Icons.Rounded.Share, "Compartir VibeMint", tint = OnArt.fg)
                 }
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, "Cerrar Replay", tint = OnArt.fg)
+                    Icon(Icons.Rounded.Close, "Cerrar VibeMint", tint = OnArt.fg)
                 }
             }
 
@@ -362,10 +428,57 @@ fun ReplayScreen(
                 ) {
                     when (current) {
                         0 -> {
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(10.dp))
                             EssntLogo(size = 86.dp, pearlescent = true)
+                            // Live VibeMint availability window countdown (Dec 1 -> Jan 1)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color.Black.copy(alpha = 0.28f))
+                                    .border(1.dp, glowA.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("vibemint_countdown_banner")
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (countdown.isOpen) "VIBEMINT $year ACTIVO · 1 DIC – 1 ENE" else "PRÓXIMO VIBEMINT $year",
+                                        color = glowA,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.0.sp
+                                        )
+                                    )
+                                    Text(
+                                        text = countdown.subtitle,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Brush.horizontalGradient(listOf(glowA.copy(alpha = 0.35f), glowB.copy(alpha = 0.35f))))
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = countdown.primaryLabel,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = if (countdown.daysRemaining >= 1L) "restantes" else "restantes",
+                                        color = Color.White.copy(alpha = 0.78f),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
                             Text(
-                                text = "Tu música\ndel $year.",
+                                text = "VibeMint\n$year.",
                                 color = OnArt.fg,
                                 style = MaterialTheme.typography.displayMedium.copy(
                                     fontWeight = FontWeight.ExtraBold,
@@ -402,14 +515,14 @@ fun ReplayScreen(
                             }
                             if (summary.total == 0) {
                                 Text(
-                                    text = "Aún no hay escuchas registradas en ESSNT este año. Reproduce música y vuelve para desbloquear tu historia.",
+                                    text = "Aún no hay escuchas registradas en VIBEATS este año. Reproduce música y vuelve para desbloquear tu historia.",
                                     color = Color.White.copy(alpha = 0.84f),
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             } else {
                                 Text(
-                                    text = "Las historias avanzan solas. Mantén pulsado para pausar o toca cualquier artista o canción.",
-                                    color = Color.White.copy(alpha = 0.70f),
+                                    text = "Se actualiza cada día del 1 de diciembre al 1 de enero. Mantén pulsado para pausar o toca cualquier artista o canción.",
+                                    color = Color.White.copy(alpha = 0.72f),
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -500,7 +613,7 @@ fun ReplayScreen(
                                         .padding(horizontal = 14.dp, vertical = 6.dp)
                                 ) {
                                     Icon(Icons.Rounded.Star, null, tint = Color(0xFFFFD54F), modifier = Modifier.size(16.dp))
-                                    Text("TRIVIA REPLAY", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text("TRIVIA VIBEMINT", color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                                 }
                                 Text(
                                     text = "¿Quién fue el cantante que más escuchaste este año?",
@@ -833,11 +946,11 @@ fun ReplayScreen(
 
                         8 -> {
                             Text("TOP 5 ÁLBUMES", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.6.sp))
-                            Text("Discos y lanzamientos más sonados.", color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodySmall)
-                            if (summary.albums.isEmpty()) {
-                                EmptyReplayNotice("Los álbumes se identifican automáticamente al reproducir cada canción.")
+                            Text("Álbumes y discos reales más escuchados.", color = Color.White.copy(alpha = 0.80f), style = MaterialTheme.typography.bodySmall)
+                            if (effectiveAlbums.isEmpty()) {
+                                EmptyReplayNotice("Los álbumes reales se identifican automáticamente desde iTunes al reproducir cada canción.")
                             } else {
-                                summary.albums.forEachIndexed { idx, rank ->
+                                effectiveAlbums.forEachIndexed { idx, rank ->
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -903,7 +1016,7 @@ fun ReplayScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column {
-                                        Text("REPLAY $year", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.6.sp))
+                                        Text("VIBEMINT $year", color = Color.White.copy(alpha = 0.78f), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.6.sp))
                                         Text(summary.personality.archetype, color = Color.White, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold))
                                     }
                                     Icon(Icons.Rounded.Equalizer, null, tint = Color.White, modifier = Modifier.size(30.dp))
@@ -947,7 +1060,7 @@ fun ReplayScreen(
                                 listOf(
                                     "Canción #1" to summary.songs.firstOrNull()?.let { "${it.name} · ${it.subtitle}" },
                                     "Género #1" to summary.genres.firstOrNull()?.name,
-                                    "Álbum #1" to summary.albums.firstOrNull()?.name
+                                    "Álbum #1" to effectiveAlbums.firstOrNull()?.name
                                 ).forEach { (label, value) ->
                                     Row(
                                         horizontalArrangement = Arrangement.SpaceBetween,

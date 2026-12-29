@@ -367,7 +367,7 @@ object UpdaterApi {
             releaseChannel = "Estable (GitHub Releases)",
             releaseDate = atomDate ?: "Reciente",
             sizeLabel = "Paquete APK",
-            summary = atomTitle?.takeIf { it.isNotBlank() } ?: "ESSNT MUSIC v$version",
+            summary = atomTitle?.takeIf { it.isNotBlank() } ?: "VIBEATS v$version",
             changelog = listOf(
                 "Nueva versión v$version disponible en GitHub Releases",
                 if (apkUrl != null) "Instalador APK oficial verificado y listo para descargar" else "Publicación oficial detectada ($tag)"
@@ -447,7 +447,7 @@ object UpdaterApi {
             releaseChannel = if (isPrerelease) "Beta (Prerelease)" else "Estable (GitHub Releases)",
             releaseDate = published,
             sizeLabel = if (sizeBytes > 0L) formatBytes(sizeBytes) else "Paquete APK",
-            summary = releaseName.ifBlank { "ESSNT MUSIC v$version" },
+            summary = releaseName.ifBlank { "VIBEATS v$version" },
             changelog = changelogLines,
             apkUrl = apkUrl,
             sha256 = assetSha256 ?: bodySha256,
@@ -470,8 +470,8 @@ object UpdaterApi {
             releaseChannel = json.str("releaseChannel").ifBlank { "Estable (Oficial)" },
             releaseDate = json.str("releaseDate").ifBlank { "Reciente" },
             sizeLabel = json.str("sizeLabel").ifBlank { "Paquete APK" },
-            summary = json.str("summary").ifBlank { "Nueva versión disponible de ESSNT MUSIC" },
-            changelog = notes.ifEmpty { listOf("Actualización oficial de ESSNT MUSIC.") },
+            summary = json.str("summary").ifBlank { "Nueva versión disponible de VIBEATS" },
+            changelog = notes.ifEmpty { listOf("Actualización oficial de VIBEATS.") },
             apkUrl = apkUrl,
             sha256 = json.str("sha256").takeIf { it.isNotBlank() },
             mandatory = json["mandatory"]?.jsonPrimitive?.booleanOrNull ?: false

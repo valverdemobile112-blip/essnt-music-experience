@@ -211,7 +211,7 @@ fun GlobalSheetsHost(
                     ) {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "${menuTrack.title} — ${Catalog.artistNames(menuTrack)} en ESSNT MUSIC")
+                            putExtra(Intent.EXTRA_TEXT, "${menuTrack.title} — ${Catalog.artistNames(menuTrack)} en VIBEATS")
                         }
                         runCatching { context.startActivity(Intent.createChooser(send, "Compartir canción")) }
                         onCloseMenu()
@@ -352,7 +352,7 @@ fun GlobalSheetsHost(
                     ) {
                         val send = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "${menuYt.title} — ${menuYt.url} en ESSNT MUSIC")
+                            putExtra(Intent.EXTRA_TEXT, "${menuYt.title} — ${menuYt.url} en VIBEATS")
                         }
                         runCatching { context.startActivity(Intent.createChooser(send, "Compartir canción")) }
                         onCloseYouTubeTrackMenu()
@@ -362,7 +362,7 @@ fun GlobalSheetsHost(
                 SheetMenuItem(
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     label = "Añadir a una lista / playlist",
-                    detail = "Listas de ESSNT y playlists de YouTube"
+                    detail = "Listas de VIBEATS y playlists de YouTube"
                 ) {
                     onCloseYouTubeTrackMenu()
                     onOpenYouTubePlaylistPicker(menuYt)
@@ -503,7 +503,7 @@ fun GlobalSheetsHost(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(20.dp)
             ) {
-                Text("Cuentas de ESSNT", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
+                Text("Cuentas de VIBEATS", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
                 if (state.accounts.isEmpty()) {
                     Text(
                         "No hay sesiones iniciadas en este dispositivo.",
@@ -1054,7 +1054,7 @@ fun GlobalSheetsHost(
                 // What's New Liquid Glass illustration
                 Image(
                     painter = painterResource(id = R.drawable.img_update_banner),
-                    contentDescription = "Novedades de ESSNT MUSIC",
+                    contentDescription = "Novedades de VIBEATS",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1601,14 +1601,14 @@ fun GlobalSheetsHost(
                             Icon(Icons.Rounded.Add, contentDescription = null, tint = visuals.foreground)
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("Nueva lista en ESSNT", style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
+                        Text("Nueva lista en VIBEATS", style = MaterialTheme.typography.titleMedium, color = visuals.foreground)
                     }
                 }
 
                 // Local ESSNT Playlists
                 if (state.playlists.isNotEmpty()) {
                     Text(
-                        text = "TUS LISTAS EN ESSNT",
+                        text = "TUS LISTAS EN VIBEATS",
                         style = MaterialTheme.typography.labelSmall,
                         color = visuals.mutedForeground,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)

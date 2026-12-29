@@ -134,7 +134,7 @@ fun UpdaterScreen(
             ) {
                 EssntLogo(size = 40.dp, pearlescent = true)
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("ESSNT MUSIC", style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 3.sp), color = OnArt.fg)
+                Text("VIBEATS", style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = 3.sp), color = OnArt.fg)
                 Text("Versión ${BuildConfig.VERSION_NAME} · Compilación ${BuildConfig.VERSION_CODE}", style = MaterialTheme.typography.bodySmall, color = OnArt.dim)
                 Spacer(modifier = Modifier.height(14.dp))
                 if (state.updaterChecking) {

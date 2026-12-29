@@ -107,7 +107,7 @@ object ReplayStats {
             return ReplayPersonality(
                 archetype = "Alma en Sintonía",
                 headline = "Tu historia musical está por comenzar",
-                description = "Cada canción que escuches en ESSNT moldeará tu huella sonora única, tus artistas favoritos y el ritmo que te define.",
+                description = "Cada canción que escuches en VIBEATS moldeará tu huella sonora única, tus artistas favoritos y el ritmo que te define.",
                 traits = listOf("Inicio limpio", "Sin límites", "Descubrimiento")
             )
         }

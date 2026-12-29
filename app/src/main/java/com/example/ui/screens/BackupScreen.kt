@@ -118,7 +118,7 @@ fun BackupScreen(
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text("Copia de seguridad", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
-                Text("ESSNT Backup seguro", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                Text("VIBEATS Backup seguro", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
             }
         }
 

@@ -103,13 +103,22 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -155,8 +164,10 @@ import androidx.compose.ui.zIndex
 import com.example.audio.AudioDeviceKind
 import com.example.audio.AudioOutputManager
 import com.example.audio.ConnectedAudioDevice
+import com.example.audio.ExtremeAudioEngine
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.LyricsTranslator
 import com.example.data.RepeatMode
 import com.example.data.Track
 import com.example.data.YouTubeApi
@@ -210,6 +221,9 @@ fun PlayerScreen(
     onSetBoostLevel: (String) -> Unit = {},
     onSetQualityTier: (String) -> Unit = {},
     onToggleUltraDsp: (Boolean) -> Unit = {},
+    onToggleExtremeMode: (Boolean) -> Unit = {},
+    onSetExtremeIntensity: (Int) -> Unit = {},
+    onToggleSmartTranslation: (Boolean) -> Unit = {},
     onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
     onRemoveFromYtQueue: (Int) -> Unit = {},
     onLoadLyrics: (Track) -> Unit,
@@ -795,6 +809,7 @@ fun PlayerScreen(
                                         state = state,
                                         onSeek = onSeek,
                                         onRetry = { onLoadLyrics(track) },
+                                        onToggleSmartTranslation = onToggleSmartTranslation,
                                         onRevealControls = { mode = PlayerMode.COVER }
                                     )
                                 } else if (activeYt != null) {
@@ -806,6 +821,7 @@ fun PlayerScreen(
                                         state = state,
                                         onSeek = onSeek,
                                         onRetry = { onLoadYouTubeTrackLyrics(activeYt, true) },
+                                        onToggleSmartTranslation = onToggleSmartTranslation,
                                         onRevealControls = { mode = PlayerMode.COVER }
                                     )
                                 }
@@ -1443,6 +1459,7 @@ fun PlayerScreen(
                                         state = state,
                                         onSeek = onSeek,
                                         onRetry = { onLoadLyrics(track) },
+                                        onToggleSmartTranslation = onToggleSmartTranslation,
                                         onRevealControls = { immersiveLyrics = false }
                                     )
                                 } else if (activeYt != null) {
@@ -1454,6 +1471,7 @@ fun PlayerScreen(
                                         state = state,
                                         onSeek = onSeek,
                                         onRetry = { onLoadYouTubeTrackLyrics(activeYt, true) },
+                                        onToggleSmartTranslation = onToggleSmartTranslation,
                                         onRevealControls = { immersiveLyrics = false }
                                     )
                                 }
@@ -2102,6 +2120,7 @@ fun PlayerScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp)
             ) {
                 Text("Velocidad de reproducción", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
@@ -2183,6 +2202,205 @@ fun PlayerScreen(
                     }
                     if (ultraDspOn) {
                         Icon(Icons.Rounded.Check, contentDescription = "Activo", tint = visuals.accent)
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                // EXTREME MODE real DSP section (DynamicsProcessing / MBC / Limiter)
+                val extremeOn = state.isExtremeModeActive
+                val extremePct = state.extremeIntensity
+                val profileCalc = remember { ExtremeAudioEngine() }
+                val profile = remember(extremeOn, extremePct, ultraDspOn) {
+                    profileCalc.computeProfile(
+                        extremeEnabled = extremeOn,
+                        intensityRaw = extremePct,
+                        normalize = state.getSettingBool("audio", "normalizar"),
+                        ultraDsp = ultraDspOn,
+                        boostLevelKey = state.getSettingString("calidad", "refuerzoVolumen")
+                    )
+                }
+                val animatedPowerFrac by animateFloatAsState(
+                    targetValue = if (extremeOn) (extremePct / 100f).coerceIn(0.08f, 1f) else 0f,
+                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                    label = "extremePowerMeter"
+                )
+                val extremeBg by animateColorAsState(
+                    targetValue = if (extremeOn) visuals.accent.copy(alpha = 0.16f) else visuals.surfaceElevated,
+                    animationSpec = tween(260),
+                    label = "extremeCardBg"
+                )
+                val extremePulse by rememberInfiniteTransition(label = "extremePulse").animateFloat(
+                    initialValue = 0.72f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(900, easing = FastOutSlowInEasing),
+                        repeatMode = AnimRepeatMode.Reverse
+                    ),
+                    label = "extremePulseAlpha"
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(extremeBg)
+                        .border(
+                            width = if (extremeOn) 1.2.dp else 0.8.dp,
+                            color = if (extremeOn) visuals.accent.copy(alpha = 0.65f) else visuals.foreground.copy(alpha = 0.08f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                        .padding(14.dp)
+                        .testTag("player_extreme_mode_card")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (extremeOn) visuals.accent.copy(alpha = if (state.playing) extremePulse else 0.9f)
+                                    else visuals.foreground.copy(alpha = 0.08f)
+                                )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "EXTREME MODE",
+                                tint = if (extremeOn) visuals.accentForeground else visuals.mutedForeground,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "EXTREME MODE",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = if (extremeOn) {
+                                    "Potencia real · +${"%.1f".format(profile.estimatedGainDb)} dB · Graves +${"%.1f".format(profile.bassBoostDb)} dB"
+                                } else {
+                                    "Compresión multibanda, graves profundos y claridad vocal"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                        Switch(
+                            checked = extremeOn,
+                            onCheckedChange = onToggleExtremeMode,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = visuals.accentForeground,
+                                checkedTrackColor = visuals.accent
+                            ),
+                            modifier = Modifier.testTag("player_extreme_mode_switch")
+                        )
+                    }
+                    // Visual Power Meter
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (extremeOn) "Indicador de potencia · $extremePct%" else "Indicador de potencia · Inactivo",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (extremeOn) visuals.foreground else visuals.mutedForeground
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = "Protección contra distorsión",
+                                    tint = if (extremeOn) visuals.accent else visuals.mutedForeground,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (profile.limiterActive) "Limitador activo" else "Techo seguro",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (extremeOn) visuals.accent else visuals.mutedForeground
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(CircleShape)
+                                .background(visuals.foreground.copy(alpha = 0.12f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(animatedPowerFrac.coerceIn(0f, 1f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color(0xFF22C55E),
+                                                Color(0xFFFACC15),
+                                                visuals.accent
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = extremeOn) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Slider(
+                                value = extremePct.toFloat(),
+                                onValueChange = { onSetExtremeIntensity(it.toInt().coerceIn(0, 100)) },
+                                valueRange = 0f..100f,
+                                steps = 19,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = visuals.accent,
+                                    activeTrackColor = visuals.accent,
+                                    inactiveTrackColor = visuals.foreground.copy(alpha = 0.16f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("player_extreme_intensity_slider")
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                listOf(25, 50, 70, 85, 100).forEach { pct ->
+                                    val selected = extremePct == pct
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) visuals.accent else visuals.foreground.copy(alpha = 0.08f))
+                                            .clickable { onSetExtremeIntensity(pct) }
+                                            .testTag("player_extreme_preset_$pct")
+                                    ) {
+                                        Text(
+                                            text = "$pct%",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                                            color = if (selected) visuals.accentForeground else visuals.foreground
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Control de distorsión y techo seguro (-0.8 dB) activos para evitar clipping y proteger tus oídos.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -2335,9 +2553,14 @@ private fun LyricsView(
     state: EssntUiState,
     onSeek: (Int) -> Unit,
     onRetry: () -> Unit,
+    onToggleSmartTranslation: (Boolean) -> Unit = {},
     onRevealControls: () -> Unit = {}
 ) {
     val lyrics = state.lyricsMap[lyricsKey] ?: sampleTrackId?.let { Catalog.sampleLyricsFor(it) }
+    val targetLang = state.appLanguageCode
+    val translationEnabled = state.smartTranslationEnabled
+    val translatedLines = state.translatedLyricsMap["$lyricsKey::$targetLang"]
+    val isTranslating = state.translatingLyricsKey == lyricsKey
     val fontSize = when (state.getSettingString("accesibilidad", "tamanoLetra")) {
         "s" -> 22.sp
         "l" -> 32.sp
@@ -2385,85 +2608,143 @@ private fun LyricsView(
                 }
             }
         }
-        LazyColumn(
-            state = listState,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(revealScrollConnection)
-                .padding(top = 12.dp)
-        ) {
-            itemsIndexed(synced, key = { i, line -> "$lyricsKey-$i-${line.at}" }) { i, line ->
-                val isActive = i == activeIdx
-                val isPast = activeIdx >= 0 && i < activeIdx
-                // Single smooth breathing swell ONCE when this line becomes active, then calm settle
-                val breathWave = remember(lyricsKey, i) { Animatable(0f) }
-
-                LaunchedEffect(isActive, isPlaying) {
-                    if (isActive) {
-                        if (isPlaying) {
-                            breathWave.snapTo(0f)
-                            breathWave.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
-                            )
-                            breathWave.animateTo(
-                                targetValue = 0.28f,
-                                animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
-                            )
-                        } else {
-                            breathWave.animateTo(0.28f, tween(220))
-                        }
-                    } else {
-                        breathWave.animateTo(0f, tween(260))
-                    }
-                }
-
-                val targetScale = if (isActive) 1.0f + (breathWave.value * 0.065f) else 0.96f
-                val alpha by animateFloatAsState(
-                    targetValue = when {
-                        isActive -> 1f
-                        isPast -> 0.34f
-                        else -> 0.50f
-                    },
-                    animationSpec = tween(260),
-                    label = "lyricAlpha"
-                )
-                val startPad by animateDpAsState(
-                    targetValue = if (isActive) 8.dp else 0.dp,
-                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-                    label = "lyricIndent"
-                )
-
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Smart Translation quick header chip
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            scaleX = targetScale
-                            scaleY = targetScale
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                        }
-                        .clickable { onSeek(line.at.toInt()) }
-                        .padding(start = startPad, top = 5.dp, bottom = 5.dp, end = 6.dp)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(if (translationEnabled) OnArt.fg.copy(alpha = 0.22f) else OnArt.fill)
+                        .border(0.8.dp, OnArt.fg.copy(alpha = if (translationEnabled) 0.45f else 0.18f), CircleShape)
+                        .clickable { onToggleSmartTranslation(!translationEnabled) }
+                        .padding(horizontal = 14.dp)
+                        .testTag("lyrics_smart_translate_toggle")
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = "Traducción inteligente",
+                        tint = OnArt.fg,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Text(
-                        text = line.text,
-                        fontSize = if (isActive) fontSize * 1.06f else fontSize,
-                        lineHeight = (if (isActive) fontSize * 1.06f else fontSize) * 1.24f,
-                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
-                        color = OnArt.fg.copy(alpha = alpha),
-                        modifier = Modifier.weight(1f)
+                        text = when {
+                            isTranslating -> "Traduciendo…"
+                            translationEnabled -> "Traducción · ${LyricsTranslator.languageDisplayName(targetLang)}"
+                            else -> "Traducción inteligente"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = OnArt.fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            item {
-                Text(
-                    text = "Fuente: ${lyrics.source} · Sincronizada en vivo",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OnArt.dim,
-                    modifier = Modifier.padding(top = 14.dp, bottom = 44.dp)
-                )
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .nestedScroll(revealScrollConnection)
+                    .padding(top = 6.dp)
+            ) {
+                itemsIndexed(synced, key = { i, line -> "$lyricsKey-$i-${line.at}" }) { i, line ->
+                    val isActive = i == activeIdx
+                    val isPast = activeIdx >= 0 && i < activeIdx
+                    val translatedText = if (translationEnabled) translatedLines?.getOrNull(i) else null
+                    val showTranslation = !translatedText.isNullOrBlank() &&
+                        !translatedText.equals(line.text.trim(), ignoreCase = true)
+                    // Single smooth breathing swell ONCE when this line becomes active, then calm settle
+                    val breathWave = remember(lyricsKey, i) { Animatable(0f) }
+
+                    LaunchedEffect(isActive, isPlaying) {
+                        if (isActive) {
+                            if (isPlaying) {
+                                breathWave.snapTo(0f)
+                                breathWave.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                                )
+                                breathWave.animateTo(
+                                    targetValue = 0.28f,
+                                    animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                                )
+                            } else {
+                                breathWave.animateTo(0.28f, tween(220))
+                            }
+                        } else {
+                            breathWave.animateTo(0f, tween(260))
+                        }
+                    }
+
+                    val targetScale = if (isActive) 1.0f + (breathWave.value * 0.065f) else 0.96f
+                    val alpha by animateFloatAsState(
+                        targetValue = when {
+                            isActive -> 1f
+                            isPast -> 0.34f
+                            else -> 0.50f
+                        },
+                        animationSpec = tween(260),
+                        label = "lyricAlpha"
+                    )
+                    val startPad by animateDpAsState(
+                        targetValue = if (isActive) 8.dp else 0.dp,
+                        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                        label = "lyricIndent"
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = targetScale
+                                scaleY = targetScale
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                            }
+                            .clickable { onSeek(line.at.toInt()) }
+                            .padding(start = startPad, top = 5.dp, bottom = 5.dp, end = 6.dp)
+                    ) {
+                        Text(
+                            text = line.text,
+                            fontSize = if (isActive) fontSize * 1.06f else fontSize,
+                            lineHeight = (if (isActive) fontSize * 1.06f else fontSize) * 1.24f,
+                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                            color = OnArt.fg.copy(alpha = alpha)
+                        )
+                        if (showTranslation) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = translatedText.orEmpty(),
+                                fontSize = (fontSize.value * 0.62f).sp,
+                                lineHeight = (fontSize.value * 0.80f).sp,
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                color = OnArt.fg.copy(alpha = (alpha * 0.82f).coerceIn(0.28f, 0.9f))
+                            )
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        text = buildString {
+                            append("Fuente: ${lyrics.source} · Sincronizada en vivo")
+                            if (translationEnabled && translatedLines != null) {
+                                append(" · Traducción inteligente (${LyricsTranslator.languageDisplayName(targetLang)})")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OnArt.dim,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 44.dp)
+                    )
+                }
             }
         }
     } else if (lyrics?.plain != null) {

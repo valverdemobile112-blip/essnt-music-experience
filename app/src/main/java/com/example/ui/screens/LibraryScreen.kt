@@ -254,7 +254,7 @@ fun LibraryScreen(
                         .testTag("library_replay_button")
                 ) {
                     Icon(Icons.Rounded.Replay, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Text("Replay", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                    Text("VibeMint", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
                 }
             }
         }
@@ -477,7 +477,7 @@ fun LibraryScreen(
             )
             NavRow(
                 icon = Icons.Rounded.AutoAwesome,
-                label = "ESSNT Flow",
+                label = "VIBEATS Flow",
                 value = if (state.flowSessions.isNotEmpty()) "${state.flowSessions.size}" else null,
                 onClick = onOpenFlow
             )

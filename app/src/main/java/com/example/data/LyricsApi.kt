@@ -19,17 +19,30 @@ object LyricsApi {
         }
     }
 
-    private val lrcRegex = Regex("""^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$""")
+    private val multiTimeRegex = Regex("""\[(\d+):(\d+(?:[.:]\d+)?)\]""")
+    private val offsetRegex = Regex("""^\[offset:\s*([+-]?\d+)\s*\]$""", RegexOption.IGNORE_CASE)
 
     fun parseLrc(lrc: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
+        var offsetSec = 0f
         for (raw in lrc.lineSequence()) {
-            val match = lrcRegex.matchEntire(raw.trim()) ?: continue
-            val minutes = match.groupValues[1].toFloatOrNull() ?: continue
-            val seconds = match.groupValues[2].toFloatOrNull() ?: continue
-            val text = match.groupValues[3].trim()
-            if (text.isNotEmpty()) {
-                out.add(LyricLine(at = minutes * 60f + seconds, text = text))
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            val offMatch = offsetRegex.matchEntire(trimmed)
+            if (offMatch != null) {
+                offsetSec = (offMatch.groupValues[1].toFloatOrNull() ?: 0f) / 1000f
+                continue
+            }
+            val matches = multiTimeRegex.findAll(trimmed).toList()
+            if (matches.isEmpty()) continue
+            val text = trimmed.replace(multiTimeRegex, "").trim()
+            if (text.isEmpty() || text.startsWith("♪") && text.length == 1) continue
+            for (m in matches) {
+                val minutes = m.groupValues[1].toFloatOrNull() ?: continue
+                val secondsRaw = m.groupValues[2].replace(':', '.')
+                val seconds = secondsRaw.toFloatOrNull() ?: continue
+                val at = (minutes * 60f + seconds + offsetSec).coerceAtLeast(0f)
+                out.add(LyricLine(at = at, text = text))
             }
         }
         return out.sortedBy { it.at }
@@ -37,7 +50,7 @@ object LyricsApi {
 
     private fun cleanForLyrics(raw: String): String {
         return raw
-            .replace(Regex("""\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|version|remastered)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|version|remastered|remix|prod\.?|visualizer)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*[\(\[]?(feat\.?|ft\.?|with)\s+[^)\]|]+[\)\]]?""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*[\|•].*$"""), "")
             .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
@@ -46,22 +59,79 @@ object LyricsApi {
             .trim()
     }
 
-    private fun pickBestRecord(arr: JSONArray): JSONObject? {
-        var bestSynced: JSONObject? = null
-        var bestPlain: JSONObject? = null
+    private fun scoreRecord(
+        item: JSONObject,
+        targetTitle: String,
+        targetArtist: String,
+        durationSec: Int
+    ): Int {
+        val rawSynced = item.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+        val rawPlain = item.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+        if (rawSynced == null && rawPlain == null) return -10_000
+
+        var score = 0
+        val parsedCount = if (rawSynced != null) parseLrc(rawSynced).size else 0
+        if (rawSynced != null && parsedCount > 0) {
+            score += 200
+            // Prefer complete lyrics over short/partial snippets
+            score += parsedCount.coerceAtMost(80)
+            if (parsedCount < 8) score -= 90
+        } else if (rawPlain != null) {
+            score += rawPlain.lines().count { it.isNotBlank() }.coerceAtMost(40)
+        }
+
+        val recTitle = item.optString("trackName", "").lowercase().trim()
+        val recArtist = item.optString("artistName", "").lowercase().trim()
+        val tLow = targetTitle.lowercase().trim()
+        val aLow = targetArtist.lowercase().trim()
+
+        if (tLow.isNotEmpty()) {
+            when {
+                recTitle == tLow -> score += 80
+                recTitle.contains(tLow) || tLow.contains(recTitle) -> score += 45
+                else -> score -= 25
+            }
+        }
+        if (aLow.isNotEmpty()) {
+            when {
+                recArtist == aLow -> score += 70
+                recArtist.contains(aLow) || aLow.contains(recArtist) -> score += 40
+                else -> score -= 15
+            }
+        }
+
+        val recDur = item.optDouble("duration", 0.0).toInt()
+        if (durationSec > 10 && recDur > 10) {
+            val diff = kotlin.math.abs(recDur - durationSec)
+            score += when {
+                diff <= 2 -> 120
+                diff <= 5 -> 85
+                diff <= 10 -> 45
+                diff <= 20 -> 10
+                diff <= 40 -> -40
+                else -> -120
+            }
+        }
+        return score
+    }
+
+    private fun pickBestRecord(
+        arr: JSONArray,
+        targetTitle: String = "",
+        targetArtist: String = "",
+        durationSec: Int = 0
+    ): JSONObject? {
+        var best: JSONObject? = null
+        var bestScore = Int.MIN_VALUE
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val rawSynced = item.optString("syncedLyrics", "")
-            val rawPlain = item.optString("plainLyrics", "")
-            val hasSynced = rawSynced.isNotBlank() && rawSynced != "null"
-            val hasPlain = rawPlain.isNotBlank() && rawPlain != "null"
-            if (hasSynced) {
-                bestSynced = item
-                break
+            val sc = scoreRecord(item, targetTitle, targetArtist, durationSec)
+            if (sc > bestScore) {
+                bestScore = sc
+                best = item
             }
-            if (hasPlain && bestPlain == null) bestPlain = item
         }
-        return bestSynced ?: bestPlain
+        return if (bestScore > -5000) best else null
     }
 
     private fun recordToResult(record: JSONObject): LyricsResult? {
@@ -72,14 +142,19 @@ object LyricsApi {
         return LyricsResult(synced = synced, plain = rawPlain?.trim(), source = "LRCLIB")
     }
 
-    suspend fun fetchLyrics(title: String, artist: String, trackId: String? = null): Result<LyricsResult> =
+    suspend fun fetchLyrics(
+        title: String,
+        artist: String,
+        trackId: String? = null,
+        durationSec: Int = 0
+    ): Result<LyricsResult> =
         withContext(Dispatchers.IO) {
             val cleanTitle = cleanForLyrics(title).ifBlank { title.trim() }
             val primaryArtist = cleanForLyrics(artist)
                 .split(",", "&", "/", " x ", " X ")
                 .firstOrNull()?.trim().orEmpty()
                 .ifBlank { cleanForLyrics(artist) }
-            val cacheKey = "${cleanTitle.lowercase()}::${primaryArtist.lowercase()}"
+            val cacheKey = "${cleanTitle.lowercase()}::${primaryArtist.lowercase()}::${if (durationSec > 10) durationSec / 5 else 0}"
             synchronized(cache) {
                 cache[cacheKey]?.let { return@withContext Result.success(it) }
             }
@@ -87,46 +162,51 @@ object LyricsApi {
             try {
                 val encTitle = URLEncoder.encode(cleanTitle, "UTF-8")
                 val encArtist = URLEncoder.encode(primaryArtist, "UTF-8")
-                var record: JSONObject? = null
+                var bestRecord: JSONObject? = null
+                var bestScore = Int.MIN_VALUE
 
-                // 1. Exact match
-                val exactResponse = httpGet("https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist")
-                if (exactResponse.first == 200) {
-                    record = JSONObject(exactResponse.second)
+                fun consider(candidate: JSONObject?) {
+                    if (candidate == null) return
+                    val sc = scoreRecord(candidate, cleanTitle, primaryArtist, durationSec)
+                    if (sc > bestScore) {
+                        bestScore = sc
+                        bestRecord = candidate
+                    }
                 }
 
-                // 2. Structured search by track + artist (prefer synced LRC)
-                if (record == null || recordToResult(record)?.synced.isNullOrEmpty()) {
+                // 1. Exact match (with duration hint if available)
+                val durParam = if (durationSec > 10) "&duration=$durationSec" else ""
+                val exactResponse = httpGet("https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist$durParam")
+                if (exactResponse.first == 200) {
+                    consider(JSONObject(exactResponse.second))
+                }
+
+                // 2. Structured search by track + artist (duration-aware & completeness-aware)
+                if (bestScore < 330) {
                     val searchResp = httpGet("https://lrclib.net/api/search?track_name=$encTitle&artist_name=$encArtist")
                     if (searchResp.first == 200) {
-                        val candidate = pickBestRecord(JSONArray(searchResp.second))
-                        if (candidate != null && (record == null || !recordToResult(candidate)?.synced.isNullOrEmpty())) {
-                            record = candidate
-                        }
+                        consider(pickBestRecord(JSONArray(searchResp.second), cleanTitle, primaryArtist, durationSec))
                     }
                 }
 
                 // 3. Broad free-text query fallback (handles "Artist - Title" YouTube variations)
-                if (record == null || recordToResult(record)?.synced.isNullOrEmpty()) {
+                if (bestScore < 260) {
                     val q = URLEncoder.encode("$primaryArtist $cleanTitle".trim(), "UTF-8")
                     val qResp = httpGet("https://lrclib.net/api/search?q=$q")
                     if (qResp.first == 200) {
-                        val candidate = pickBestRecord(JSONArray(qResp.second))
-                        if (candidate != null && (record == null || !recordToResult(candidate)?.synced.isNullOrEmpty())) {
-                            record = candidate
-                        }
+                        consider(pickBestRecord(JSONArray(qResp.second), cleanTitle, primaryArtist, durationSec))
                     }
                 }
 
                 // 4. Title-only fallback if artist was a channel name / mismatch
-                if (record == null && cleanTitle.length >= 3) {
+                if (bestScore < 200 && cleanTitle.length >= 3) {
                     val tResp = httpGet("https://lrclib.net/api/search?q=$encTitle")
                     if (tResp.first == 200) {
-                        record = pickBestRecord(JSONArray(tResp.second))
+                        consider(pickBestRecord(JSONArray(tResp.second), cleanTitle, primaryArtist, durationSec))
                     }
                 }
 
-                val result = record?.let { recordToResult(it) }
+                val result = bestRecord?.let { recordToResult(it) }
                 if (result != null) {
                     synchronized(cache) { cache[cacheKey] = result }
                     return@withContext Result.success(result)
@@ -233,7 +313,7 @@ object LyricsApi {
             requestMethod = "GET"
             connectTimeout = 6000
             readTimeout = 6000
-            setRequestProperty("User-Agent", "ESSNT-MUSIC/2.0 (Android)")
+            setRequestProperty("User-Agent", "VIBEATS/9.0 (Android)")
             setRequestProperty("Accept", "application/json")
         }
         return try {

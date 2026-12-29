@@ -92,7 +92,7 @@ fun LoginScreen(
         EssntLogo(size = 60.dp)
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "ESSNT MUSIC",
+            text = "VIBEATS",
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 5.sp),
             color = visuals.foreground
         )

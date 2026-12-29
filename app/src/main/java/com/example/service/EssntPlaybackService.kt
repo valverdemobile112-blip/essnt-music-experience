@@ -55,7 +55,7 @@ class EssntPlaybackService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val artExecutor = Executors.newSingleThreadExecutor()
 
-    private var currentTitle: String = "ESSNT MUSIC"
+    private var currentTitle: String = "VIBEATS"
     private var currentArtist: String = ""
     private var currentAlbum: String = ""
     private var isPlaying: Boolean = false
@@ -83,7 +83,7 @@ class EssntPlaybackService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
-                currentTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "ESSNT MUSIC"
+                currentTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "VIBEATS"
                 currentArtist = intent.getStringExtra(EXTRA_ARTIST).orEmpty()
                 currentAlbum = intent.getStringExtra(EXTRA_ALBUM).orEmpty()
                 isPlaying = intent.getBooleanExtra(EXTRA_PLAYING, false)
@@ -359,8 +359,8 @@ class EssntPlaybackService : Service() {
         runCatching {
             val meta = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist.ifBlank { "ESSNT MUSIC" })
-                .putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum.ifBlank { "ESSNT MUSIC" })
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist.ifBlank { "VIBEATS" })
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum.ifBlank { "VIBEATS" })
             if (currentDurationMs > 0L) {
                 meta.putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
             }
