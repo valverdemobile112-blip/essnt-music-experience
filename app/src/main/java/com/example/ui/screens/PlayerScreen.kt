@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -132,6 +134,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -169,6 +172,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -1838,7 +1842,8 @@ fun PlayerScreen(
                                         onExitLyrics = {
                                             immersiveLyrics = false
                                             mode = PlayerMode.COVER
-                                        }
+                                        },
+                                        modifier = Modifier.weight(1f).fillMaxWidth()
                                     )
                                 } else if (activeYt != null) {
                                     LyricsView(
@@ -1858,7 +1863,8 @@ fun PlayerScreen(
                                         onExitLyrics = {
                                             immersiveLyrics = false
                                             mode = PlayerMode.COVER
-                                        }
+                                        },
+                                        modifier = Modifier.weight(1f).fillMaxWidth()
                                     )
                                 }
                             }
@@ -3039,7 +3045,8 @@ private fun LyricsView(
     onRetry: () -> Unit,
     onToggleSmartTranslation: (Boolean) -> Unit = {},
     onRevealControls: () -> Unit = {},
-    onExitLyrics: () -> Unit = {}
+    onExitLyrics: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val lyrics = state.lyricsMap[lyricsKey] ?: sampleTrackId?.let { Catalog.sampleLyricsFor(it) }
     val targetLang = state.appLanguageCode
@@ -3052,16 +3059,20 @@ private fun LyricsView(
         else -> 27.sp
     }
     val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val exitThresholdPx = remember(density) { with(density) { 104.dp.toPx() } }
+    var lastManualScrollAtMs by remember(lyricsKey) { mutableLongStateOf(0L) }
     val latestRevealControls by rememberUpdatedState(onRevealControls)
     val latestExitLyrics by rememberUpdatedState(onExitLyrics)
-    val revealScrollConnection = remember(lyricsKey) {
+    val revealScrollConnection = remember(lyricsKey, exitThresholdPx) {
         object : NestedScrollConnection {
             private var overscrollUpPx = 0f
             private var overscrollDownPx = 0f
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    if (kotlin.math.abs(available.y) > 4f) {
+                if (source == NestedScrollSource.UserInput && abs(available.y) > 4f) {
+                    lastManualScrollAtMs = SystemClock.elapsedRealtime()
+                    if (abs(available.y) > 10f) {
                         latestRevealControls()
                     }
                     if ((available.y > 0f && overscrollUpPx < 0f) || (available.y < 0f && overscrollDownPx > 0f)) {
@@ -3074,19 +3085,23 @@ private fun LyricsView(
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput) {
-                    if (kotlin.math.abs(consumed.y) > 4f || kotlin.math.abs(available.y) > 4f) {
+                    if (abs(consumed.y) > 0.5f) {
+                        // Normal scrolling inside the lyrics list: never exit while reading/scrolling
+                        lastManualScrollAtMs = SystemClock.elapsedRealtime()
+                        overscrollUpPx = 0f
+                        overscrollDownPx = 0f
                         latestRevealControls()
-                    }
-                    // Pulling/scrolling UP beyond the bottom (or on short lyrics that fit on screen) exits full-screen lyrics
-                    if (available.y < -2f) {
+                    } else if (available.y < -2f && !listState.canScrollForward) {
+                        // Pulling UP cleanly past the bottom edge exits lyrics view
                         overscrollUpPx += available.y
-                        if (overscrollUpPx <= -68f) {
+                        if (overscrollUpPx <= -exitThresholdPx) {
                             overscrollUpPx = 0f
                             latestExitLyrics()
                         }
                     } else if (available.y > 2f && !listState.canScrollBackward) {
+                        // Pulling DOWN cleanly past the top edge exits lyrics view
                         overscrollDownPx += available.y
-                        if (overscrollDownPx >= 88f) {
+                        if (overscrollDownPx >= exitThresholdPx) {
                             overscrollDownPx = 0f
                             latestExitLyrics()
                         }
@@ -3094,12 +3109,17 @@ private fun LyricsView(
                 }
                 return Offset.Zero
             }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                overscrollUpPx = 0f
+                overscrollDownPx = 0f
+                return Velocity.Zero
+            }
         }
     }
 
     // Also detect non-consuming vertical gestures anywhere in LyricsView (works for short lyrics, loading, and empty states)
-    val lyricsSwipeExitModifier = Modifier.pointerInput(lyricsKey) {
-        val exitThresholdPx = 88f
+    val lyricsSwipeExitModifier = Modifier.pointerInput(lyricsKey, exitThresholdPx) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             var totalDy = 0f
@@ -3109,7 +3129,7 @@ private fun LyricsView(
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull() ?: break
                 if (!change.pressed) {
-                    if (!revealedThisGesture && abs(totalDy) > 10f && abs(totalDy) > abs(totalDx)) {
+                    if (!revealedThisGesture && abs(totalDy) > 12f && abs(totalDy) > abs(totalDx)) {
                         latestRevealControls()
                     }
                     break
@@ -3117,12 +3137,15 @@ private fun LyricsView(
                 val delta = change.positionChange()
                 totalDx += delta.x
                 totalDy += delta.y
-                if (!revealedThisGesture && abs(totalDy) > 10f && abs(totalDy) > abs(totalDx)) {
-                    revealedThisGesture = true
-                    latestRevealControls()
+                if (abs(totalDy) > 12f && abs(totalDy) > abs(totalDx)) {
+                    lastManualScrollAtMs = SystemClock.elapsedRealtime()
+                    if (!revealedThisGesture) {
+                        revealedThisGesture = true
+                        latestRevealControls()
+                    }
                 }
                 val isShortOrStatic = !listState.canScrollForward && !listState.canScrollBackward
-                if (isShortOrStatic && totalDy < -exitThresholdPx && abs(totalDy) > abs(totalDx) * 1.2f) {
+                if (isShortOrStatic && totalDy < -exitThresholdPx && abs(totalDy) > abs(totalDx) * 1.25f) {
                     latestExitLyrics()
                     break
                 }
@@ -3131,7 +3154,7 @@ private fun LyricsView(
     }
 
     if (state.lyricsLoading && lyrics == null) {
-        Box(modifier = Modifier.fillMaxSize().then(lyricsSwipeExitModifier), contentAlignment = Alignment.Center) {
+        Box(modifier = modifier.fillMaxSize().then(lyricsSwipeExitModifier), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(color = OnArt.fg)
                 Text("Buscando letras en vivo en LRCLIB…", style = MaterialTheme.typography.bodyMedium, color = OnArt.dim)
@@ -3142,16 +3165,26 @@ private fun LyricsView(
 
     val synced = lyrics?.synced
     if (synced != null && synced.isNotEmpty()) {
-        // Slight lookahead (+0.18s) keeps each verse synced right as the vocalist enters
+        // Slight lookahead (+0.18s) keeps each verse synced right as the vocalist enters,
+        // while yielding cleanly whenever the user manually scrolls through the lyrics.
         val activeIdx = synced.indexOfLast { it.at <= positionSecFloat + 0.18f }
-        LaunchedEffect(lyricsKey, activeIdx) {
+        LaunchedEffect(lyricsKey, activeIdx, lastManualScrollAtMs) {
             if (activeIdx >= 0) {
-                runCatching {
-                    listState.animateScrollToItem(index = (activeIdx - 2).coerceAtLeast(0))
+                val elapsedSinceManual = SystemClock.elapsedRealtime() - lastManualScrollAtMs
+                if (lastManualScrollAtMs > 0L && elapsedSinceManual < 4500L) {
+                    delay((4500L - elapsedSinceManual).coerceAtLeast(150L))
+                }
+                while (listState.isScrollInProgress) {
+                    delay(180L)
+                }
+                if (lastManualScrollAtMs == 0L || (SystemClock.elapsedRealtime() - lastManualScrollAtMs) >= 4500L) {
+                    runCatching {
+                        listState.animateScrollToItem(index = (activeIdx - 2).coerceAtLeast(0))
+                    }
                 }
             }
         }
-        Column(modifier = Modifier.fillMaxSize().then(lyricsSwipeExitModifier)) {
+        Column(modifier = modifier.fillMaxSize().then(lyricsSwipeExitModifier)) {
             // Smart Translation quick header chip
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -3291,27 +3324,35 @@ private fun LyricsView(
             }
         }
     } else if (lyrics?.plain != null) {
+        val plainLines = remember(lyricsKey, lyrics.plain) { lyrics.plain.lines() }
         LazyColumn(
             state = listState,
-            modifier = Modifier
+            contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = modifier
                 .fillMaxSize()
                 .then(lyricsSwipeExitModifier)
                 .nestedScroll(revealScrollConnection)
-                .padding(top = 12.dp)
         ) {
-            item {
+            itemsIndexed(plainLines, key = { i, _ -> "$lyricsKey-plain-$i" }) { _, lineText ->
                 Text(
-                    text = lyrics.plain,
+                    text = lineText.ifEmpty { " " },
                     fontSize = 20.sp,
                     lineHeight = 30.sp,
-                    color = OnArt.fg,
-                    modifier = Modifier.padding(bottom = 24.dp)
+                    color = OnArt.fg
                 )
-                Text("Fuente: ${lyrics.source}", style = MaterialTheme.typography.bodySmall, color = OnArt.dim)
+            }
+            item(key = "$lyricsKey-plain-source") {
+                Text(
+                    text = "Fuente: ${lyrics.source}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnArt.dim,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
             }
         }
     } else {
-        Box(modifier = Modifier.fillMaxSize().then(lyricsSwipeExitModifier), contentAlignment = Alignment.Center) {
+        Box(modifier = modifier.fillMaxSize().then(lyricsSwipeExitModifier), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(24.dp)) {
                 Icon(Icons.Rounded.FormatQuote, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(36.dp))
                 Text("Letra no disponible", style = MaterialTheme.typography.titleLarge, color = OnArt.fg)

@@ -1167,9 +1167,24 @@ fun GlobalSheetsHost(
                         } ?: false
                         val activePosSec = if (matchesPlaying) state.ytPositionSec else -1f
                         val activeIdx = if (activePosSec >= 0f) lines.indexOfLast { it.at <= activePosSec + 0.18f } else -1
-                        LaunchedEffect(activeIdx) {
+                        var lastBubbleScrollMs by remember { mutableStateOf(0L) }
+                        LaunchedEffect(listState.isScrollInProgress) {
+                            if (listState.isScrollInProgress) {
+                                lastBubbleScrollMs = android.os.SystemClock.elapsedRealtime()
+                            }
+                        }
+                        LaunchedEffect(activeIdx, lastBubbleScrollMs) {
                             if (activeIdx >= 0) {
-                                runCatching { listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0)) }
+                                val elapsed = android.os.SystemClock.elapsedRealtime() - lastBubbleScrollMs
+                                if (lastBubbleScrollMs > 0L && elapsed < 4500L) {
+                                    kotlinx.coroutines.delay((4500L - elapsed).coerceAtLeast(150L))
+                                }
+                                while (listState.isScrollInProgress) {
+                                    kotlinx.coroutines.delay(180L)
+                                }
+                                if (lastBubbleScrollMs == 0L || android.os.SystemClock.elapsedRealtime() - lastBubbleScrollMs >= 4500L) {
+                                    runCatching { listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0)) }
+                                }
                             }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
