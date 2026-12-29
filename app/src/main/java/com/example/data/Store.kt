@@ -1871,6 +1871,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 } else raw
             }
             playYouTubeQueue(s.ytQueue, nextIdx, s.source, crossfadeFromCurrent = auto)
+            _state.update { it.copy(playing = true) }
+            YouTubeDeckController.setPlaying(_state.value.activeYtDeck, true)
             return
         }
         if (s.queue.isEmpty()) return

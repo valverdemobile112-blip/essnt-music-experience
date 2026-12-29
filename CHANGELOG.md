@@ -1,5 +1,10 @@
 # Changelog — VIBEATS
 
+## [11.1.0] — 2026-12-29 (versionCode 1110)
+### Corrección crítica del cambio automático de canciones (reproducción pausada tras salto)
+- **Inicio garantizado al avanzar automáticamente de canción:**
+  - Solucionado el error por el cual al terminar una canción de YouTube y pasar a la siguiente el reproductor quedaba en pausa: `next()` con `auto = true` ahora asegura `playing = true` y reactiva inmediatamente el deck activo (`YouTubeDeckController.setPlaying`) para que la música suene de forma continua sin pausas inesperadas.
+
 ## [11.0.0] — 2026-12-29 (versionCode 1100)
 ### Actualización integral y optimización del motor de audio, crossfade y barras de progreso
 - **Motor de audio y cambio automático robustecido:**
