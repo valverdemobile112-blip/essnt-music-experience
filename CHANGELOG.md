@@ -1,5 +1,16 @@
 # Changelog — VIBEATS
 
+## [11.0.0] — 2026-12-29 (versionCode 1100)
+### Actualización integral y optimización del motor de audio, crossfade y barras de progreso
+- **Motor de audio y cambio automático robustecido:**
+  - Sincronización atómica estricta entre el inicio del motor WebView y la actualización de metadatos, eliminando paradas al finalizar canciones y asegurando la reproducción inmediata al primer toque.
+- **Crossfade dual-deck de alta fluidez (30–60 FPS):**
+  - Optimización del ciclo de interpolación equal-power y rampa de volumen para evitar cortes y transiciones entrecortadas.
+- **Barra de progreso de alta precisión táctil:**
+  - Mejora de la sensibilidad y respuesta inmediata al tocar o arrastrar cualquier posición de la barra de tiempo.
+- **Letras inmersivas y scroll vertical optimizado:**
+  - Experiencia de lectura fluida con desplazamiento libre y recuperación de autoseguimiento inteligente.
+
 ## [10.4.0] — 2026-12-29 (versionCode 1040)
 ### Corrección definitiva de inicio de reproducción y sincronización de decks en YouTube
 - **Reproducción instantánea y fiable al seleccionar canciones de YouTube:**
