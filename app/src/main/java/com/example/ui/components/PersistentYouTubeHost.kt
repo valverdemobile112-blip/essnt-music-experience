@@ -1060,7 +1060,8 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     if (desiredVolume > 0) ytPlayer.unMute(); else ytPlayer.mute();
                     ytPlayer.loadVideoById({ videoId: videoId, startSeconds: 0 });
                     setTimeout(applyDesiredState, 120);
-                    setTimeout(applyDesiredState, 420);
+                    setTimeout(applyDesiredState, 400);
+                    setTimeout(applyDesiredState, 1100);
                     return;
                   }
                 } catch (_) {}

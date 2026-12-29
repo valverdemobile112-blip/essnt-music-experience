@@ -2041,9 +2041,7 @@ fun PlayerScreen(
                         onValueChange = { frac ->
                             isScrubbing = true
                             scrubFrac = frac.coerceIn(0f, 1f)
-                            if (!isYtPlayback) {
-                                onSeek((scrubFrac * effectiveDurF).toInt())
-                            }
+                            onSeek((scrubFrac * effectiveDurF).toInt())
                         },
                         onValueChangeFinished = {
                             val targetSec = (scrubFrac * effectiveDurF).toInt()

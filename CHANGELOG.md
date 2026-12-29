@@ -1,7 +1,16 @@
 # Changelog — VIBEATS
 
+## [10.4.0] — 2026-12-29 (versionCode 1040)
+### Corrección definitiva de inicio de reproducción y sincronización de decks en YouTube
+- **Reproducción instantánea y fiable al seleccionar canciones de YouTube:**
+  - Solucionado el problema por el cual algunas canciones requerían tocar play dos veces o se demoraban en iniciar: el controlador WebView (`PersistentYouTubeHost.kt`) ahora fuerza explícitamente `playVideo()` 400 ms y 1100 ms después de cargar cualquier video y reanuda los temporizadores automáticamente para que nunca se queden congeladas en silencio.
+- **Scrubbing en tiempo real, scroll libre en letras, salto automático y gestos fluidos:**
+  - Se mantienen todas las mejoras de versiones anteriores (barra de progreso interactiva, scroll libre sin interrupciones en letras, transición automática de fin de pista y cierre deslizante al minireproductor).
+
 ## [10.3.0] — 2026-12-29 (versionCode 1030)
-### Corrección de transición automática de canciones, scroll libre en letras y gestos fluidos
+### Scrubbing en tiempo real en la barra de progreso, transición automática de canciones y gestos fluidos
+- **Barra de progreso interactiva en tiempo real para YouTube y archivos locales (`PlayerScreen`):**
+  - Al arrastrar la barra de progreso (FluidBar) se actualiza y salta instantáneamente a cualquier punto de la canción en curso tanto en streaming de YouTube como en reproducción local.
 - **Salto automático garantizado al terminar cada canción de YouTube:**
   - Solucionado el error por el cual algunas pistas de streaming no avanzaban automáticamente a la siguiente al finalizar: el watchdog de fin de pista ahora detecta de forma fiable el cierre o el umbral de duración (≤ 0,30 s) sin falsos bloqueos.
 - **Scroll libre dentro de la letra de la canción (`LyricsView` y burbuja de letras):**
