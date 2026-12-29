@@ -1449,6 +1449,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             ytActiveVideoHasStarted = true
             explicitUserPaused = false
             lastYtProgressAtMs = nowMs
+            lastAutoEndedVideoId = null
+            lastAutoAdvanceAtMs = 0L
             if (!s.playing) {
                 _state.update { it.copy(playing = true) }
                 syncPlaybackService()
@@ -1819,9 +1821,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             if (s.isPureYouTubeSession) {
                 val activeId = s.activeYouTubeTrack?.videoId ?: return
                 if (fromVideoId != null && fromVideoId != activeId) return
-                if (now - ytTrackStartedAtMs < 2500L) return
+                if (now - ytTrackStartedAtMs < 1200L) return
                 if (lastAutoEndedVideoId == activeId) return
-                if (now - lastAutoAdvanceAtMs < 2200L) return
+                if (now - lastAutoAdvanceAtMs < 1200L) return
                 lastAutoEndedVideoId = activeId
                 lastAutoAdvanceAtMs = now
             }

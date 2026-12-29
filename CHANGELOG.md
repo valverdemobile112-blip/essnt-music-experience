@@ -1,5 +1,15 @@
 # Changelog — VIBEATS
 
+## [11.3.0] — 2026-12-29 (versionCode 1130)
+### Saneamiento profundo y erradicación definitiva de errores de cambio y arranque de canciones
+- **Mantenimiento persistente de decks duales sin desmonte (`EssntApp.kt`):**
+  - Los decks 0 y 1 ahora se mantienen vivos y calientes en memoria durante toda la sesión musical activa sin ser desmontados ni destruidos entre canciones. Se eliminaron las condiciones de desmonte que provocaban que los comandos de reproducción hacia decks inactivos se perdieran en el vacío.
+- **Eliminación del salto erróneo por `alreadyLoadedViaJs` y auto-reanudación en `attach` (`PersistentYouTubeHost.kt`):**
+  - Se suprimió la condición que omitía cargar canciones en el WebView creyendo falsamente que ya habían sido despachadas por JS. Al cambiar de canción o adjuntar un WebView nuevo o re-montado, el estado deseado se ejecuta inmediatamente y sin excepciones.
+- **Inmunidad contra pausas falsas en carga y buffer (`PersistentYouTubeHost.kt` & `Store.kt`):**
+  - El estado transitorio 2 (PAUSED) emitido naturalmente por YouTube al inicializar un nuevo video ya no silencia ni desactiva `playing = true` en la app mientras el usuario desea reproducción. La app ahora reanuda `playVideo()` de inmediato y detecta estados 5 (CUED) y -1 (UNSTARTED) para comenzar a reproducir al instante.
+  - Al iniciar con éxito la nueva pista (`isPlaying = true`), se liberan automáticamente los candados de avance automático (`lastAutoEndedVideoId = null`) para garantizar que la siguiente pista también avance y se reproduzca sola sin intervención manual.
+
 ## [11.2.0] — 2026-12-29 (versionCode 1120)
 ### Corrección raíz definitiva: reproducción instantánea desde listas y transiciones automáticas continuas
 - **Solución al error de canciones que no inician hasta abrir el reproductor grande (`EssntApp.kt` y `PersistentYouTubeHost.kt`):**

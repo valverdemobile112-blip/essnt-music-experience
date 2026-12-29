@@ -519,7 +519,11 @@ fun PersistentYouTubePlayerCard(
                                             latestOnPlaybackError(null)
                                             latestOnPlayingSynced(true)
                                         }
-                                        2 -> latestOnPlayingSynced(false)
+                                        2 -> {
+                                            if (!latestPlaying) {
+                                                latestOnPlayingSynced(false)
+                                            }
+                                        }
                                         0 -> latestOnEnded()
                                     }
                                 }
@@ -599,25 +603,21 @@ fun PersistentYouTubePlayerCard(
 
                 if (prevTag != expectedTag) {
                     webView.tag = expectedTag
+                    YouTubeDeckController.attach(deckIndex, webView, video.videoId)
                     val needsFullReload = prevEmbedKey != null && prevEmbedKey != newEmbedKey
                     if (needsFullReload) {
-                        YouTubeDeckController.attach(deckIndex, webView, video.videoId)
                         webView.loadDataWithBaseURL(YT_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
                     } else {
-                        val alreadyLoadedViaJs = prevVideoId == video.videoId
-                        if (!alreadyLoadedViaJs) {
-                            val pct = if (isIdleCueDeck) 0 else (volume * 100f).toInt().coerceIn(0, 100)
-                            val safeId = video.videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
-                            if (isIdleCueDeck) {
-                                webView.evaluateJavascript("window.essntCueVideo && window.essntCueVideo('$safeId');", null)
-                            } else {
-                                webView.evaluateJavascript(
-                                    "window.essntLoadVideo && window.essntLoadVideo('$safeId', ${if (playing) "true" else "false"}, $pct, $playbackSpeed, $volumeBoostFactor, ${if (ultraAudioMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, $extremeIntensity);",
-                                    null
-                                )
-                            }
+                        val pct = if (isIdleCueDeck) 0 else (volume * 100f).toInt().coerceIn(0, 100)
+                        val safeId = video.videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+                        if (isIdleCueDeck) {
+                            webView.evaluateJavascript("window.essntCueVideo && window.essntCueVideo('$safeId');", null)
+                        } else {
+                            webView.evaluateJavascript(
+                                "window.essntLoadVideo && window.essntLoadVideo('$safeId', ${if (playing) "true" else "false"}, $pct, $playbackSpeed, $volumeBoostFactor, ${if (ultraAudioMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, $extremeIntensity);",
+                                null
+                            )
                         }
-                        YouTubeDeckController.attach(deckIndex, webView, video.videoId)
                     }
                 } else {
                     YouTubeDeckController.attach(deckIndex, webView, video.videoId)
@@ -933,11 +933,15 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   else sendCmd('setPlaybackRate', [desiredSpeed]);
                   applyBoostBestEffort(desiredBoost, desiredUltra, desiredExtreme, desiredExtremeIntensity);
                   if (desiredPlaying) {
-                    if (ytPlayer && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
-                    else sendCmd('playVideo', []);
+                    if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
+                      try { ytPlayer.playVideo(); } catch (_) {}
+                    }
+                    sendCmd('playVideo', []);
                   } else {
-                    if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
-                    else sendCmd('pauseVideo', []);
+                    if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+                      try { ytPlayer.pauseVideo(); } catch (_) {}
+                    }
+                    sendCmd('pauseVideo', []);
                   }
                 } catch (_) {}
               }
@@ -971,10 +975,21 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                       if (e.data === 1 && isMatchingVideo()) {
                         currentVideoStarted = true;
                         endedFired = false;
+                        if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(1);
                       }
-                      if (e.data === 0) emitEndedOnce();
-                      else if (e.data === 2 && !currentVideoStarted) return;
-                      else if (isMatchingVideo() && window.EssntYtBridge) window.EssntYtBridge.onStateChange(e.data);
+                      if (e.data === 0) {
+                        emitEndedOnce();
+                      } else if (e.data === 2) {
+                        if (desiredPlaying) {
+                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                        } else if (currentVideoStarted && window.EssntYtBridge) {
+                          window.EssntYtBridge.onStateChange(2);
+                        }
+                      } else if (e.data === 5 || e.data === -1) {
+                        if (desiredPlaying) {
+                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                        }
+                      }
                     },
                     onError: function(e) {
                       if (window.EssntYtBridge) window.EssntYtBridge.onPlayerError(e.data || 150);
@@ -991,20 +1006,44 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   if (msg.event === 'onError' && typeof msg.info === 'number') {
                     window.EssntYtBridge.onPlayerError(msg.info);
                   } else if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
-                    if (msg.info === 1 && isMatchingVideo()) {
+                    var st = msg.info;
+                    if (st === 1 && isMatchingVideo()) {
                       currentVideoStarted = true;
                       endedFired = false;
+                      window.EssntYtBridge.onStateChange(1);
+                    } else if (st === 0) {
+                      emitEndedOnce();
+                    } else if (st === 2) {
+                      if (desiredPlaying) {
+                        try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                      } else if (currentVideoStarted) {
+                        window.EssntYtBridge.onStateChange(2);
+                      }
+                    } else if (st === 5 || st === -1) {
+                      if (desiredPlaying) {
+                        try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                      }
                     }
-                    if (msg.info === 0) emitEndedOnce();
-                    else if (!ytReady && isMatchingVideo()) window.EssntYtBridge.onStateChange(msg.info);
                   } else if (msg.event === 'infoDelivery' && msg.info) {
                     if (typeof msg.info.playerState === 'number') {
-                      if (msg.info.playerState === 1 && isMatchingVideo()) {
+                      var ps = msg.info.playerState;
+                      if (ps === 1 && isMatchingVideo()) {
                         currentVideoStarted = true;
                         endedFired = false;
+                        window.EssntYtBridge.onStateChange(1);
+                      } else if (ps === 0) {
+                        emitEndedOnce();
+                      } else if (ps === 2) {
+                        if (desiredPlaying) {
+                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                        } else if (currentVideoStarted) {
+                          window.EssntYtBridge.onStateChange(2);
+                        }
+                      } else if (ps === 5 || ps === -1) {
+                        if (desiredPlaying) {
+                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                        }
                       }
-                      if (msg.info.playerState === 0) emitEndedOnce();
-                      else if (!ytReady && isMatchingVideo() && (msg.info.playerState !== 2 || currentVideoStarted)) window.EssntYtBridge.onStateChange(msg.info.playerState);
                     }
                     if (typeof msg.info.currentTime === 'number' && typeof msg.info.duration === 'number' && msg.info.duration > 0) {
                       emitProgress(msg.info.currentTime, msg.info.duration);
@@ -1082,9 +1121,14 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                 desiredPlaying = shouldPlay;
                 try {
                   if (ytPlayer && ytReady) {
-                    var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
-                    if (shouldPlay && st !== 1 && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
-                    else if (!shouldPlay && st === 1 && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+                    if (shouldPlay) {
+                      if (desiredVolume > 0 && typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                      if (typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
+                      sendCmd('playVideo', []);
+                    } else {
+                      if (typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+                      sendCmd('pauseVideo', []);
+                    }
                   } else {
                     sendCmd(shouldPlay ? 'playVideo' : 'pauseVideo', []);
                   }
@@ -1164,14 +1208,17 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     return;
                   }
                   if (!isMatchingVideo()) return;
-                  if (desiredPlaying && ytReady && (st === 2 || st === 5 || st === -1) && (now - playWatchdogAt > 600)) {
+                  if (desiredPlaying && (st === 2 || st === 5 || st === -1) && (now - playWatchdogAt > 400)) {
                     playWatchdogAt = now;
                     try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
+                    if (desiredVolume > 0) {
+                      try { ytPlayer.unMute(); } catch (_) { sendCmd('unMute', []); }
+                    }
                   }
-                  if (desiredPlaying && ytReady && st !== 1 && st !== 3 && (now - playWatchdogAt > 1000) && (listenTick % 3 === 0)) {
+                  if (desiredPlaying && st !== 1 && st !== 3 && (now - playWatchdogAt > 750) && (listenTick % 2 === 0)) {
                     applyDesiredState();
                   }
-                  if (desiredPlaying && !ytReady && (now - playWatchdogAt > 800) && (listenTick % 4 === 0)) {
+                  if (desiredPlaying && !ytReady && (now - playWatchdogAt > 500) && (listenTick % 3 === 0)) {
                     sendCmd('playVideo', []);
                     if (desiredVolume > 0) sendCmd('unMute', []);
                   }
@@ -1187,7 +1234,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     }
                   }
                 } catch (_) {}
-              }, 150);
+              }, 100);
             </script>
           </body>
         </html>
