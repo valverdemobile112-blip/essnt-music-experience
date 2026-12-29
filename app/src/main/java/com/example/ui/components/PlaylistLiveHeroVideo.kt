@@ -173,7 +173,7 @@ fun PlaylistLiveHeroVideo(
                     width: 100%;
                     height: 100%;
                     overflow: hidden;
-                    background: #000000;
+                    background: transparent;
                   }
                   .hero-wrap {
                     position: relative;
@@ -226,6 +226,7 @@ fun PlaylistLiveHeroVideo(
                                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = true
                             }
                             setOnTouchListener { _, _ -> false }
+                            tag = safeId
                             loadDataWithBaseURL(HERO_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
                         }
                     },

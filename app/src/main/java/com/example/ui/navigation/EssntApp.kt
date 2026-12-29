@@ -325,16 +325,26 @@ fun EssntApp(
             listBottomPadding
         }
         // Dual persistent root-level YouTube decks (Deck 0 & Deck 1):
-        // Keep BOTH WebViews mounted once YouTube playback starts so the idle deck stays warm
-        // with iframe_api ready and pre-cues the next song for true overlapping crossfades.
+        // Keep hidden decks physically offscreen (-8000, -8000) with NO alpha SaveLayer so
+        // Chromium's hardware surface never punches through or flashes black over the UI when
+        // pressing Play. Stagger mounting the idle pre-cue deck to avoid a dual GPU surface stall.
         val outgoingYt = state.outgoingYouTubeTrack
         val preCuedYt = state.preCuedYouTubeTrack
         val hasYtSession = activeYt != null || outgoingYt != null || preCuedYt != null
+        var warmIdleDeck by remember { mutableStateOf(false) }
+        LaunchedEffect(hasYtSession) {
+            if (!hasYtSession) {
+                warmIdleDeck = false
+            } else if (!warmIdleDeck) {
+                kotlinx.coroutines.delay(1600L)
+                warmIdleDeck = true
+            }
+        }
         listOf(0, 1).forEach { deck ->
             key(deck) {
                 val isActiveDeck = activeYt != null && state.activeYtDeck == deck
                 val isOutgoing = outgoingYt != null && state.outgoingYtDeck == deck && !isActiveDeck
-                val isIdleCue = !isActiveDeck && !isOutgoing && hasYtSession
+                val isIdleCue = !isActiveDeck && !isOutgoing && hasYtSession && warmIdleDeck
                 val deckTrack = when {
                     isActiveDeck -> activeYt
                     isOutgoing -> outgoingYt
@@ -353,10 +363,10 @@ fun EssntApp(
                             .size(widthDp, heightDp)
                     } else {
                         Modifier
-                            .zIndex(-1f)
+                            .zIndex(-10f)
                             .align(Alignment.TopStart)
+                            .offset { IntOffset(-8000, -8000) }
                             .size(160.dp, 90.dp)
-                            .graphicsLayer { alpha = 0.01f }
                     }
                     val deckVolume = when {
                         isActiveDeck -> (state.volume * state.ytCrossfadeFactor).coerceIn(0f, 1f)

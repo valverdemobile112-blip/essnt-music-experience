@@ -96,11 +96,16 @@ class MainActivity : ComponentActivity() {
                 ?: disp.supportedModes.maxByOrNull { it.refreshRate }
             if (bestMode != null) {
                 val params = window.attributes
-                params.preferredDisplayModeId = bestMode.modeId
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                    params.preferredRefreshRate = bestMode.refreshRate
+                val needsModeUpdate = params.preferredDisplayModeId != bestMode.modeId
+                val needsRateUpdate = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M &&
+                    params.preferredRefreshRate != bestMode.refreshRate
+                if (needsModeUpdate || needsRateUpdate) {
+                    params.preferredDisplayModeId = bestMode.modeId
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                        params.preferredRefreshRate = bestMode.refreshRate
+                    }
+                    window.attributes = params
                 }
-                window.attributes = params
             }
         }
     }

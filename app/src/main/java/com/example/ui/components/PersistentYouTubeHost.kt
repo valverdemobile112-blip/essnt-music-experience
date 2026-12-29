@@ -340,13 +340,28 @@ fun PersistentYouTubePlayerCard(
         OnArt.fg.copy(alpha = 0.24f)
     }
 
-    Box(
-        modifier = modifier
+    val containerModifier = if (interactive) {
+        modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .background(Color.Black)
+            .background(Color(0xFF0E0E13))
             .border(frameBorderWidth, frameBorderColor, RoundedCornerShape(cornerRadius))
             .testTag("player_youtube_iframe")
-    ) {
+    } else {
+        modifier.testTag("player_youtube_iframe_hidden_$deckIndex")
+    }
+
+    Box(modifier = containerModifier) {
+        if (interactive) {
+            // Smooth cover backdrop behind transparent WebView until YouTube paints its first video frame
+            RemoteCoverImage(
+                url = video.thumbnailUrl,
+                highResVideoId = video.videoId,
+                size = null,
+                radius = cornerRadius,
+                contentDescription = video.title,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         AndroidView(
             factory = { ctx ->
                 BackgroundFriendlyWebView(ctx).apply {
@@ -355,7 +370,7 @@ fun PersistentYouTubePlayerCard(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    setBackgroundColor(android.graphics.Color.BLACK)
+                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
@@ -605,8 +620,8 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
             <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
             <meta name="referrer" content="strict-origin-when-cross-origin">
             <style>
-              html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; }
-              #yt-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+              html, body { margin: 0; padding: 0; background: transparent; width: 100%; height: 100%; overflow: hidden; }
+              #yt-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
             </style>
           </head>
           <body>
