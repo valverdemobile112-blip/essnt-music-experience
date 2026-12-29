@@ -49,6 +49,15 @@ object YouTubeApi {
     private const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
+    private val EXTRACT_NOISE_REGEX = Regex(
+        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|visualizer|hd|4k|video oficial|mv)[^)\]]*[\)\]]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val EXTRACT_PIPE_REGEX = Regex("""\s*\|\s*.*$""")
+    private val EXTRACT_DASH_SPLIT_REGEX = Regex("""\s+[-–—]\s+""")
+    private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+    private val VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+
     val LEGACY_BROKEN_VIDEO_IDS = setOf(
         "WbVngWauZJ0",
         "1_zAMbO4mS8",
@@ -718,16 +727,16 @@ object YouTubeApi {
 
     fun extractArtistAndTitle(rawTitle: String, channelTitle: String): Pair<String, String> {
         val cleaned = rawTitle
-            .replace(Regex("""\s*[\(\[](official|oficial|audio|video|lyric|lyrics|visualizer|hd|4k|video oficial|mv)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*\|\s*.*$"""), "")
+            .replace(EXTRACT_NOISE_REGEX, "")
+            .replace(EXTRACT_PIPE_REGEX, "")
             .trim()
-        val parts = cleaned.split(Regex("""\s+[-–—]\s+"""), limit = 2)
+        val parts = cleaned.split(EXTRACT_DASH_SPLIT_REGEX, limit = 2)
         return if (parts.size == 2) {
             parts[0].trim() to parts[1].trim()
         } else {
             val cleanChannel = channelTitle
-                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+                .replace(TOPIC_SUFFIX_REGEX, "")
+                .replace(VEVO_SUFFIX_REGEX, "")
                 .trim()
             cleanChannel to cleaned
         }

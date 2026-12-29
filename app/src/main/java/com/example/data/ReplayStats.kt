@@ -98,26 +98,44 @@ object ReplayStats {
         "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
     )
 
+    private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+    private val VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+    private val CHANNEL_NOISE_REGEX = Regex("""\s*(Official|Oficial|Music|Canal Oficial)$""", RegexOption.IGNORE_CASE)
+    private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|\+|/|\by\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b|\bvs\.?\b)\s*""", RegexOption.IGNORE_CASE)
+    private val SONG_NOISE_REGEX = Regex(
+        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|remastered|versión|version)[^)\]]*[\)\]]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SONG_DOUBLE_PIPE_REGEX = Regex("""\s*\|\|.*$""")
+    private val SONG_PIPE_BULLET_REGEX = Regex("""\s*[\|•].*$""")
+    private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
     fun yearAt(at: Long): Int = Calendar.getInstance().apply { timeInMillis = at }.get(Calendar.YEAR)
     fun entryYear(entry: ReplayPlay): Int = if (entry.year > 0) entry.year else yearAt(entry.lastAt)
+
+    private fun entryYearFast(entry: ReplayPlay, cal: Calendar): Int {
+        if (entry.year > 0) return entry.year
+        cal.timeInMillis = entry.lastAt
+        return cal.get(Calendar.YEAR)
+    }
 
     /** Extracts strictly ONE clean primary artist name (never multi-artist strings). */
     fun primaryArtistName(rawTitle: String, rawChannel: String): String {
         val (extractedArtist, _) = YouTubeApi.extractArtistAndTitle(rawTitle, rawChannel)
         val cleaned = extractedArtist
-            .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*(Official|Oficial|Music|Canal Oficial)$""", RegexOption.IGNORE_CASE), "")
+            .replace(TOPIC_SUFFIX_REGEX, "")
+            .replace(VEVO_SUFFIX_REGEX, "")
+            .replace(CHANNEL_NOISE_REGEX, "")
             .trim()
         val firstOnly = cleaned
-            .split(Regex("""\s*(?:,|&|\+|/|\by\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b|\bvs\.?\b)\s*""", RegexOption.IGNORE_CASE))
+            .split(ARTIST_SPLIT_REGEX)
             .firstOrNull { it.isNotBlank() }
             ?.trim()
             .orEmpty()
         return firstOnly.ifBlank {
             rawChannel
-                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+                .replace(TOPIC_SUFFIX_REGEX, "")
+                .replace(VEVO_SUFFIX_REGEX, "")
                 .trim()
         }
     }
@@ -127,10 +145,10 @@ object ReplayStats {
         val (_, extractedTitle) = YouTubeApi.extractArtistAndTitle(rawTitle, rawChannel)
         val base = extractedTitle.ifBlank { rawTitle }
         return base
-            .replace(Regex("""\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|remastered|versión|version)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*\|\|.*$"""), "")
-            .replace(Regex("""\s*[\|•].*$"""), "")
-            .replace(Regex("""\s+"""), " ")
+            .replace(SONG_NOISE_REGEX, "")
+            .replace(SONG_DOUBLE_PIPE_REGEX, "")
+            .replace(SONG_PIPE_BULLET_REGEX, "")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
             .ifBlank { rawTitle.trim() }
     }
@@ -290,42 +308,60 @@ object ReplayStats {
     }
 
     fun summarize(entries: List<ReplayPlay>, year: Int): ReplaySummary {
-        val plays = entries.filter { entryYear(it) == year && it.count > 0 }
-        val priorYearArtists = entries
-            .filter { entryYear(it) < year && it.count > 0 }
-            .map { primaryArtistName(it.track.title, it.track.channelTitle).lowercase(Locale.ROOT) }
-            .filter { it.isNotBlank() }
-            .toSet()
+        val cal = Calendar.getInstance()
+        val priorYearArtists = HashSet<String>()
+        val yearPlays = mutableListOf<ReplayPlay>()
 
-        val total = plays.sumOf { it.count }
-        val unique = plays.map { it.track.videoId }.distinct().size
-        val completedPlays = plays.sumOf { it.completedCount }
-        val totalTrackedSec = plays.sumOf { it.totalListeningSec }
+        for (entry in entries) {
+            if (entry.count <= 0) continue
+            val ey = entryYearFast(entry, cal)
+            if (ey == year) {
+                yearPlays.add(entry)
+            } else if (ey < year) {
+                val a = primaryArtistName(entry.track.title, entry.track.channelTitle).lowercase(Locale.ROOT)
+                if (a.isNotBlank()) priorYearArtists.add(a)
+            }
+        }
+
+        // Single-pass parse for every play in the target year (eliminates repeated regex parsing)
+        data class ParsedPlay(
+            val play: ReplayPlay,
+            val cleanTitle: String,
+            val artist: String,
+            val artistKey: String,
+            val genre: String?
+        )
+
+        val parsed = yearPlays.map { p ->
+            val cleanTitle = cleanSongTitle(p.track.title, p.track.channelTitle)
+            val artist = primaryArtistName(p.track.title, p.track.channelTitle)
+            val artistKey = artist.lowercase(Locale.ROOT)
+            val genre = singleGenreName(p.genreId)
+            ParsedPlay(p, cleanTitle, artist, artistKey, genre)
+        }
+
+        val total = yearPlays.sumOf { it.count }
+        val unique = yearPlays.map { it.track.videoId }.distinct().size
+        val completedPlays = yearPlays.sumOf { it.completedCount }
+        val totalTrackedSec = yearPlays.sumOf { it.totalListeningSec }
         val trackedMinutes = (totalTrackedSec / 60L).toInt()
         val estimatedMinutes = if (trackedMinutes > 0) trackedMinutes else (total * 3.3f).toInt()
         val usesTrackedDuration = trackedMinutes > 0
 
         // Top 10 & Top 5 Songs: strictly 1 distinct clean song per slot
-        val allSongs = plays
-            .map { p ->
-                val cleanTitle = cleanSongTitle(p.track.title, p.track.channelTitle)
-                val primaryArtist = primaryArtistName(p.track.title, p.track.channelTitle)
-                val normKey = "${cleanTitle.lowercase(Locale.ROOT)}::${primaryArtist.lowercase(Locale.ROOT)}"
-                Triple(normKey, cleanTitle to primaryArtist, p)
-            }
-            .groupBy { it.first }
+        val allSongs = parsed
+            .groupBy { "${it.cleanTitle.lowercase(Locale.ROOT)}::${it.artistKey}" }
             .values
             .map { group ->
-                val representative = group.maxBy { it.third.count }
-                val (cleanTitle, primaryArtist) = representative.second
-                val sumCount = group.sumOf { it.third.count }
-                val sumSec = group.sumOf { it.third.totalListeningSec }
+                val representative = group.maxBy { it.play.count }
+                val sumCount = group.sumOf { it.play.count }
+                val sumSec = group.sumOf { it.play.totalListeningSec }
                 val share = ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
                 ReplayRank(
-                    name = cleanTitle,
-                    subtitle = primaryArtist,
+                    name = representative.cleanTitle,
+                    subtitle = representative.artist,
                     count = sumCount,
-                    track = representative.third.track,
+                    track = representative.play.track,
                     listeningSeconds = sumSec,
                     sharePercent = share
                 )
@@ -336,26 +372,20 @@ object ReplayStats {
         val songsTop5 = allSongs.take(5)
 
         // Top 10 & Top 5 Artists: strictly 1 primary artist per slot
-        val artistGroups = plays
-            .mapNotNull { p ->
-                val singleArtist = primaryArtistName(p.track.title, p.track.channelTitle)
-                    .trim()
-                    .takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                singleArtist to p
-            }
-            .groupBy { it.first.lowercase(Locale.ROOT) }
-
-        val allArtists = artistGroups.values
+        val allArtists = parsed
+            .filter { it.artistKey.isNotEmpty() }
+            .groupBy { it.artistKey }
+            .values
             .map { group ->
-                val representative = group.maxBy { it.second.count }
-                val sumCount = group.sumOf { it.second.count }
-                val sumSec = group.sumOf { it.second.totalListeningSec }
+                val representative = group.maxBy { it.play.count }
+                val sumCount = group.sumOf { it.play.count }
+                val sumSec = group.sumOf { it.play.totalListeningSec }
                 val share = ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
                 ReplayRank(
-                    name = representative.first,
+                    name = representative.artist,
                     subtitle = "Artista destacado",
                     count = sumCount,
-                    track = representative.second.track,
+                    track = representative.play.track,
                     listeningSeconds = sumSec,
                     sharePercent = share
                 )
@@ -366,23 +396,22 @@ object ReplayStats {
         val artistsTop5 = allArtists.take(5)
 
         // Top 10 & Top 5 Real Albums (strictly verified albumName only — never fabricated)
-        val allAlbums = plays
-            .mapNotNull { p ->
-                p.albumName?.trim()?.takeIf { it.isNotEmpty() }?.let { album -> album to p }
+        val allAlbums = parsed
+            .mapNotNull { pp ->
+                pp.play.albumName?.trim()?.takeIf { it.isNotEmpty() }?.let { album -> album to pp }
             }
             .groupBy { it.first.lowercase(Locale.ROOT) }
             .values
             .map { group ->
-                val representative = group.maxBy { it.second.count }
-                val artist = primaryArtistName(representative.second.track.title, representative.second.track.channelTitle)
-                val sumCount = group.sumOf { it.second.count }
-                val sumSec = group.sumOf { it.second.totalListeningSec }
+                val representative = group.maxBy { it.second.play.count }
+                val sumCount = group.sumOf { it.second.play.count }
+                val sumSec = group.sumOf { it.second.play.totalListeningSec }
                 val share = ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
                 ReplayRank(
                     name = representative.first,
-                    subtitle = artist,
+                    subtitle = representative.second.artist,
                     count = sumCount,
-                    track = representative.second.track,
+                    track = representative.second.play.track,
                     listeningSeconds = sumSec,
                     sharePercent = share
                 )
@@ -393,11 +422,9 @@ object ReplayStats {
         val albumsTop5 = allAlbums.take(5)
 
         // Top 5 Genres: strictly 1 single genre per slot
-        val genresTotal = plays.filter { singleGenreName(it.genreId) != null }.sumOf { it.count }.coerceAtLeast(1)
-        val genres = plays
-            .mapNotNull { p ->
-                singleGenreName(p.genreId)?.let { it to p }
-            }
+        val genresTotal = parsed.filter { it.genre != null }.sumOf { it.play.count }.coerceAtLeast(1)
+        val genres = parsed
+            .mapNotNull { pp -> pp.genre?.let { it to pp.play } }
             .groupBy { it.first.lowercase(Locale.ROOT) }
             .values
             .map { group ->
@@ -417,24 +444,7 @@ object ReplayStats {
             .sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name })
             .take(5)
 
-        // Real timestamp events for months, hours, streaks, discoveries, and evolution
-        data class TimedPlay(val ts: Long, val entry: ReplayPlay, val artist: String, val genre: String?, val songTitle: String)
-        val timedEvents = mutableListOf<TimedPlay>()
-        val hasDetailedTimestamps = plays.any { it.playTimestamps.isNotEmpty() || it.lastAt > 0L }
-        plays.forEach { entry ->
-            val artist = primaryArtistName(entry.track.title, entry.track.channelTitle)
-            val genre = singleGenreName(entry.genreId)
-            val song = cleanSongTitle(entry.track.title, entry.track.channelTitle)
-            val tsList = if (entry.playTimestamps.isNotEmpty()) {
-                entry.playTimestamps.filter { yearAt(it) == year }
-            } else if (entry.lastAt > 0L && yearAt(entry.lastAt) == year) {
-                listOf(entry.lastAt)
-            } else {
-                emptyList()
-            }
-            tsList.forEach { ts -> timedEvents.add(TimedPlay(ts, entry, artist, genre, song)) }
-        }
-
+        // Real timestamp events using reused Calendar instance and single-pass maps
         val hours = MutableList(24) { 0 }
         val dayPartMap = linkedMapOf(
             "Madrugada" to 0,
@@ -442,36 +452,94 @@ object ReplayStats {
             "Tarde" to 0,
             "Noche" to 0
         )
-        val dayCounts = mutableMapOf<String, Pair<Int, Long>>() // dayKey -> (count, sampleTs)
+        val dayCounts = mutableMapOf<Int, Pair<Int, Long>>() // doy -> (count, sampleTs)
         val dayOfYears = mutableListOf<Int>()
-        val monthBuckets = Array(12) { mutableListOf<TimedPlay>() }
+        val monthPlays = IntArray(12)
+        val monthArtists = Array(12) { mutableMapOf<String, Int>() }
+        val monthGenres = Array(12) { mutableMapOf<String, Int>() }
+        val monthSongs = Array(12) { mutableMapOf<String, Int>() }
+        val monthArtistSet = Array(12) { HashSet<String>() }
+        val artistMonthsMap = mutableMapOf<String, HashSet<Int>>()
+        val earliestTsByArtist = mutableMapOf<String, Long>()
+        var hasDetailedTimestamps = false
 
-        val cal = Calendar.getInstance()
-        timedEvents.forEach { ev ->
-            cal.timeInMillis = ev.ts
-            val hour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
-            val month = cal.get(Calendar.MONTH).coerceIn(0, 11)
-            val doy = cal.get(Calendar.DAY_OF_YEAR)
-            hours[hour] = hours[hour] + 1
-            val dp = dayPartOf(hour)
-            dayPartMap[dp] = (dayPartMap[dp] ?: 0) + 1
-            val dk = dayKey(ev.ts)
-            val prev = dayCounts[dk]
-            dayCounts[dk] = (prev?.first ?: 0) + 1 to (prev?.second ?: ev.ts)
-            dayOfYears.add(doy)
-            monthBuckets[month].add(ev)
+        var firstParsed: ParsedPlay? = null
+        var firstParsedTs = Long.MAX_VALUE
+
+        for (pp in parsed) {
+            val entry = pp.play
+            val entryEarliest = if (entry.firstAt > 0L) entry.firstAt else entry.lastAt
+            if (entryEarliest > 0L && entryEarliest < firstParsedTs) {
+                firstParsedTs = entryEarliest
+                firstParsed = pp
+            }
+            if (entryEarliest > 0L && pp.artistKey.isNotEmpty()) {
+                val prevEarliest = earliestTsByArtist[pp.artistKey]
+                if (prevEarliest == null || entryEarliest < prevEarliest) {
+                    earliestTsByArtist[pp.artistKey] = entryEarliest
+                }
+            }
+
+            if (entry.playTimestamps.isNotEmpty()) {
+                hasDetailedTimestamps = true
+                for (ts in entry.playTimestamps) {
+                    if (ts <= 0L) continue
+                    cal.timeInMillis = ts
+                    if (cal.get(Calendar.YEAR) != year) continue
+                    val hour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+                    val month = cal.get(Calendar.MONTH).coerceIn(0, 11)
+                    val doy = cal.get(Calendar.DAY_OF_YEAR)
+                    hours[hour] = hours[hour] + 1
+                    val dp = dayPartOf(hour)
+                    dayPartMap[dp] = (dayPartMap[dp] ?: 0) + 1
+                    val prevDay = dayCounts[doy]
+                    dayCounts[doy] = (prevDay?.first ?: 0) + 1 to (prevDay?.second ?: ts)
+                    dayOfYears.add(doy)
+                    monthPlays[month]++
+                    monthArtists[month][pp.artist] = (monthArtists[month][pp.artist] ?: 0) + 1
+                    pp.genre?.let { g -> monthGenres[month][g] = (monthGenres[month][g] ?: 0) + 1 }
+                    monthSongs[month][pp.cleanTitle] = (monthSongs[month][pp.cleanTitle] ?: 0) + 1
+                    if (pp.artistKey.isNotEmpty()) {
+                        monthArtistSet[month].add(pp.artistKey)
+                        artistMonthsMap.getOrPut(pp.artistKey) { HashSet() }.add(month)
+                    }
+                }
+            } else if (entry.lastAt > 0L) {
+                cal.timeInMillis = entry.lastAt
+                if (cal.get(Calendar.YEAR) == year) {
+                    hasDetailedTimestamps = true
+                    val ts = entry.lastAt
+                    val hour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
+                    val month = cal.get(Calendar.MONTH).coerceIn(0, 11)
+                    val doy = cal.get(Calendar.DAY_OF_YEAR)
+                    hours[hour] = hours[hour] + 1
+                    val dp = dayPartOf(hour)
+                    dayPartMap[dp] = (dayPartMap[dp] ?: 0) + 1
+                    val prevDay = dayCounts[doy]
+                    dayCounts[doy] = (prevDay?.first ?: 0) + 1 to (prevDay?.second ?: ts)
+                    dayOfYears.add(doy)
+                    monthPlays[month]++
+                    monthArtists[month][pp.artist] = (monthArtists[month][pp.artist] ?: 0) + 1
+                    pp.genre?.let { g -> monthGenres[month][g] = (monthGenres[month][g] ?: 0) + 1 }
+                    monthSongs[month][pp.cleanTitle] = (monthSongs[month][pp.cleanTitle] ?: 0) + 1
+                    if (pp.artistKey.isNotEmpty()) {
+                        monthArtistSet[month].add(pp.artistKey)
+                        artistMonthsMap.getOrPut(pp.artistKey) { HashSet() }.add(month)
+                    }
+                }
+            }
         }
 
         val monthlyStats = (0..11).map { m ->
-            val list = monthBuckets[m]
-            val topA = list.groupingBy { it.artist }.eachCount().maxByOrNull { it.value }?.key
-            val topG = list.mapNotNull { it.genre }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-            val topS = list.groupingBy { it.songTitle }.eachCount().maxByOrNull { it.value }?.key
-            val mins = if (list.isEmpty()) 0 else (list.size * 3.3f).toInt()
+            val pCount = monthPlays[m]
+            val topA = monthArtists[m].maxByOrNull { it.value }?.key
+            val topG = monthGenres[m].maxByOrNull { it.value }?.key
+            val topS = monthSongs[m].maxByOrNull { it.value }?.key
+            val mins = if (pCount == 0) 0 else (pCount * 3.3f).toInt()
             MonthlyReplayStat(
                 monthIndex = m,
                 label = MonthShortLabels[m],
-                plays = list.size,
+                plays = pCount,
                 minutes = mins,
                 topArtist = topA,
                 topGenre = topG,
@@ -484,39 +552,28 @@ object ReplayStats {
         val peakDay = dayCounts.values.maxByOrNull { it.first }
         val activeDays = dayCounts.size
         val longestStreak = computeLongestStreak(dayOfYears)
-        val maxArtistsInMonth = (0..11).maxOfOrNull { m ->
-            monthBuckets[m].map { it.artist.lowercase(Locale.ROOT) }.distinct().size
-        } ?: 0
+        val maxArtistsInMonth = (0..11).maxOfOrNull { m -> monthArtistSet[m].size } ?: 0
         val peakDayPart = dayPartMap.entries.maxByOrNull { it.value }?.takeIf { it.value > 0 }?.key
 
-        val firstEntry = plays
-            .filter { (if (it.firstAt > 0L) it.firstAt else it.lastAt) > 0L }
-            .minByOrNull { if (it.firstAt > 0L) it.firstAt else it.lastAt }
-        val firstSong = firstEntry?.let {
+        val firstSong = firstParsed?.let {
             ReplayRank(
-                name = cleanSongTitle(it.track.title, it.track.channelTitle),
-                subtitle = primaryArtistName(it.track.title, it.track.channelTitle),
-                count = it.count,
-                track = it.track,
-                listeningSeconds = it.totalListeningSec
+                name = it.cleanTitle,
+                subtitle = it.artist,
+                count = it.play.count,
+                track = it.play.track,
+                listeningSeconds = it.play.totalListeningSec
             )
         }
 
         val returningArtists = allArtists.filter { rank ->
             val key = rank.name.lowercase(Locale.ROOT)
-            val monthsCount = (0..11).count { m -> monthBuckets[m].any { it.artist.lowercase(Locale.ROOT) == key } }
-            key in priorYearArtists || monthsCount >= 2
+            key in priorYearArtists || (artistMonthsMap[key]?.size ?: 0) >= 2
         }.take(6)
 
-        val newlyDiscoveredArtists = allArtists.filter { rank ->
-            val key = rank.name.lowercase(Locale.ROOT)
-            key !in priorYearArtists
-        }.sortedByDescending { rank ->
-            val earliest = plays
-                .filter { primaryArtistName(it.track.title, it.track.channelTitle).lowercase(Locale.ROOT) == rank.name.lowercase(Locale.ROOT) }
-                .minOfOrNull { if (it.firstAt > 0L) it.firstAt else it.lastAt } ?: 0L
-            earliest
-        }.take(6)
+        val newlyDiscoveredArtists = allArtists
+            .filter { rank -> rank.name.lowercase(Locale.ROOT) !in priorYearArtists }
+            .sortedByDescending { rank -> earliestTsByArtist[rank.name.lowercase(Locale.ROOT)] ?: 0L }
+            .take(6)
 
         val evolution = if (activeMonths.size >= 2) {
             val early = activeMonths.first()

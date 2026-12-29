@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v9.3.0
+  # VIBEATS · v9.4.0
 
   **Reproductor y plataforma musical nativa para Android con diseño *Liquid Glass*, motor de audio *EXTREME MODE*, fundido cruzado real de doble pista, letras sincronizadas con traducción inteligente y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v9.3.0%20(build%20930)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v9.4.0%20(build%20940)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,7 +21,7 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v9.3.0)
+## Características destacadas (v9.4.0)
 
 ### Audio de alto impacto y transiciones
 - **EXTREME MODE (procesamiento DSP real):** sistema de potencia sonora con activación independiente, medidor visual de potencia, control de intensidad y límites de seguridad combinando `LoudnessEnhancer`, `Equalizer`, `BassBoost`, foco de audio nativo y `DynamicsCompressorNode` en WebAudio.
@@ -67,10 +67,10 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK:** `lanzamientos/VIBEATS-v9.3.0.apk`
-- **Versión:** `9.3.0` (`versionCode = 930`)
+- **Archivo APK:** `lanzamientos/VIBEATS-v9.4.0.apk`
+- **Versión:** `9.4.0` (`versionCode = 940`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
-- **Verificación SHA-256:** `lanzamientos/VIBEATS-v9.3.0.apk.sha256`
+- **Verificación SHA-256:** `lanzamientos/VIBEATS-v9.4.0.apk.sha256`
 
 ### Compilar desde código fuente
 ```sh

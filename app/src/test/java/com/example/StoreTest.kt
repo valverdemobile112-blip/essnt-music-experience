@@ -462,6 +462,31 @@ class StoreTest {
     }
 
     @Test
+    fun replayStats_largeHistorySummarizesQuicklyWithoutNestedSlowdown() {
+        val now = 1766918400000L
+        val year = com.example.data.ReplayStats.yearAt(now)
+        val entries = (1..500).map { i ->
+            val timestamps = (0 until 20).map { k -> now - (k * 86_400_000L) - (i * 1000L) }
+            com.example.data.ReplayPlay(
+                track = com.example.data.YouTubeTrack("v$i", "Artista ${i % 120} - Canción $i (Official Audio)", "Artista ${i % 120} - Topic", url = "https://youtu.be/v$i"),
+                count = (i % 15) + 1,
+                lastAt = now,
+                genreId = if (i % 2 == 0) "pop" else "urbano",
+                year = year,
+                firstAt = timestamps.last(),
+                playTimestamps = timestamps,
+                totalListeningSec = 240L
+            )
+        }
+        val t0 = System.nanoTime()
+        val summary = com.example.data.ReplayStats.summarize(entries, year)
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertEquals(10, summary.top10Songs.size)
+        assertEquals(10, summary.top10Artists.size)
+        assertTrue("Expected summarize to be fast (< 1500ms) but took ${elapsedMs}ms", elapsedMs < 1500L)
+    }
+
+    @Test
     fun volumeLevels_support8ExtremeTiers() {
         val levels = listOf("indigencia", "aburrido", "bajo", "medio", "alto", "agresivo", "rompe_oido", "destroza_timpanos")
         levels.forEach { level ->

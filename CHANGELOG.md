@@ -1,5 +1,12 @@
 # Changelog — VIBEATS
 
+## [9.4.0] — 2026-12-29 (versionCode 940)
+### Corrección crítica de rendimiento (ANR / congelamiento en VIBEMINT)
+- **Apertura instantánea y fluida de VIBEMINT 2.0:**
+  - Eliminado el bloqueo del hilo principal que congelaba la app al abrir VIBEMINT con historiales grandes: el cálculo de `ReplaySummary` y la agrupación de álbumes verificados ahora se ejecutan de forma asíncrona en `Dispatchers.Default`.
+  - Reducida la complejidad de `ReplayStats.summarize()` mediante expresiones regulares precompiladas, reutilización de `Calendar`, análisis en una sola pasada y búsquedas `O(1)` de descubrimientos y artistas recurrentes.
+  - Aisladas las animaciones de progreso (`ReplayStoryProgressBars`) y orbes de fondo (`ReplayAnimatedOrbs`) dentro de `DrawScope` para evitar recomposiciones de pantalla completa a 60–120 FPS, y agrupadas las consultas de metadatos sin reiniciarse con el contador de reproducción.
+
 ## [9.3.0] — 2026-12-29 (versionCode 930)
 ### Novedades, optimizaciones y correcciones críticas
 - **Motor de fundido cruzado (Crossfade) 0–12 s dentro y fuera de la app:**

@@ -69,8 +69,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -99,6 +99,7 @@ import com.example.data.MusicMetadataApi
 import com.example.data.ReplayPlay
 import com.example.data.ReplayRank
 import com.example.data.ReplayStats
+import com.example.data.ReplaySummary
 import com.example.data.VibeMintCalendar
 import com.example.data.YouTubeTrack
 import com.example.ui.components.EssntLogo
@@ -106,11 +107,13 @@ import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.VibeMintCardType
 import com.example.ui.components.VibeMintShareCard
 import com.example.ui.theme.OnArt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private data class ReplayThemeColors(
@@ -176,96 +179,142 @@ fun ReplayScreen(
     }
     val countdown = remember(nowMs) { VibeMintCalendar.currentState(nowMs) }
     val year = countdown.year
-    val summary = remember(state.replayPlays, year) { ReplayStats.summarize(state.replayPlays, year) }
+    val replayPlays = state.replayPlays
+    // Compute heavy analytics off the Main Thread so opening VibeMint is instantaneous
+    val summary by produceState(
+        initialValue = remember(year) { ReplayStats.summarize(emptyList(), year) },
+        replayPlays,
+        year
+    ) {
+        value = withContext(Dispatchers.Default) {
+            ReplayStats.summarize(replayPlays, year)
+        }
+    }
     var scene by remember { mutableIntStateOf(0) }
     var isHolding by remember { mutableStateOf(false) }
     var sharingType by remember { mutableStateOf<VibeMintCardType?>(null) }
 
-    val titles = listOf(
-        "VibeMint $year",
-        "Tu año en números",
-        "Tu mes y horario",
-        "Tu personalidad",
-        "Trivia: ¿Tu artista #1?",
-        "Tu artista #1",
-        "Top 10 artistas",
-        "Tu himno #1",
-        "Top 10 canciones",
-        "Top 5 géneros",
-        "Top 10 álbumes reales",
-        "Obsesiones y evolución",
-        "Descubrimientos y récords",
-        "Compartir VibeMint 2.0"
-    )
+    val titles = remember(year) {
+        listOf(
+            "VibeMint $year",
+            "Tu año en números",
+            "Tu mes y horario",
+            "Tu personalidad",
+            "Trivia: ¿Tu artista #1?",
+            "Tu artista #1",
+            "Top 10 artistas",
+            "Tu himno #1",
+            "Top 10 canciones",
+            "Top 5 géneros",
+            "Top 10 álbumes reales",
+            "Obsesiones y evolución",
+            "Descubrimientos y récords",
+            "Compartir VibeMint 2.0"
+        )
+    }
     val sceneCount = titles.size
 
-    // Fetch real singer profile photos for Top 10 Artists
-    val artistAvatars = remember { mutableStateMapOf<String, String>() }
-    LaunchedEffect(summary.top10Artists) {
-        val names = summary.top10Artists.map { it.name }.distinct()
-        if (names.isEmpty()) return@LaunchedEffect
-        coroutineScope {
-            names.map { name ->
-                async {
-                    val avatar = runCatching {
-                        MusicMetadataApi.resolveArtistPortraitLight(name)
-                            ?: MusicMetadataApi.resolveArtistAvatar(name)
-                    }.getOrNull()
-                    if (!avatar.isNullOrBlank()) {
-                        artistAvatars[name.lowercase(Locale.ROOT)] = avatar
+    // Fetch real singer profile photos for Top 10 Artists cleanly after entry transition
+    var artistAvatars by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    val artistNamesKey = remember(summary.top10Artists) { summary.top10Artists.map { it.name } }
+    LaunchedEffect(artistNamesKey) {
+        val pending = artistNamesKey.distinct().filter { !artistAvatars.containsKey(it.lowercase(Locale.ROOT)) }
+        if (pending.isEmpty()) return@LaunchedEffect
+        delay(220L)
+        withContext(Dispatchers.IO) {
+            for (batch in pending.chunked(3)) {
+                val resolvedBatch = coroutineScope {
+                    batch.map { name ->
+                        async {
+                            val avatar = runCatching {
+                                MusicMetadataApi.resolveArtistPortraitLight(name)
+                                    ?: MusicMetadataApi.resolveArtistAvatar(name)
+                            }.getOrNull()
+                            if (!avatar.isNullOrBlank()) name.lowercase(Locale.ROOT) to avatar else null
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                if (resolvedBatch.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        artistAvatars = artistAvatars + resolvedBatch
                     }
                 }
-            }.awaitAll()
+            }
         }
     }
 
-    // Dynamically enrich verified real studio albums & covers (never inventing albums)
-    val resolvedAlbumsMap = remember { mutableStateMapOf<String, Pair<String, String?>>() }
-    LaunchedEffect(state.replayPlays, summary.top10Albums) {
-        val candidates = state.replayPlays
-            .filter { ReplayStats.entryYear(it) == year }
-            .sortedByDescending { it.count }
-            .take(24)
+    // Dynamically enrich verified real studio albums & covers without restarting on progress ticks
+    var resolvedAlbums by remember { mutableStateOf<Map<String, Pair<String, String?>>>(emptyMap()) }
+    val albumCandidateKey = summary.total to year
+    LaunchedEffect(albumCandidateKey) {
+        val candidates = withContext(Dispatchers.Default) {
+            replayPlays
+                .filter { ReplayStats.entryYear(it) == year }
+                .sortedByDescending { it.count }
+                .take(18)
+                .filter { !resolvedAlbums.containsKey(it.track.videoId) }
+        }
         if (candidates.isEmpty()) return@LaunchedEffect
-        coroutineScope {
-            candidates.map { play ->
-                async {
-                    if (resolvedAlbumsMap.containsKey(play.track.videoId)) return@async
-                    val info = runCatching {
-                        MusicMetadataApi.resolveAlbumInfo(play.track.title, play.track.channelTitle)
-                    }.getOrNull()
-                    if (info != null) {
-                        resolvedAlbumsMap[play.track.videoId] = info
+        delay(320L)
+        withContext(Dispatchers.IO) {
+            for (batch in candidates.chunked(3)) {
+                val resolvedBatch = coroutineScope {
+                    batch.map { play ->
+                        async {
+                            val info = runCatching {
+                                MusicMetadataApi.resolveAlbumInfo(play.track.title, play.track.channelTitle)
+                            }.getOrNull()
+                            if (info != null) play.track.videoId to info else null
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                if (resolvedBatch.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        resolvedAlbums = resolvedAlbums + resolvedBatch
                     }
                 }
-            }.awaitAll()
+            }
         }
     }
-    val effectiveAlbums = remember(summary.top10Albums, resolvedAlbumsMap.toMap(), state.replayPlays, year) {
-        val grouped = mutableMapOf<String, MutableList<Pair<ReplayPlay, String?>>>()
-        state.replayPlays
-            .filter { ReplayStats.entryYear(it) == year && it.count > 0 }
-            .forEach { play ->
-                val resolved = resolvedAlbumsMap[play.track.videoId]
-                val verifiedAlbum = play.albumName?.trim()?.takeIf { it.isNotEmpty() } ?: resolved?.first?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
-                grouped.getOrPut(verifiedAlbum.lowercase(Locale.ROOT)) { mutableListOf() }.add(play to resolved?.second)
-            }
-        val built = grouped.values.map { list ->
-            val lead = list.maxByOrNull { it.first.count }!!
-            val resolved = resolvedAlbumsMap[lead.first.track.videoId]
-            val name = lead.first.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: return@map null
-            val totalPlays = list.sumOf { it.first.count }
-            val totalSec = list.sumOf { it.first.totalListeningSec }
-            val cover = lead.second ?: lead.first.track.thumbnailUrl
-            ReplayRank(
-                name = name,
-                subtitle = ReplayStats.primaryArtistName(lead.first.track.title, lead.first.track.channelTitle),
-                count = totalPlays,
-                track = lead.first.track.copy(thumbnailUrl = cover),
-                listeningSeconds = totalSec
-            )
-        }.filterNotNull().sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name }).take(10)
-        if (built.isNotEmpty()) built else summary.top10Albums
+    val effectiveAlbums by produceState(
+        initialValue = summary.top10Albums,
+        summary.top10Albums,
+        resolvedAlbums,
+        replayPlays,
+        year
+    ) {
+        if (resolvedAlbums.isEmpty() && summary.top10Albums.isNotEmpty()) {
+            value = summary.top10Albums
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            val grouped = mutableMapOf<String, MutableList<Pair<ReplayPlay, String?>>>()
+            replayPlays
+                .filter { ReplayStats.entryYear(it) == year && it.count > 0 }
+                .forEach { play ->
+                    val resolved = resolvedAlbums[play.track.videoId]
+                    val verifiedAlbum = play.albumName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: resolved?.first?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: return@forEach
+                    grouped.getOrPut(verifiedAlbum.lowercase(Locale.ROOT)) { mutableListOf() }.add(play to resolved?.second)
+                }
+            val built = grouped.values.mapNotNull { list ->
+                val lead = list.maxByOrNull { it.first.count } ?: return@mapNotNull null
+                val resolved = resolvedAlbums[lead.first.track.videoId]
+                val name = lead.first.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: return@mapNotNull null
+                val totalPlays = list.sumOf { it.first.count }
+                val totalSec = list.sumOf { it.first.totalListeningSec }
+                val cover = lead.second ?: lead.first.track.thumbnailUrl
+                ReplayRank(
+                    name = name,
+                    subtitle = ReplayStats.primaryArtistName(lead.first.track.title, lead.first.track.channelTitle),
+                    count = totalPlays,
+                    track = lead.first.track.copy(thumbnailUrl = cover),
+                    listeningSeconds = totalSec
+                )
+            }.sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name }).take(10)
+            if (built.isNotEmpty()) built else summary.top10Albums
+        }
     }
 
     // Story auto-advance timer (pauses on hold or on final share hub)
@@ -298,14 +347,6 @@ fun ReplayScreen(
     val glowA by animateColorAsState(palette.glowA, tween(680), label = "replayGlowA")
     val glowB by animateColorAsState(palette.glowB, tween(680), label = "replayGlowB")
 
-    val bgMotion = rememberInfiniteTransition(label = "replayOrbs")
-    val orbit by bgMotion.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), AnimRepeatMode.Reverse),
-        label = "orbit"
-    )
-
     fun playTrack(rank: ReplayRank) {
         onPlayYouTube(listOf(rank.track), 0)
     }
@@ -314,7 +355,7 @@ fun ReplayScreen(
         if (sharingType != null) return
         sharingType = type
         scope.launch {
-            VibeMintShareCard.exportAndShare(context, type, year, summary, effectiveAlbums, artistAvatars.toMap())
+            VibeMintShareCard.exportAndShare(context, type, year, summary, effectiveAlbums, artistAvatars)
             sharingType = null
         }
     }
@@ -354,23 +395,8 @@ fun ReplayScreen(
             }
             .testTag("replay_stories_screen")
     ) {
-        // Animated atmospheric gradient orbs
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glowA.copy(alpha = 0.42f), Color.Transparent),
-                    center = Offset(size.width * (0.22f + orbit * 0.52f), size.height * (0.18f + orbit * 0.14f)),
-                    radius = size.width * 0.72f
-                )
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glowB.copy(alpha = 0.36f), Color.Transparent),
-                    center = Offset(size.width * (0.80f - orbit * 0.46f), size.height * (0.76f - orbit * 0.14f)),
-                    radius = size.width * 0.78f
-                )
-            )
-        }
+        // Isolated atmospheric gradient orbs (reads orbit only in DrawScope -> zero recompositions/frame)
+        ReplayAnimatedOrbs(glowA = glowA, glowB = glowB)
 
         Column(
             modifier = Modifier
@@ -379,32 +405,13 @@ fun ReplayScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
-            // Animated Story Progress Bars (14 chapters)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                titles.forEachIndexed { index, _ ->
-                    val fillFraction = when {
-                        index < scene -> 1f
-                        index == scene -> storyProgress.value
-                        else -> 0f
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(3.5.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.24f))
-                            .clickable { scene = index }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fillFraction.coerceIn(0f, 1f))
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
-                    }
-                }
-            }
+            // Isolated Animated Story Progress Bars (14 chapters -> zero screen-level recompositions/frame)
+            ReplayStoryProgressBars(
+                sceneCount = sceneCount,
+                currentScene = scene,
+                progressProvider = { storyProgress.value },
+                onSelectScene = { scene = it }
+            )
 
             // Story Header
             Row(
@@ -566,12 +573,13 @@ fun ReplayScreen(
                             } else {
                                 Text("Actividad durante $year", color = Color.White, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                                 MonthlyActivityChart(stats = summary.monthlyStats, glowA = glowA, glowB = glowB)
-                                summary.records?.peakMonthLabel?.let { pm ->
-                                    val stat = summary.monthlyStats.firstOrNull { it.plays == summary.records.peakMonthPlays }
+                                val monthRec = summary.records
+                                monthRec?.peakMonthLabel?.let { pm ->
+                                    val stat = summary.monthlyStats.firstOrNull { it.plays == monthRec.peakMonthPlays }
                                     InfoGlassCard(
                                         title = "Mes estrella · $pm",
                                         body = buildString {
-                                            append("${summary.records.peakMonthPlays} reproducciones registradas.")
+                                            append("${monthRec.peakMonthPlays} reproducciones registradas.")
                                             stat?.topArtist?.let { append("\nArtista del mes: $it") }
                                             stat?.topGenre?.let { append(" · Género: $it") }
                                         }
@@ -633,11 +641,13 @@ fun ReplayScreen(
                                 ChapterBadge(Icons.Rounded.Star, "TRIVIA VIBEMINT", glowA)
                                 EmptyReplayNotice("Escucha algunos artistas para desbloquear la trivia de tu año.")
                             } else {
-                                val decoys = listOf("Bad Bunny", "Quevedo", "Feid", "Karol G", "Rosalía", "Taylor Swift", "Drake", "Anuel AA")
-                                    .filter { !it.equals(correctArtist, ignoreCase = true) }
-                                    .shuffled()
-                                    .take(4)
-                                val options = remember(correctArtist) { (decoys + correctArtist).shuffled() }
+                                val options = remember(correctArtist) {
+                                    val decoys = listOf("Bad Bunny", "Quevedo", "Feid", "Karol G", "Rosalía", "Taylor Swift", "Drake", "Anuel AA")
+                                        .filter { !it.equals(correctArtist, ignoreCase = true) }
+                                        .shuffled()
+                                        .take(4)
+                                    (decoys + correctArtist).shuffled()
+                                }
                                 var selectedChoice by remember(correctArtist) { mutableStateOf<String?>(null) }
 
                                 ChapterBadge(Icons.Rounded.Star, "TRIVIA VIBEMINT", glowA)
@@ -1004,6 +1014,72 @@ fun ReplayScreen(
                 )
                 IconButton(onClick = { if (scene < sceneCount - 1) scene++ }, enabled = scene < sceneCount - 1) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Siguiente", tint = if (scene < sceneCount - 1) Color.White else Color.White.copy(alpha = 0.25f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplayAnimatedOrbs(glowA: Color, glowB: Color) {
+    val bgMotion = rememberInfiniteTransition(label = "replayOrbs")
+    val orbit by bgMotion.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), AnimRepeatMode.Reverse),
+        label = "orbit"
+    )
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        if (size.width <= 1f || size.height <= 1f) return@Canvas
+        val rA = (size.width * 0.72f).coerceAtLeast(1f)
+        val rB = (size.width * 0.78f).coerceAtLeast(1f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(glowA.copy(alpha = 0.42f), Color.Transparent),
+                center = Offset(size.width * (0.22f + orbit * 0.52f), size.height * (0.18f + orbit * 0.14f)),
+                radius = rA
+            )
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(glowB.copy(alpha = 0.36f), Color.Transparent),
+                center = Offset(size.width * (0.80f - orbit * 0.46f), size.height * (0.76f - orbit * 0.14f)),
+                radius = rB
+            )
+        )
+    }
+}
+
+@Composable
+private fun ReplayStoryProgressBars(
+    sceneCount: Int,
+    currentScene: Int,
+    progressProvider: () -> Float,
+    onSelectScene: (Int) -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        for (index in 0 until sceneCount) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(3.5.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.24f))
+                    .clickable { onSelectScene(index) }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val fillFraction = when {
+                        index < currentScene -> 1f
+                        index == currentScene -> progressProvider().coerceIn(0f, 1f)
+                        else -> 0f
+                    }
+                    if (fillFraction > 0f && size.width > 0f) {
+                        drawRoundRect(
+                            color = Color.White,
+                            size = Size(size.width * fillFraction, size.height),
+                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                        )
+                    }
                 }
             }
         }
