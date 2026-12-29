@@ -348,7 +348,7 @@ fun EssntApp(
                 val deckTrack = when {
                     isActiveDeck -> activeYt
                     isOutgoing -> outgoingYt
-                    isIdleCue -> preCuedYt ?: activeYt
+                    isIdleCue -> preCuedYt?.takeIf { it.videoId != activeYt?.videoId }
                     else -> null
                 }
                 if (deckTrack != null) {
@@ -390,11 +390,12 @@ fun EssntApp(
                         seekTargetSec = if (isActiveDeck) state.ytSeekTargetSec else 0,
                         externalReloadSignal = if (isActiveDeck) ytReloadSignal else 0,
                         interactive = showOverlayVideo,
-                        onPlayingSynced = { if (isActiveDeck) store.syncYouTubePlaying(it) },
-                        onProgress = { cur, dur -> if (isActiveDeck) store.updateYouTubeProgress(cur, dur) },
-                        onProgressFloat = { cur, dur -> if (isActiveDeck) store.updateYouTubeProgressFloat(cur, dur) },
+                        onPlayingSynced = { if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.syncYouTubePlaying(it) },
+                        onProgress = { cur, dur -> if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.updateYouTubeProgress(cur, dur) },
+                        onProgressFloat = { cur, dur -> if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.updateYouTubeProgressFloat(cur, dur) },
+                        onProgressFloatForVideo = { vid, cur, dur -> if (isActiveDeck) store.updateYouTubeProgressForVideo(vid, cur, dur) },
                         onPlaybackError = { errMsg ->
-                            if (isActiveDeck) {
+                            if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) {
                                 ytPlaybackError = errMsg
                                 if (errMsg != null) {
                                     triedYtIds = triedYtIds + deckTrack.videoId
@@ -413,7 +414,8 @@ fun EssntApp(
                                 }
                             }
                         },
-                        onEnded = { if (isActiveDeck) store.next(auto = true) },
+                        onEnded = { if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.onYouTubeTrackEnded(deckTrack.videoId) },
+                        onEndedForVideo = { vid -> if (isActiveDeck) store.onYouTubeTrackEnded(vid) },
                         onOpenExternal = {
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(deckTrack.url)))

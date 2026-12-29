@@ -92,6 +92,8 @@ object YouTubeDeckController {
         }
     }
 
+    fun hasDeck(deck: Int): Boolean = deck in 0..1 && decks[deck]?.get() != null
+
     fun currentVideoId(deck: Int): String? = if (deck in 0..1) deckVideoIds[deck] else null
 
     fun loadVideo(
@@ -240,10 +242,12 @@ fun PersistentYouTubePlayerCard(
     onPlayingSynced: (Boolean) -> Unit,
     onProgress: (Int, Int) -> Unit,
     onProgressFloat: (Float, Float) -> Unit = { c, d -> onProgress(c.toInt(), d.toInt()) },
+    onProgressFloatForVideo: (String, Float, Float) -> Unit = { _, c, d -> onProgressFloat(c, d) },
     onPlaybackError: (String?) -> Unit,
     searchingAlt: Boolean,
     onFindAlternate: () -> Unit,
     onEnded: () -> Unit,
+    onEndedForVideo: (String) -> Unit = { onEnded() },
     onOpenExternal: () -> Unit,
     cornerRadius: Dp = 22.dp,
     modifier: Modifier = Modifier
@@ -259,8 +263,10 @@ fun PersistentYouTubePlayerCard(
     val latestOnPlayingSynced by rememberUpdatedState(onPlayingSynced)
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnProgressFloat by rememberUpdatedState(onProgressFloat)
+    val latestOnProgressFloatForVideo by rememberUpdatedState(onProgressFloatForVideo)
     val latestOnPlaybackError by rememberUpdatedState(onPlaybackError)
     val latestOnEnded by rememberUpdatedState(onEnded)
+    val latestOnEndedForVideo by rememberUpdatedState(onEndedForVideo)
     val latestOnOpenExternal by rememberUpdatedState(onOpenExternal)
     val latestPlaying by rememberUpdatedState(playing)
     val latestVolume by rememberUpdatedState(volume)
@@ -458,6 +464,24 @@ fun PersistentYouTubePlayerCard(
                             }
 
                             @JavascriptInterface
+                            fun onTimeUpdateFloatFor(videoId: String, curSec: Double, durSec: Double) {
+                                mainHandler.post {
+                                    if (!latestIsOutgoing && !latestIsIdleCue) {
+                                        latestOnProgressFloatForVideo(videoId, curSec.toFloat(), durSec.toFloat())
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onEndedFor(videoId: String) {
+                                mainHandler.post {
+                                    if (!latestIsOutgoing && !latestIsIdleCue) {
+                                        latestOnEndedForVideo(videoId)
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
                             fun onPlayerError(code: Int) {
                                 mainHandler.post {
                                     if (latestIsOutgoing || latestIsIdleCue) return@post
@@ -486,23 +510,37 @@ fun PersistentYouTubePlayerCard(
             update = { webView ->
                 webViewRef = webView
                 webView.keepAliveInBackground = keepAliveInBackground
-                YouTubeDeckController.attach(deckIndex, webView, video.videoId)
-                val expectedTag = "${video.videoId}::$embedAttempt::$reloadNonce"
-                if (webView.tag != expectedTag) {
+                val prevTag = webView.tag as? String
+                val prevParts = prevTag?.split("::")
+                val prevEmbedKey = if (prevParts != null && prevParts.size >= 3) "${prevParts[1]}::${prevParts[2]}" else null
+                val newEmbedKey = "$embedAttempt::$reloadNonce"
+                val expectedTag = "${video.videoId}::$newEmbedKey"
+                val prevVideoId = YouTubeDeckController.currentVideoId(deckIndex)
+
+                if (prevTag != expectedTag) {
                     webView.tag = expectedTag
-                    val alreadyLoadedViaJs = YouTubeDeckController.currentVideoId(deckIndex) == video.videoId
-                    if (!alreadyLoadedViaJs) {
-                        val pct = if (isIdleCueDeck) 0 else (volume * 100f).toInt().coerceIn(0, 100)
-                        if (isIdleCueDeck) {
-                            webView.evaluateJavascript("window.essntCueVideo && window.essntCueVideo('${video.videoId.replace(Regex("[^A-Za-z0-9_-]"), "")}');", null)
-                        } else {
-                            webView.evaluateJavascript(
-                                "window.essntLoadVideo && window.essntLoadVideo('${video.videoId.replace(Regex("[^A-Za-z0-9_-]"), "")}', ${if (playing) "true" else "false"}, $pct, $playbackSpeed, $volumeBoostFactor, ${if (ultraAudioMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, $extremeIntensity);",
-                                null
-                            )
+                    val needsFullReload = prevEmbedKey != null && prevEmbedKey != newEmbedKey
+                    if (needsFullReload) {
+                        YouTubeDeckController.attach(deckIndex, webView, video.videoId)
+                        webView.loadDataWithBaseURL(YT_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
+                    } else {
+                        val alreadyLoadedViaJs = prevVideoId == video.videoId
+                        if (!alreadyLoadedViaJs) {
+                            val pct = if (isIdleCueDeck) 0 else (volume * 100f).toInt().coerceIn(0, 100)
+                            val safeId = video.videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+                            if (isIdleCueDeck) {
+                                webView.evaluateJavascript("window.essntCueVideo && window.essntCueVideo('$safeId');", null)
+                            } else {
+                                webView.evaluateJavascript(
+                                    "window.essntLoadVideo && window.essntLoadVideo('$safeId', ${if (playing) "true" else "false"}, $pct, $playbackSpeed, $volumeBoostFactor, ${if (ultraAudioMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, $extremeIntensity);",
+                                    null
+                                )
+                            }
                         }
                         YouTubeDeckController.attach(deckIndex, webView, video.videoId)
                     }
+                } else {
+                    YouTubeDeckController.attach(deckIndex, webView, video.videoId)
                 }
             },
             onRelease = { webView ->
@@ -636,6 +674,8 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
             <script>
               var ytPlayer = null;
               var ytReady = false;
+              var expectedVideoId = '$safeId';
+              var currentVideoStarted = false;
               var desiredPlaying = ${if (startMutedPaused) "false" else "true"};
               var desiredVolume = ${if (startMutedPaused) "0" else "100"};
               var desiredBoost = 2.0;
@@ -644,11 +684,53 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
               var desiredExtremeIntensity = 70;
               var desiredSpeed = 1.0;
               var endedFired = false;
+              var embedOriginParam = '&origin=$encodedOrigin&widget_referrer=$encodedOrigin';
 
-              function emitEndedOnce() {
+              function currentLoadedVideoId() {
+                try {
+                  if (ytPlayer && typeof ytPlayer.getVideoData === 'function') {
+                    var data = ytPlayer.getVideoData();
+                    if (data && data.video_id) return data.video_id;
+                  }
+                } catch (_) {}
+                return '';
+              }
+
+              function isMatchingVideo() {
+                var activeId = currentLoadedVideoId();
+                if (!activeId || !expectedVideoId) return true;
+                return activeId === expectedVideoId;
+              }
+
+              function emitEndedOnce(explicitVideoId) {
                 if (endedFired) return;
+                if (!currentVideoStarted) return;
+                var vid = explicitVideoId || expectedVideoId;
+                if (!isMatchingVideo()) return;
                 endedFired = true;
-                if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(0);
+                if (window.EssntYtBridge) {
+                  if (window.EssntYtBridge.onEndedFor) {
+                    window.EssntYtBridge.onEndedFor(vid);
+                  } else {
+                    window.EssntYtBridge.onStateChange(0);
+                  }
+                }
+              }
+
+              function emitProgress(cur, dur) {
+                if (!window.EssntYtBridge) return;
+                if (!isMatchingVideo()) return;
+                var activeId = currentLoadedVideoId() || expectedVideoId;
+                if (cur >= 0.4 && isMatchingVideo()) {
+                  currentVideoStarted = true;
+                }
+                if (window.EssntYtBridge.onTimeUpdateFloatFor) {
+                  window.EssntYtBridge.onTimeUpdateFloatFor(activeId, cur, dur);
+                } else if (window.EssntYtBridge.onTimeUpdateFloat) {
+                  window.EssntYtBridge.onTimeUpdateFloat(cur, dur);
+                } else {
+                  window.EssntYtBridge.onTimeUpdate(Math.floor(cur), Math.floor(dur));
+                }
               }
 
               function sendCmd(func, args) {
@@ -801,9 +883,13 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                       applyDesiredState();
                     },
                     onStateChange: function(e) {
-                      if (e.data === 1) endedFired = false;
+                      if (e.data === 1 && isMatchingVideo()) {
+                        currentVideoStarted = true;
+                        endedFired = false;
+                      }
                       if (e.data === 0) emitEndedOnce();
-                      else if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(e.data);
+                      else if (e.data === 2 && !currentVideoStarted) return;
+                      else if (isMatchingVideo() && window.EssntYtBridge) window.EssntYtBridge.onStateChange(e.data);
                     },
                     onError: function(e) {
                       if (window.EssntYtBridge) window.EssntYtBridge.onPlayerError(e.data || 150);
@@ -820,22 +906,24 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   if (msg.event === 'onError' && typeof msg.info === 'number') {
                     window.EssntYtBridge.onPlayerError(msg.info);
                   } else if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
-                    if (msg.info === 1) endedFired = false;
+                    if (msg.info === 1 && isMatchingVideo()) {
+                      currentVideoStarted = true;
+                      endedFired = false;
+                    }
                     if (msg.info === 0) emitEndedOnce();
-                    else if (!ytReady) window.EssntYtBridge.onStateChange(msg.info);
+                    else if (!ytReady && isMatchingVideo()) window.EssntYtBridge.onStateChange(msg.info);
                   } else if (msg.event === 'infoDelivery' && msg.info) {
                     if (typeof msg.info.playerState === 'number') {
-                      if (msg.info.playerState === 1) endedFired = false;
+                      if (msg.info.playerState === 1 && isMatchingVideo()) {
+                        currentVideoStarted = true;
+                        endedFired = false;
+                      }
                       if (msg.info.playerState === 0) emitEndedOnce();
-                      else if (!ytReady) window.EssntYtBridge.onStateChange(msg.info.playerState);
+                      else if (!ytReady && isMatchingVideo() && (msg.info.playerState !== 2 || currentVideoStarted)) window.EssntYtBridge.onStateChange(msg.info.playerState);
                     }
                     if (typeof msg.info.currentTime === 'number' && typeof msg.info.duration === 'number' && msg.info.duration > 0) {
-                      if (window.EssntYtBridge.onTimeUpdateFloat) {
-                        window.EssntYtBridge.onTimeUpdateFloat(msg.info.currentTime, msg.info.duration);
-                      } else {
-                        window.EssntYtBridge.onTimeUpdate(Math.floor(msg.info.currentTime), Math.floor(msg.info.duration));
-                      }
-                      if (msg.info.duration > 3 && msg.info.currentTime >= msg.info.duration - 0.35) {
+                      emitProgress(msg.info.currentTime, msg.info.duration);
+                      if (currentVideoStarted && msg.info.duration > 3 && msg.info.currentTime >= msg.info.duration - 0.30) {
                         emitEndedOnce();
                       }
                     }
@@ -856,6 +944,8 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
               };
 
               window.essntCueVideo = function(videoId) {
+                expectedVideoId = videoId;
+                currentVideoStarted = false;
                 desiredPlaying = false;
                 desiredVolume = 0;
                 endedFired = false;
@@ -870,13 +960,16 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                 try {
                   var frame = document.getElementById('yt-frame');
                   if (frame) {
+                    ytReady = false;
                     var base = frame.src.split('/embed/')[0];
-                    frame.src = base + '/embed/' + videoId + '?enablejsapi=1&autoplay=0&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1';
+                    frame.src = base + '/embed/' + videoId + '?enablejsapi=1&autoplay=0&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1' + embedOriginParam;
                   }
                 } catch (_) {}
               };
 
               window.essntLoadVideo = function(videoId, shouldPlay, volPct, speed, boost, ultraMode, extremeMode, extremeIntensity) {
+                expectedVideoId = videoId;
+                currentVideoStarted = false;
                 desiredPlaying = shouldPlay;
                 desiredVolume = volPct;
                 desiredSpeed = speed;
@@ -888,22 +981,28 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                 try {
                   if (ytPlayer && ytReady && typeof ytPlayer.loadVideoById === 'function') {
                     var curData = typeof ytPlayer.getVideoData === 'function' ? ytPlayer.getVideoData() : null;
-                    if (curData && curData.video_id === videoId) {
+                    var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
+                    // Reuse only when the exact requested video is cued/paused/buffering/playing (never ended 0 or unstarted -1)
+                    if (curData && curData.video_id === videoId && (st === 1 || st === 2 || st === 3 || st === 5)) {
+                      if (st === 5 && typeof ytPlayer.seekTo === 'function') ytPlayer.seekTo(0, true);
                       applyDesiredState();
                       return;
                     }
                     ytPlayer.setVolume(desiredVolume);
                     if (desiredVolume > 0) ytPlayer.unMute(); else ytPlayer.mute();
                     ytPlayer.loadVideoById({ videoId: videoId, startSeconds: 0 });
-                    setTimeout(applyDesiredState, 60);
+                    setTimeout(applyDesiredState, 80);
                     return;
                   }
                 } catch (_) {}
                 try {
                   var frame = document.getElementById('yt-frame');
                   if (frame) {
+                    ytReady = false;
                     var base = frame.src.split('/embed/')[0];
-                    frame.src = base + '/embed/' + videoId + '?enablejsapi=1&autoplay=' + (shouldPlay ? '1' : '0') + '&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1';
+                    frame.src = base + '/embed/' + videoId + '?enablejsapi=1&autoplay=' + (shouldPlay ? '1' : '0') + '&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1' + embedOriginParam;
+                    setTimeout(pingListening, 350);
+                    setTimeout(applyDesiredState, 650);
                   }
                 } catch (_) {}
               };
@@ -936,9 +1035,11 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     else if (volPct <= 0 && typeof ytPlayer.mute === 'function') ytPlayer.mute();
                   } else {
                     sendCmd('setVolume', [volPct]);
+                    sendCmd(volPct > 0 ? 'unMute' : 'mute', []);
                   }
                 } catch (_) {
                   sendCmd('setVolume', [volPct]);
+                  sendCmd(volPct > 0 ? 'unMute' : 'mute', []);
                 }
                 applyBoostBestEffort(desiredBoost, desiredUltra, desiredExtreme, desiredExtremeIntensity);
               };
@@ -960,7 +1061,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   else sendCmd('seekTo', [sec, true]);
                   if (window.EssntYtBridge && ytPlayer && typeof ytPlayer.getDuration === 'function') {
                     var d = ytPlayer.getDuration() || 0;
-                    if (d > 0) window.EssntYtBridge.onTimeUpdateFloat(sec, d);
+                    if (d > 0) emitProgress(sec, d);
                   }
                 } catch (_) {
                   sendCmd('seekTo', [sec, true]);
@@ -991,17 +1092,14 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     emitEndedOnce();
                     return;
                   }
+                  if (!isMatchingVideo()) return;
                   if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
                     var c = ytPlayer.getCurrentTime() || 0;
                     var d = ytPlayer.getDuration() || 0;
                     if (d > 0) {
                       lastInfoDeliveryAt = now;
-                      if (window.EssntYtBridge.onTimeUpdateFloat) {
-                        window.EssntYtBridge.onTimeUpdateFloat(c, d);
-                      } else {
-                        window.EssntYtBridge.onTimeUpdate(Math.floor(c), Math.floor(d));
-                      }
-                      if (d > 3 && c >= d - 0.55 && (st === 1 || st === 2 || st === 0)) {
+                      emitProgress(c, d);
+                      if (currentVideoStarted && d > 3 && c >= d - 0.30 && (st === 1 || st === 2)) {
                         emitEndedOnce();
                       }
                     }

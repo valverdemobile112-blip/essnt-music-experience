@@ -262,6 +262,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var ytFadeInJob: Job? = null
     private var ytFadeOutJob: Job? = null
     private var unifiedCrossfadeJob: Job? = null
+    private var preCueJob: Job? = null
     private var artistProfileJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
     private var outgoingPlayer: MediaPlayer? = null
@@ -275,6 +276,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var lastPreCuedVideoId: String? = null
     private var lastAutoEndedVideoId: String? = null
     private var lastAutoAdvanceAtMs: Long = 0L
+    @Volatile
+    private var ytTrackStartedAtMs: Long = 0L
+    @Volatile
+    private var ytActiveVideoHasStarted: Boolean = false
     @Volatile
     private var lastYtProgressAtMs: Long = 0L
     @Volatile
@@ -508,11 +513,22 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     continue
                 }
                 if (s.activeYouTubeTrack != null) {
+                    val activeYtId = s.activeYouTubeTrack.videoId
                     val dur = s.ytDurationSec
                     val crossfadeSec = s.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
                     val canTriggerCrossfade = crossfadeSec > 0 && dur > crossfadeSec + 5f && s.repeat != RepeatMode.ONE
-                    
-                    // Increment position smoothly and continuously in both foreground and background
+                    val elapsedSinceStartMs = System.currentTimeMillis() - ytTrackStartedAtMs
+                    val canAutoSkipNow = ytActiveVideoHasStarted &&
+                        elapsedSinceStartMs >= 2500L &&
+                        lastAutoEndedVideoId != activeYtId &&
+                        (System.currentTimeMillis() - lastAutoAdvanceAtMs >= 2200L)
+
+                    // Only advance ticker once the active video has actually started playing
+                    // (prevents unbuffered songs from counting forward and auto-skipping early).
+                    if (!ytActiveVideoHasStarted) {
+                        continue
+                    }
+
                     val stepSec = (deltaMs / 1000f) * s.playbackSpeed.coerceIn(0.5f, 2f)
                     val nextFloat = if (dur > 0f) (s.ytPositionSec + stepSec).coerceAtMost(dur) else s.ytPositionSec + stepSec
                     _state.update {
@@ -524,16 +540,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     }
 
                     // Autonomously advance to next song when duration is reached or inside crossfade window
-                    if (dur > 3f && s.playing) {
+                    if (dur > 3f && s.playing && canAutoSkipNow) {
                         val rem = dur - nextFloat
                         if (canTriggerCrossfade && rem in 0.05f..crossfadeSec.toFloat() &&
-                            ytCrossfadeTriggeredVideoId != s.activeYouTubeTrack.videoId &&
+                            ytCrossfadeTriggeredVideoId != activeYtId &&
                             canAdvanceYouTubeQueue(s)
                         ) {
-                            ytCrossfadeTriggeredVideoId = s.activeYouTubeTrack.videoId
-                            next(auto = true)
-                        } else if (rem <= 0.35f) {
-                            next(auto = true)
+                            ytCrossfadeTriggeredVideoId = activeYtId
+                            next(auto = true, fromVideoId = activeYtId)
+                        } else if (rem <= 0.35f && ytCrossfadeTriggeredVideoId != activeYtId) {
+                            next(auto = true, fromVideoId = activeYtId)
                         }
                     }
                     continue
@@ -568,7 +584,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     continue
                 }
 
-                if (durMs > 0L && clampedMs >= durMs) {
+                if (durMs > 0L && clampedMs >= durMs && crossfadeTriggeredForTrackId != track.id) {
+                    crossfadeTriggeredForTrackId = track.id
                     next(auto = true)
                 } else {
                     _state.update {
@@ -1032,16 +1049,31 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val before = _state.value
         val crossfadeSec = before.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
         val previousActive = before.activeYouTubeTrack
+        val alternateDeck = 1 - before.activeYtDeck
+        // Only perform dual-deck crossfade when the alternate WebView deck is already attached & warm;
+        // otherwise load straight into the active deck so the next song ALWAYS loads reliably!
         val shouldCrossfadeDecks = crossfadeFromCurrent &&
             crossfadeSec > 0 &&
             before.playing &&
             previousActive != null &&
-            previousActive.videoId != target.videoId
+            previousActive.videoId != target.videoId &&
+            YouTubeDeckController.hasDeck(alternateDeck)
 
         val recordHistory = !before.getSettingBool("privacidad", "privada") &&
             before.getSettingBool("reproduccion", "guardarHistorial")
-        val nextDeck = if (shouldCrossfadeDecks) 1 - before.activeYtDeck else before.activeYtDeck
+        val nextDeck = if (shouldCrossfadeDecks) alternateDeck else before.activeYtDeck
         val nextUpcoming = peekNextYouTubeTrack(distinct, startIndex, before)
+        preCueJob?.cancel()
+        ytTrackStartedAtMs = System.currentTimeMillis()
+        ytActiveVideoHasStarted = false
+        // Preserve lastAutoEndedVideoId during automatic transitions so stale end events can't double-skip!
+        if (!crossfadeFromCurrent) {
+            lastAutoEndedVideoId = null
+            lastAutoAdvanceAtMs = 0L
+        }
+        ytCrossfadeTriggeredVideoId = null
+        lastYtProgressAtMs = 0L
+
         _state.update { s ->
             val updatedHist = if (!recordHistory) {
                 s.ytHistory
@@ -1076,9 +1108,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 source = source
             )
         }
-        lastAutoEndedVideoId = null
-        ytCrossfadeTriggeredVideoId = null
-        lastYtProgressAtMs = 0L
 
         // Directly command the WebView deck on main Looper so background skips never wait for Compose!
         val initVolPct = ((before.volume * (if (shouldCrossfadeDecks) 0.04f else 1f)) * 100f).toInt().coerceIn(0, 100)
@@ -1104,12 +1133,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             unifiedCrossfadeJob?.cancel()
             ytFadeOutJob?.cancel()
             ytFadeInJob?.cancel()
-            if (nextUpcoming != null) {
-                lastPreCuedVideoId = nextUpcoming.videoId
+            if (nextUpcoming != null && nextUpcoming.videoId != target.videoId) {
                 val idleDeck = 1 - nextDeck
-                viewModelScope.launch {
-                    delay(1200L)
-                    if (_state.value.outgoingYouTubeTrack == null && _state.value.activeYtDeck == nextDeck) {
+                preCueJob = viewModelScope.launch {
+                    delay(2000L)
+                    val cur = _state.value
+                    if (cur.outgoingYouTubeTrack == null &&
+                        cur.activeYtDeck == nextDeck &&
+                        cur.activeYouTubeTrack?.videoId == target.videoId &&
+                        YouTubeDeckController.hasDeck(idleDeck)
+                    ) {
+                        lastPreCuedVideoId = nextUpcoming.videoId
                         YouTubeDeckController.cueVideo(idleDeck, nextUpcoming.videoId)
                     }
                 }
@@ -1172,20 +1206,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             return
         }
         unifiedCrossfadeJob = viewModelScope.launch {
-            // Brief wait until incoming deck starts producing audio so the fade never runs over silence
+            // Wait up to 3.2s until the incoming deck genuinely starts playing so we never fade into silence
             var waitedMs = 0L
-            while (waitedMs < 1100L) {
+            while (waitedMs < 3200L) {
                 val cur = _state.value
-                if (!cur.playing || cur.ytPositionSec > 0.04f) break
-                delay(55L)
-                waitedMs += 55L
+                if (!cur.playing || ytActiveVideoHasStarted || cur.ytPositionSec > 0.25f) break
+                delay(65L)
+                waitedMs += 65L
             }
             val steps = (crossfadeSec * 16).coerceIn(18, 96)
             val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(30L, 95L)
             for (step in 1..steps) {
                 delay(stepDelay)
                 val s = _state.value
-                if (!s.playing || s.activeYouTubeTrack == null) break
+                if (!s.playing || s.activeYouTubeTrack == null || s.activeYtDeck != incomingDeck) break
                 val t = (step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
                 val outGain = cos(t * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
                 val inGain = sin(t * (PI / 2.0)).toFloat().coerceIn(0.04f, 1f)
@@ -1208,9 +1242,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 }
             }
             val done = _state.value
+            if (done.activeYtDeck != incomingDeck) return@launch
             YouTubeDeckController.setVolume(outgoingDeck, 0, computeYtBoostFactor(), done.isUltraAudioActive, done.isExtremeModeActive, done.extremeIntensity)
             YouTubeDeckController.setPlaying(outgoingDeck, false)
             YouTubeDeckController.setVolume(incomingDeck, (done.volume * 100f).toInt().coerceIn(0, 100), computeYtBoostFactor(), done.isUltraAudioActive, done.isExtremeModeActive, done.extremeIntensity)
+            if (done.playing) {
+                YouTubeDeckController.setPlaying(incomingDeck, true)
+            }
             val nextCue = peekNextYouTubeTrack(done.ytQueue, done.ytQueueIndex, done)
             _state.update {
                 it.copy(
@@ -1220,7 +1258,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     preCuedYouTubeTrack = nextCue
                 )
             }
-            if (nextCue != null && nextCue.videoId != lastPreCuedVideoId) {
+            if (nextCue != null && nextCue.videoId != done.activeYouTubeTrack?.videoId && nextCue.videoId != lastPreCuedVideoId) {
                 lastPreCuedVideoId = nextCue.videoId
                 YouTubeDeckController.cueVideo(outgoingDeck, nextCue.videoId)
             }
@@ -1241,15 +1279,34 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncYouTubePlaying(isPlaying: Boolean) {
+        val nowMs = System.currentTimeMillis()
+        if (isPlaying && _state.value.activeYouTubeTrack != null) {
+            ytActiveVideoHasStarted = true
+            lastYtProgressAtMs = nowMs
+        } else if (!isPlaying && _state.value.activeYouTubeTrack != null && !ytActiveVideoHasStarted && (nowMs - ytTrackStartedAtMs < 2500L)) {
+            // Ignore transient pause emitted by YouTube while transitioning/buffering the next track
+            return
+        }
         if (_state.value.activeYouTubeTrack != null && _state.value.playing != isPlaying) {
-            if (isPlaying) lastYtProgressAtMs = System.currentTimeMillis()
             _state.update { it.copy(playing = isPlaying) }
             syncPlaybackService()
         }
     }
 
+    fun onYouTubeTrackEnded(videoId: String) {
+        val activeId = _state.value.activeYouTubeTrack?.videoId ?: return
+        if (videoId.isNotBlank() && videoId != activeId) return
+        next(auto = true, fromVideoId = activeId)
+    }
+
     fun updateYouTubeProgress(currentSec: Int, durationSec: Int) {
         updateYouTubeProgressFloat(currentSec.toFloat(), durationSec.toFloat())
+    }
+
+    fun updateYouTubeProgressForVideo(videoId: String, currentSec: Float, durationSec: Float) {
+        val activeId = _state.value.activeYouTubeTrack?.videoId ?: return
+        if (videoId.isNotBlank() && videoId != activeId) return
+        updateYouTubeProgressFloat(currentSec, durationSec)
     }
 
     fun updateYouTubeProgressFloat(currentSec: Float, durationSec: Float) {
@@ -1257,7 +1314,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val activeYt = before.activeYouTubeTrack ?: return
         val nowMs = System.currentTimeMillis()
         lastYtProgressAtMs = nowMs
-        val justSought = nowMs - lastYtSeekAtMs < 700L
+        val justSought = nowMs - lastYtSeekAtMs < 800L
         val rawCur = currentSec.coerceAtLeast(0f)
         val cleanCur = if (justSought && kotlin.math.abs(rawCur - before.ytSeekTargetSec.toFloat()) > 2.5f) {
             before.ytSeekTargetSec.toFloat()
@@ -1265,14 +1322,26 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             rawCur
         }
         val cleanDur = durationSec.coerceAtLeast(0f)
+        // Reject stale end-of-previous-song progress ticks during the first 2.5s of a new track!
+        if (!ytActiveVideoHasStarted && cleanDur > 3f && (cleanDur - cleanCur) < 2.0f && (nowMs - ytTrackStartedAtMs < 2500L)) {
+            return
+        }
+        if (cleanCur >= 0.4f && cleanDur > 0f && (!justSought || cleanCur < cleanDur - 1.5f)) {
+            ytActiveVideoHasStarted = true
+        }
         val cleanCurInt = cleanCur.toInt()
         val cleanDurInt = cleanDur.toInt()
         val durationJustArrived = before.ytDuration == 0 && cleanDurInt > 0
 
         val crossfadeSec = before.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
         val remaining = cleanDur - cleanCur
-        val canCrossfade = !justSought &&
+        val canAutoSkipNow = !justSought &&
             before.playing &&
+            ytActiveVideoHasStarted &&
+            (nowMs - ytTrackStartedAtMs >= 2500L) &&
+            lastAutoEndedVideoId != activeYt.videoId &&
+            (nowMs - lastAutoAdvanceAtMs >= 2200L)
+        val canCrossfade = canAutoSkipNow &&
             crossfadeSec > 0 &&
             cleanDur > crossfadeSec + 6f &&
             remaining in 0.05f..crossfadeSec.toFloat() &&
@@ -1305,18 +1374,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         // Trigger overlapping dual-deck crossfade BEFORE the track finishes
         if (canCrossfade && ytCrossfadeTriggeredVideoId != activeYt.videoId) {
             ytCrossfadeTriggeredVideoId = activeYt.videoId
-            next(auto = true)
+            next(auto = true, fromVideoId = activeYt.videoId)
             return
         }
 
         // End-of-track auto-advance watchdog when crossfade is off or track couldn't crossfade earlier
-        if (!justSought &&
-            before.playing &&
+        if (canAutoSkipNow &&
             cleanDur > 3f &&
-            remaining <= 0.38f &&
+            remaining <= 0.30f &&
             ytCrossfadeTriggeredVideoId != activeYt.videoId
         ) {
-            next(auto = true)
+            next(auto = true, fromVideoId = activeYt.videoId)
         }
     }
 
@@ -1342,8 +1410,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun playTracks(ids: List<String>, startIndex: Int = 0, source: String = "Música local") {
         val trackId = ids.getOrNull(startIndex) ?: return
         val track = Catalog.getTrack(trackId, _state.value.localTracks) ?: return
+        unifiedCrossfadeJob?.cancel()
+        preCueJob?.cancel()
         ytFadeOutJob?.cancel()
         ytFadeInJob?.cancel()
+        ytActiveVideoHasStarted = false
         _state.update {
             it.copy(
                 queue = ids,
@@ -1356,6 +1427,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 activeYouTubeTrack = null,
                 outgoingYouTubeTrack = null,
                 outgoingYtVolumeFactor = 0f,
+                preCuedYouTubeTrack = null,
                 activeYtForTrackId = null,
                 activeYtLoading = false,
                 activeYtError = null,
@@ -1385,6 +1457,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (s.activeYouTubeTrack != null) {
             val nextPlay = !s.playing
             if (!nextPlay) {
+                unifiedCrossfadeJob?.cancel()
                 ytFadeOutJob?.cancel()
                 YouTubeDeckController.setPlaying(s.outgoingYtDeck, false)
             }
@@ -1417,6 +1490,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val maxYt = if (s.ytDuration > 0) s.ytDuration else maxOf(seconds, 600)
             val clampedYt = seconds.coerceIn(0, maxYt)
             lastAutoEndedVideoId = null
+            ytCrossfadeTriggeredVideoId = null
             lastYtSeekAtMs = System.currentTimeMillis()
             YouTubeDeckController.seekTo(s.activeYtDeck, clampedYt)
             _state.update {
@@ -1521,18 +1595,22 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         persistLater()
     }
 
-    fun next(auto: Boolean = false) {
+    fun next(auto: Boolean = false, fromVideoId: String? = null) {
         val s = _state.value
         if (auto) {
             val now = System.currentTimeMillis()
             if (s.isPureYouTubeSession) {
-                val activeId = s.activeYouTubeTrack?.videoId
-                if (activeId != null && lastAutoEndedVideoId == activeId && now - lastAutoAdvanceAtMs < 1500L) {
-                    return
-                }
+                val activeId = s.activeYouTubeTrack?.videoId ?: return
+                if (fromVideoId != null && fromVideoId != activeId) return
+                if (now - ytTrackStartedAtMs < 2500L) return
+                if (lastAutoEndedVideoId == activeId) return
+                if (now - lastAutoAdvanceAtMs < 2200L) return
                 lastAutoEndedVideoId = activeId
                 lastAutoAdvanceAtMs = now
             }
+        } else if (s.isPureYouTubeSession) {
+            lastAutoEndedVideoId = null
+            lastAutoAdvanceAtMs = 0L
         }
         if (s.isPureYouTubeSession) {
             val activeId = s.activeYouTubeTrack?.videoId
