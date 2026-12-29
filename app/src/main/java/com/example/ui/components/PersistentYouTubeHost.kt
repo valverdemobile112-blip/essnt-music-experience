@@ -74,14 +74,29 @@ private const val YT_EMBED_BASE_URL = "https://com.aistudio.essntmusic.xqkwmr/"
  * or the screen is off, guaranteeing instant track skips, play/pause, seek, and crossfade volume ramps.
  */
 object YouTubeDeckController {
+    data class DesiredDeckState(
+        val videoId: String = "",
+        val shouldPlay: Boolean = false,
+        val isCueOnly: Boolean = false,
+        val volPct: Int = 100,
+        val speed: Float = 1f,
+        val boost: Float = 2f,
+        val ultraMode: Boolean = true,
+        val extremeMode: Boolean = false,
+        val extremeIntensity: Int = 70
+    )
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val decks = arrayOfNulls<java.lang.ref.WeakReference<WebView>>(2)
     private val deckVideoIds = arrayOfNulls<String>(2)
+    private val desiredStates = arrayOf<DesiredDeckState?>(null, null)
 
     fun attach(deck: Int, webView: WebView, videoId: String?) {
         if (deck !in 0..1) return
         decks[deck] = java.lang.ref.WeakReference(webView)
-        deckVideoIds[deck] = videoId
+        if (!videoId.isNullOrBlank()) {
+            deckVideoIds[deck] = videoId
+        }
     }
 
     fun detach(deck: Int, webView: WebView) {
@@ -89,12 +104,15 @@ object YouTubeDeckController {
         if (decks[deck]?.get() === webView) {
             decks[deck] = null
             deckVideoIds[deck] = null
+            desiredStates[deck] = null
         }
     }
 
     fun hasDeck(deck: Int): Boolean = deck in 0..1 && decks[deck]?.get() != null
 
     fun currentVideoId(deck: Int): String? = if (deck in 0..1) deckVideoIds[deck] else null
+
+    fun desiredState(deck: Int): DesiredDeckState? = if (deck in 0..1) desiredStates[deck] else null
 
     fun loadVideo(
         deck: Int,
@@ -111,6 +129,17 @@ object YouTubeDeckController {
         val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
         if (safeId.isBlank()) return
         deckVideoIds[deck] = safeId
+        desiredStates[deck] = DesiredDeckState(
+            videoId = safeId,
+            shouldPlay = shouldPlay,
+            isCueOnly = false,
+            volPct = volPct.coerceIn(0, 100),
+            speed = speed,
+            boost = boost,
+            ultraMode = ultraMode,
+            extremeMode = extremeMode,
+            extremeIntensity = extremeIntensity.coerceIn(0, 100)
+        )
         runJs(
             deck,
             "window.essntLoadVideo && window.essntLoadVideo('$safeId', ${if (shouldPlay) "true" else "false"}, ${volPct.coerceIn(0, 100)}, $speed, $boost, ${if (ultraMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, ${extremeIntensity.coerceIn(0, 100)});"
@@ -122,8 +151,14 @@ object YouTubeDeckController {
         if (deck !in 0..1) return
         val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
         if (safeId.isBlank()) return
-        if (deckVideoIds[deck] == safeId) return
+        if (deckVideoIds[deck] == safeId && desiredStates[deck]?.isCueOnly == true) return
         deckVideoIds[deck] = safeId
+        desiredStates[deck] = DesiredDeckState(
+            videoId = safeId,
+            shouldPlay = false,
+            isCueOnly = true,
+            volPct = 0
+        )
         runJs(
             deck,
             "window.essntCueVideo && window.essntCueVideo('$safeId');"
@@ -131,6 +166,9 @@ object YouTubeDeckController {
     }
 
     fun setPlaying(deck: Int, shouldPlay: Boolean) {
+        if (deck in 0..1) {
+            desiredStates[deck] = desiredStates[deck]?.copy(shouldPlay = shouldPlay, isCueOnly = false)
+        }
         runJs(deck, "window.essntSetPlaying && window.essntSetPlaying(${if (shouldPlay) "true" else "false"});")
     }
 
@@ -142,6 +180,15 @@ object YouTubeDeckController {
         extremeMode: Boolean = false,
         extremeIntensity: Int = 70
     ) {
+        if (deck in 0..1) {
+            desiredStates[deck] = desiredStates[deck]?.copy(
+                volPct = volPct.coerceIn(0, 100),
+                boost = boost,
+                ultraMode = ultraMode,
+                extremeMode = extremeMode,
+                extremeIntensity = extremeIntensity.coerceIn(0, 100)
+            )
+        }
         runJs(
             deck,
             "window.essntSetVolume && window.essntSetVolume(${volPct.coerceIn(0, 100)}, $boost, ${if (ultraMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, ${extremeIntensity.coerceIn(0, 100)});"
@@ -149,6 +196,9 @@ object YouTubeDeckController {
     }
 
     fun setSpeed(deck: Int, speed: Float) {
+        if (deck in 0..1) {
+            desiredStates[deck] = desiredStates[deck]?.copy(speed = speed)
+        }
         runJs(deck, "window.essntSetSpeed && window.essntSetSpeed($speed);")
     }
 
@@ -420,12 +470,34 @@ fun PersistentYouTubePlayerCard(
                                     if (!latestIsOutgoing && !latestIsIdleCue) {
                                         latestOnPlaybackError(null)
                                     }
-                                    val shouldPlayNow = latestPlaying && !latestIsIdleCue
-                                    val pct = if (latestIsIdleCue) 0 else (latestVolume * 100f).toInt().coerceIn(0, 100)
-                                    evaluateJavascript(
-                                        "window.essntInitState(${if (shouldPlayNow) "true" else "false"}, $pct, $latestSpeed, $latestBoost, ${if (latestUltra) "true" else "false"}, ${if (latestExtreme) "true" else "false"}, $latestExtremeIntensity);",
-                                        null
-                                    )
+                                    val desired = YouTubeDeckController.desiredState(deckIndex)
+                                    val targetId = desired?.videoId?.takeIf { it.isNotBlank() }
+                                    val shouldPlayNow = if (desired != null) {
+                                        desired.shouldPlay && !desired.isCueOnly
+                                    } else {
+                                        latestPlaying && !latestIsIdleCue
+                                    }
+                                    val pct = if (desired != null) {
+                                        if (desired.isCueOnly) 0 else desired.volPct
+                                    } else if (latestIsIdleCue) 0 else (latestVolume * 100f).toInt().coerceIn(0, 100)
+                                    val spd = desired?.speed ?: latestSpeed
+                                    val bst = desired?.boost ?: latestBoost
+                                    val ult = desired?.ultraMode ?: latestUltra
+                                    val ext = desired?.extremeMode ?: latestExtreme
+                                    val extInt = desired?.extremeIntensity ?: latestExtremeIntensity
+                                    if (targetId != null && !desired!!.isCueOnly) {
+                                        evaluateJavascript(
+                                            "window.essntLoadVideo('$targetId', ${if (shouldPlayNow) "true" else "false"}, $pct, $spd, $bst, ${if (ult) "true" else "false"}, ${if (ext) "true" else "false"}, $extInt);",
+                                            null
+                                        )
+                                    } else if (targetId != null && desired!!.isCueOnly) {
+                                        evaluateJavascript("window.essntCueVideo('$targetId');", null)
+                                    } else {
+                                        evaluateJavascript(
+                                            "window.essntInitState(${if (shouldPlayNow) "true" else "false"}, $pct, $spd, $bst, ${if (ult) "true" else "false"}, ${if (ext) "true" else "false"}, $extInt);",
+                                            null
+                                        )
+                                    }
                                 }
                             }
 
@@ -851,13 +923,6 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   }
                   if (ytPlayer && typeof ytPlayer.setPlaybackRate === 'function') ytPlayer.setPlaybackRate(desiredSpeed);
                   else sendCmd('setPlaybackRate', [desiredSpeed]);
-                  if (desiredUltra) {
-                    if (ytPlayer && typeof ytPlayer.setPlaybackQuality === 'function') {
-                      ytPlayer.setPlaybackQuality('hd1080');
-                    } else {
-                      sendCmd('setPlaybackQuality', ['hd1080']);
-                    }
-                  }
                   applyBoostBestEffort(desiredBoost, desiredUltra, desiredExtreme, desiredExtremeIntensity);
                   if (desiredPlaying) {
                     if (ytPlayer && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
@@ -868,6 +933,8 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   }
                 } catch (_) {}
               }
+
+              var playWatchdogAt = 0;
 
               var tag = document.createElement('script');
               tag.src = "https://www.youtube.com/iframe_api";
@@ -880,6 +947,14 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                       ytReady = true;
                       endedFired = false;
                       if (window.EssntYtBridge) window.EssntYtBridge.onReady();
+                      var loadedId = currentLoadedVideoId();
+                      if (expectedVideoId && loadedId && loadedId !== expectedVideoId) {
+                        if (desiredPlaying && typeof ytPlayer.loadVideoById === 'function') {
+                          ytPlayer.loadVideoById({ videoId: expectedVideoId, startSeconds: 0 });
+                        } else if (!desiredPlaying && typeof ytPlayer.cueVideoById === 'function') {
+                          ytPlayer.cueVideoById({ videoId: expectedVideoId, startSeconds: 0 });
+                        }
+                      }
                       applyDesiredState();
                     },
                     onStateChange: function(e) {
@@ -957,14 +1032,6 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     return;
                   }
                 } catch (_) {}
-                try {
-                  var frame = document.getElementById('yt-frame');
-                  if (frame) {
-                    ytReady = false;
-                    var base = frame.src.split('/embed/')[0];
-                    frame.src = base + '/embed/' + videoId + '?enablejsapi=1&autoplay=0&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1' + embedOriginParam;
-                  }
-                } catch (_) {}
               };
 
               window.essntLoadVideo = function(videoId, shouldPlay, volPct, speed, boost, ultraMode, extremeMode, extremeIntensity) {
@@ -978,33 +1045,26 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                 if (typeof extremeMode === 'boolean') desiredExtreme = extremeMode;
                 if (typeof extremeIntensity === 'number') desiredExtremeIntensity = extremeIntensity;
                 endedFired = false;
+                playWatchdogAt = Date.now();
                 try {
                   if (ytPlayer && ytReady && typeof ytPlayer.loadVideoById === 'function') {
                     var curData = typeof ytPlayer.getVideoData === 'function' ? ytPlayer.getVideoData() : null;
                     var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
-                    // Reuse only when the exact requested video is cued/paused/buffering/playing (never ended 0 or unstarted -1)
+                    // Reuse only when the exact requested video is playing/paused/buffering or cued cleanly
                     if (curData && curData.video_id === videoId && (st === 1 || st === 2 || st === 3 || st === 5)) {
-                      if (st === 5 && typeof ytPlayer.seekTo === 'function') ytPlayer.seekTo(0, true);
                       applyDesiredState();
+                      setTimeout(applyDesiredState, 180);
                       return;
                     }
                     ytPlayer.setVolume(desiredVolume);
                     if (desiredVolume > 0) ytPlayer.unMute(); else ytPlayer.mute();
                     ytPlayer.loadVideoById({ videoId: videoId, startSeconds: 0 });
-                    setTimeout(applyDesiredState, 80);
+                    setTimeout(applyDesiredState, 120);
+                    setTimeout(applyDesiredState, 420);
                     return;
                   }
                 } catch (_) {}
-                try {
-                  var frame = document.getElementById('yt-frame');
-                  if (frame) {
-                    ytReady = false;
-                    var base = frame.src.split('/embed/')[0];
-                    frame.src = base + '/embed/' + videoId + '?enablejsapi=1&autoplay=' + (shouldPlay ? '1' : '0') + '&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1' + embedOriginParam;
-                    setTimeout(pingListening, 350);
-                    setTimeout(applyDesiredState, 650);
-                  }
-                } catch (_) {}
+                // If YT.Player isn't ready yet, onReady will immediately apply desiredPlaying & expectedVideoId.
               };
 
               window.essntSetPlaying = function(shouldPlay) {
@@ -1093,6 +1153,9 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     return;
                   }
                   if (!isMatchingVideo()) return;
+                  if (desiredPlaying && ytReady && st !== 1 && st !== 3 && (now - playWatchdogAt > 900) && (listenTick % 6 === 0)) {
+                    applyDesiredState();
+                  }
                   if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
                     var c = ytPlayer.getCurrentTime() || 0;
                     var d = ytPlayer.getDuration() || 0;

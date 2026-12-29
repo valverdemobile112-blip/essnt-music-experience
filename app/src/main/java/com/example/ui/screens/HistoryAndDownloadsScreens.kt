@@ -38,19 +38,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import android.content.Intent
 import com.example.data.Catalog
+import com.example.data.DownloadedPlaylist
 import com.example.data.EssntUiState
 import com.example.data.YouTubeApi
 import com.example.data.YouTubeTrack
+import com.example.data.formatStorageBytes
 import com.example.ui.components.EmptyState
 import com.example.ui.components.GlassIconButton
+import com.example.ui.components.MosaicCover
+import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.TrackRow
 import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun HistoryScreen(
@@ -159,36 +184,250 @@ fun HistoryScreen(
 
 @Composable
 fun DownloadsScreen(
+    state: EssntUiState,
     bottomPadding: Dp,
     onBack: () -> Unit,
-    onOpenDownloadSettings: () -> Unit
+    onPlayDownloaded: (DownloadedPlaylist, Boolean) -> Unit,
+    onOpenDownloadedPlaylist: (DownloadedPlaylist) -> Unit,
+    onDeleteDownload: (String) -> Unit,
+    onOpenDownloadSettings: () -> Unit,
+    onOpenStorageSettings: () -> Unit
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
-    Column(
+    val downloads = state.downloadedPlaylists
+
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = bottomPadding),
         modifier = Modifier
             .fillMaxSize()
             .background(visuals.background)
-            .statusBarsPadding()
-            .padding(bottom = bottomPadding)
+            .testTag("downloads_screen")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
-            Spacer(modifier = Modifier.width(12.dp))
-            Text("Descargas", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Descargas", style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
+                    Text(
+                        text = if (downloads.isEmpty()) "0 playlists offline" else "${downloads.size} listas · ${formatStorageBytes(state.storageStats.downloadsBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = visuals.mutedForeground
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.weight(1f))
-        EmptyState(
-            icon = Icons.Rounded.Download,
-            title = "Sin descargas todavía",
-            body = "Escuchar sin conexión se activará al conectar un catálogo con licencia. Tus preferencias de descarga ya se guardan.",
-            actionLabel = "Ajustes de descargas",
-            onAction = onOpenDownloadSettings
-        )
-        Spacer(modifier = Modifier.weight(1f))
+
+        // Storage usage & Settings card
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(visuals.surface)
+                    .border(0.7.dp, visuals.border, RoundedCornerShape(22.dp))
+                    .padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(visuals.accent.copy(alpha = 0.14f))
+                    ) {
+                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = visuals.accent)
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Espacio ocupado en Descargas",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = visuals.foreground
+                        )
+                        Text(
+                            text = "${formatStorageBytes(state.storageStats.downloadsBytes)} en almacenamiento interno · ${formatStorageBytes(state.storageStats.totalBytes)} totales en la app",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(visuals.surfaceElevated)
+                            .clickable(onClick = onOpenDownloadSettings)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Ajustes", style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(visuals.surfaceElevated)
+                            .clickable(onClick = onOpenStorageSettings)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Almacenamiento", style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
+                    }
+                }
+            }
+        }
+
+        if (downloads.isEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(24.dp))
+                EmptyState(
+                    icon = Icons.Rounded.Download,
+                    title = "Sin playlists descargadas",
+                    body = "Abre el menú de tres puntos (⋮) de cualquier playlist para descargarla aquí. Su peso real se sumará automáticamente al almacenamiento de VIBEATS.",
+                    actionLabel = "Ajustes de descargas",
+                    onAction = onOpenDownloadSettings
+                )
+            }
+        } else {
+            item {
+                SectionTitle(title = "Playlists guardadas (${downloads.size})")
+            }
+            itemsIndexed(downloads, key = { _, dl -> "dl-${dl.id}" }) { _, entry ->
+                DownloadedPlaylistRow(
+                    entry = entry,
+                    state = state,
+                    onPlay = { onPlayDownloaded(entry, false) },
+                    onShuffle = { onPlayDownloaded(entry, true) },
+                    onOpen = { onOpenDownloadedPlaylist(entry) },
+                    onDelete = { onDeleteDownload(entry.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadedPlaylistRow(
+    entry: DownloadedPlaylist,
+    state: EssntUiState,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val visuals = LocalEssntVisuals.current
+    val coverPath = entry.coverArtPaths.values.firstOrNull()
+    val localFileBitmap by produceState<android.graphics.Bitmap?>(initialValue = null, coverPath) {
+        value = if (!coverPath.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(coverPath)
+                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                }.getOrNull()
+            }
+        } else null
+    }
+    val localTracks = entry.localTrackIds.mapNotNull { Catalog.getTrack(it, state.localTracks) }
+    val totalTracks = entry.localTrackIds.size + entry.ytTracks.size
+    val detailParts = buildList {
+        add("$totalTracks pistas")
+        if (entry.localAudioPaths.isNotEmpty()) add("${entry.localAudioPaths.size} audios offline")
+        if (entry.cachedLyricsCount > 0) add("${entry.cachedLyricsCount} letras")
+    }.joinToString(" · ")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(visuals.surface)
+            .border(0.7.dp, visuals.border, RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpen)
+            .padding(14.dp)
+            .testTag("downloaded_playlist_card_${entry.id}")
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            when {
+                localFileBitmap != null -> Image(
+                    bitmap = localFileBitmap!!.asImageBitmap(),
+                    contentDescription = entry.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(60.dp).clip(RoundedCornerShape(14.dp))
+                )
+                localTracks.isNotEmpty() -> MosaicCover(tracks = localTracks, size = 60.dp, radius = 14.dp)
+                entry.ytTracks.isNotEmpty() -> RemoteCoverImage(
+                    url = entry.ytTracks.first().thumbnailUrl,
+                    highResVideoId = entry.ytTracks.first().videoId,
+                    size = 60.dp,
+                    radius = 14.dp,
+                    contentDescription = entry.title
+                )
+                else -> MosaicCover(tracks = emptyList(), size = 60.dp, radius = 14.dp)
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = visuals.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = detailParts,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = visuals.mutedForeground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(visuals.accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = formatStorageBytes(entry.sizeBytes),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+                        color = visuals.accent
+                    )
+                }
+            }
+            IconButton(
+                onClick = onPlay,
+                modifier = Modifier.testTag("download_play_${entry.id}")
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir descarga", tint = visuals.foreground)
+            }
+            IconButton(
+                onClick = onShuffle,
+                modifier = Modifier.testTag("download_shuffle_${entry.id}")
+            ) {
+                Icon(Icons.Rounded.Shuffle, contentDescription = "Reproducir en aleatorio", tint = visuals.mutedForeground)
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("download_delete_${entry.id}")
+            ) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar descarga", tint = visuals.mutedForeground)
+            }
+        }
     }
 }
 

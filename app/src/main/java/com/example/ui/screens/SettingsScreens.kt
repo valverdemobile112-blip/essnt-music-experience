@@ -52,6 +52,7 @@ import com.example.BuildConfig
 import com.example.data.EssntUiState
 import com.example.data.SettingItem
 import com.example.data.SettingsSchema
+import com.example.data.formatStorageBytes
 import com.example.ui.components.EssntLogo
 import com.example.ui.components.GlassIconButton
 import com.example.ui.theme.LocalEssntVisuals
@@ -419,13 +420,20 @@ fun SettingsSectionScreen(
                                     }
                                 }
                                 is SettingItem.Info -> {
+                                    val infoValue = when (item.key) {
+                                        "plan" -> if (state.currentAccount != null) "Activa (${state.currentAccount?.name})" else item.value
+                                        "cacheLetras" -> "${state.lyricsMap.size} letras · ${formatStorageBytes(state.storageStats.cacheBytes)}"
+                                        "descargasEspacio" -> "${state.downloadedPlaylists.size} listas · ${formatStorageBytes(state.storageStats.downloadsBytes)}"
+                                        "datosApp" -> formatStorageBytes(state.storageStats.appDataBytes)
+                                        else -> item.value
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp)
                                     ) {
                                         Text(item.label, style = MaterialTheme.typography.bodyLarge, color = visuals.foreground, modifier = Modifier.weight(1f))
                                         Text(
-                                            text = if (item.key == "plan" && state.currentAccount != null) "Activa (${state.currentAccount?.name})" else item.value,
+                                            text = infoValue,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = visuals.mutedForeground
                                         )

@@ -180,6 +180,54 @@ data class DashboardApiConnection(
 )
 
 @Serializable
+data class DownloadedPlaylist(
+    val id: String,
+    val title: String,
+    val owner: String,
+    val description: String = "",
+    val isYouTubePlaylist: Boolean = false,
+    val downloadedAtMs: Long = System.currentTimeMillis(),
+    val localTrackIds: List<String> = emptyList(),
+    val localAudioPaths: Map<String, String> = emptyMap(),
+    val ytTracks: List<YouTubeTrack> = emptyList(),
+    val coverArtPaths: Map<String, String> = emptyMap(),
+    val cachedLyricsCount: Int = 0,
+    val sizeBytes: Long = 0L
+) {
+    val totalTrackCount: Int get() = localTrackIds.size + ytTracks.size
+    val offlineAudioCount: Int get() = localAudioPaths.size
+}
+
+data class AppStorageStats(
+    val downloadsBytes: Long = 0L,
+    val cacheBytes: Long = 0L,
+    val appDataBytes: Long = 0L,
+    val totalBytes: Long = 0L
+)
+
+fun formatStorageBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    if (safe == 0L) return "0 MB"
+    val kb = safe / 1024.0
+    val mb = safe / (1024.0 * 1024.0)
+    val gb = safe / (1024.0 * 1024.0 * 1024.0)
+    return when {
+        gb >= 1.0 -> String.format(java.util.Locale.US, "%.2f GB", gb)
+        mb >= 0.1 -> String.format(java.util.Locale.US, "%.1f MB", mb)
+        kb >= 1.0 -> String.format(java.util.Locale.US, "%.0f KB", kb)
+        else -> "$safe B"
+    }
+}
+
+sealed interface PlaylistMenuTarget {
+    data class Local(val playlistId: String) : PlaylistMenuTarget
+    data class YouTube(
+        val playlist: YouTubePlaylist,
+        val tracks: List<YouTubeTrack>
+    ) : PlaylistMenuTarget
+}
+
+@Serializable
 data class PersistedState(
     val onboardingCompleted: Boolean = false,
     val firstName: String = "",
@@ -201,6 +249,7 @@ data class PersistedState(
     val followed: List<String> = emptyList(),
     val followedArtists: List<String> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
+    val downloadedPlaylists: List<DownloadedPlaylist> = emptyList(),
     val history: List<HistoryEntry> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val stationHistory: List<String> = emptyList(),

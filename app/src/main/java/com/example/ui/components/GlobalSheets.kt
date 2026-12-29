@@ -40,16 +40,21 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -86,11 +91,13 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.PlaylistMenuTarget
 import com.example.data.Track
 import com.example.data.UpdaterApi
 import com.example.data.YouTubeApi
 import com.example.data.YouTubePlaylist
 import com.example.data.YouTubeTrack
+import com.example.data.formatStorageBytes
 import com.example.ui.theme.LocalEssntVisuals
 
 @Composable
@@ -147,6 +154,18 @@ fun GlobalSheetsHost(
     onDisconnectYouTube: () -> Unit,
     onCloseYouTubePlaylistPicker: () -> Unit,
     onAddVideoToYouTubePlaylist: (YouTubePlaylist, YouTubeTrack) -> Unit,
+    onClosePlaylistMenu: () -> Unit = {},
+    onDownloadLocalPlaylist: (String) -> Unit = {},
+    onDownloadYouTubePlaylist: (YouTubePlaylist, List<YouTubeTrack>) -> Unit = { _, _ -> },
+    onRemoveDownloadedPlaylist: (String) -> Unit = {},
+    onPlayLocalPlaylist: (String, Boolean) -> Unit = { _, _ -> },
+    onPlayYouTubePlaylistQueue: (List<YouTubeTrack>, Int, String) -> Unit = { _, _, _ -> },
+    onPlayPlaylistNext: (PlaylistMenuTarget) -> Unit = {},
+    onAddPlaylistToQueue: (PlaylistMenuTarget) -> Unit = {},
+    onEditPlaylist: (String) -> Unit = {},
+    onOpenExploreToAdd: () -> Unit = {},
+    onSavePlaylistCopy: (PlaylistMenuTarget) -> Unit = {},
+    onDeletePlaylist: (String) -> Unit = {},
     onToast: (String) -> Unit,
     bubbleTintOverride: Color? = null
 ) {
@@ -424,6 +443,233 @@ fun GlobalSheetsHost(
                 ) {
                     sleepStepYt = (sleepStepYt + 1) % sleepSteps.size
                     onSetSleep(sleepSteps[sleepStepYt])
+                }
+            }
+        }
+    }
+
+    // Playlist rich 3-dot Options Menu (Local, Editorial & YouTube playlists)
+    val menuPlaylistTarget = state.menuPlaylistTarget
+    if (menuPlaylistTarget != null) {
+        val localPl = (menuPlaylistTarget as? PlaylistMenuTarget.Local)?.let { target ->
+            state.playlists.firstOrNull { it.id == target.playlistId }
+                ?: Catalog.editorial.firstOrNull { it.id == target.playlistId }
+        }
+        val ytTarget = menuPlaylistTarget as? PlaylistMenuTarget.YouTube
+        if (localPl != null || ytTarget != null) {
+            val plIdForDownload = localPl?.id ?: "yt_${ytTarget!!.playlist.id}"
+            val plTitle = localPl?.title ?: ytTarget!!.playlist.title
+            val plOwner = localPl?.owner ?: "YouTube"
+            val plTracksLocal = localPl?.trackIds?.mapNotNull { Catalog.getTrack(it, state.localTracks) }.orEmpty()
+            val plYtTracks = localPl?.ytTracks ?: ytTarget?.tracks.orEmpty()
+            val totalCount = plTracksLocal.size + plYtTracks.size
+            val isMine = localPl != null && !localPl.editorial
+            val isDownloading = plIdForDownload in state.downloadingPlaylistIds ||
+                (ytTarget != null && ytTarget.playlist.id in state.downloadingPlaylistIds)
+            val downloadedEntry = state.downloadedPlaylists.firstOrNull {
+                it.id == plIdForDownload || (ytTarget != null && it.id == "yt_${ytTarget.playlist.id}")
+            }
+            var confirmDeletePl by remember(plIdForDownload) { mutableStateOf(false) }
+
+            GlassBubbleDialog(
+                onDismissRequest = onClosePlaylistMenu,
+                tintOverride = bubbleTintOverride
+            ) {
+                val sheetVisuals = LocalEssntVisuals.current
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp, bottom = 14.dp)
+                        .testTag("playlist_options_sheet")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    ) {
+                        val ytHeroThumb = plYtTracks.firstOrNull()?.thumbnailUrl ?: ytTarget?.playlist?.thumbnailUrl
+                        val ytHeroVid = plYtTracks.firstOrNull()?.videoId
+                        when {
+                            plTracksLocal.isNotEmpty() -> MosaicCover(tracks = plTracksLocal, size = 54.dp, radius = 12.dp)
+                            !ytHeroThumb.isNullOrBlank() || ytHeroVid != null -> RemoteCoverImage(
+                                url = ytHeroThumb,
+                                highResVideoId = ytHeroVid,
+                                size = 54.dp,
+                                radius = 12.dp,
+                                contentDescription = plTitle
+                            )
+                            else -> MosaicCover(tracks = emptyList(), size = 54.dp, radius = 12.dp)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = plTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = sheetVisuals.foreground,
+                                maxLines = 2
+                            )
+                            val countLabel = if (totalCount > 0) "$totalCount canciones" else "Playlist"
+                            val dlSuffix = downloadedEntry?.let { " · Descargada (${formatStorageBytes(it.sizeBytes)})" }.orEmpty()
+                            Text(
+                                text = "$plOwner · $countLabel$dlSuffix",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (downloadedEntry != null) sheetVisuals.accent else sheetVisuals.mutedForeground
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        QuickActionTile(
+                            icon = Icons.Rounded.PlayArrow,
+                            label = "Reproducir",
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            onClosePlaylistMenu()
+                            if (localPl != null) {
+                                onPlayLocalPlaylist(localPl.id, false)
+                            } else if (ytTarget != null) {
+                                if (ytTarget.tracks.isNotEmpty()) {
+                                    onPlayYouTubePlaylistQueue(ytTarget.tracks, 0, ytTarget.playlist.title)
+                                } else {
+                                    onToast("Abre la playlist primero para cargar sus pistas")
+                                }
+                            }
+                        }
+                        QuickActionTile(
+                            icon = Icons.Rounded.Shuffle,
+                            label = "Aleatorio",
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            onClosePlaylistMenu()
+                            if (localPl != null) {
+                                onPlayLocalPlaylist(localPl.id, true)
+                            } else if (ytTarget != null) {
+                                if (ytTarget.tracks.isNotEmpty()) {
+                                    onPlayYouTubePlaylistQueue(ytTarget.tracks.shuffled(), 0, ytTarget.playlist.title)
+                                } else {
+                                    onToast("Abre la playlist primero para mezclar sus pistas")
+                                }
+                            }
+                        }
+                        QuickActionTile(
+                            icon = Icons.Rounded.Share,
+                            label = "Compartir",
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            val shareText = if (ytTarget != null) {
+                                "Escucha la playlist \"$plTitle\" en VIBEATS (https://www.youtube.com/playlist?list=${ytTarget.playlist.id})"
+                            } else {
+                                "Escucha la playlist \"$plTitle\" en VIBEATS ($totalCount pistas)"
+                            }
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            runCatching { context.startActivity(Intent.createChooser(send, "Compartir playlist")) }
+                            onClosePlaylistMenu()
+                        }
+                    }
+
+                    HorizontalDivider(color = sheetVisuals.border, modifier = Modifier.padding(horizontal = 20.dp))
+
+                    if (isDownloading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = sheetVisuals.accent
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Descargando playlist…", style = MaterialTheme.typography.bodyLarge, color = sheetVisuals.foreground)
+                                Text("Guardando portadas, letras y archivos en Descargas", style = MaterialTheme.typography.bodySmall, color = sheetVisuals.mutedForeground)
+                            }
+                        }
+                    } else if (downloadedEntry != null) {
+                        SheetMenuItem(
+                            icon = Icons.Rounded.DownloadDone,
+                            label = "Eliminar de Descargas",
+                            detail = "Ocupa ${formatStorageBytes(downloadedEntry.sizeBytes)} en el almacenamiento de la app"
+                        ) {
+                            onRemoveDownloadedPlaylist(plIdForDownload)
+                            onClosePlaylistMenu()
+                        }
+                    } else {
+                        SheetMenuItem(
+                            icon = Icons.Rounded.Download,
+                            label = "Descargar playlist",
+                            detail = "Guarda en Descargas y suma al almacenamiento de VIBEATS"
+                        ) {
+                            if (localPl != null) {
+                                onDownloadLocalPlaylist(localPl.id)
+                            } else if (ytTarget != null) {
+                                onDownloadYouTubePlaylist(ytTarget.playlist, ytTarget.tracks)
+                            }
+                            onClosePlaylistMenu()
+                        }
+                    }
+
+                    SheetMenuItem(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        label = "Reproducir a continuación"
+                    ) {
+                        onPlayPlaylistNext(menuPlaylistTarget)
+                        onClosePlaylistMenu()
+                    }
+                    SheetMenuItem(
+                        icon = Icons.Rounded.Add,
+                        label = "Añadir a la cola"
+                    ) {
+                        onAddPlaylistToQueue(menuPlaylistTarget)
+                        onClosePlaylistMenu()
+                    }
+
+                    HorizontalDivider(color = sheetVisuals.border, modifier = Modifier.padding(horizontal = 20.dp))
+
+                    if (isMine && localPl != null) {
+                        SheetMenuItem(
+                            icon = Icons.Rounded.Edit,
+                            label = "Editar nombre y detalles"
+                        ) {
+                            onClosePlaylistMenu()
+                            onEditPlaylist(localPl.id)
+                        }
+                        SheetMenuItem(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "Añadir canciones"
+                        ) {
+                            onClosePlaylistMenu()
+                            onOpenExploreToAdd()
+                        }
+                        SheetMenuItem(
+                            icon = Icons.Rounded.DeleteOutline,
+                            label = if (confirmDeletePl) "Toca otra vez para eliminar" else "Eliminar playlist",
+                            detail = if (confirmDeletePl) "Esta acción eliminará la lista de tu biblioteca" else null
+                        ) {
+                            if (!confirmDeletePl) {
+                                confirmDeletePl = true
+                            } else {
+                                onDeletePlaylist(localPl.id)
+                                onClosePlaylistMenu()
+                            }
+                        }
+                    } else {
+                        SheetMenuItem(
+                            icon = Icons.Rounded.CheckCircle,
+                            label = "Guardar copia en Tu biblioteca",
+                            detail = "Crea tu propia versión editable"
+                        ) {
+                            onSavePlaylistCopy(menuPlaylistTarget)
+                            onClosePlaylistMenu()
+                        }
+                    }
                 }
             }
         }

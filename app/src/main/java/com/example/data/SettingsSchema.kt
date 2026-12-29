@@ -336,7 +336,12 @@ object SettingsSchema {
                     title = "Reproductor e Inicio",
                     items = listOf(
                         SettingItem.Toggle("fondo", "Fondo dinámico con la portada", null, true),
-                        SettingItem.Toggle("portadaAnimada", "Portada que respira al reproducir", null, true),
+                        SettingItem.Toggle(
+                            "portadaAnimada",
+                            "Portada animada (estilo Canvas)",
+                            "Movimiento continuo y orgánico en la portada (sin video)",
+                            true
+                        ),
                         SettingItem.Toggle("mostrarReplay", "Mostrar acceso VibeMint en Inicio", null, true)
                     )
                 )
@@ -402,7 +407,7 @@ object SettingsSchema {
             summary = "Música sin conexión y límites",
             groups = listOf(
                 SettingGroup(
-                    footer = "Las descargas de streaming se activarán al conectar un catálogo con licencia. Los archivos locales ya funcionan.",
+                    footer = "Las playlists descargadas guardan portadas, letras, pistas locales y metadatos en el almacenamiento interno de VIBEATS sin pedir permisos adicionales.",
                     items = listOf(
                         SettingItem.Toggle("soloWifi", "Descargar solo con Wi-Fi", null, true),
                         SettingItem.Toggle("auto", "Descargar lo que guardo", null, false),

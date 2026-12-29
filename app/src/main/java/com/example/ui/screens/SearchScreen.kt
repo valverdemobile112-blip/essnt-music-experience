@@ -89,6 +89,7 @@ fun SearchScreen(
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpenPlaylist: (String) -> Unit,
+    onOpenLocalPlaylistMenu: (String) -> Unit = {},
     onOpenGenre: (String) -> Unit,
     onPlayTracks: (List<String>, Int, String) -> Unit,
     onOpenTrackMenu: (String) -> Unit,
@@ -686,10 +687,16 @@ fun SearchScreen(
                     item {
                         SectionTitle(title = "Tus playlists")
                         ShelfRow(items = localResults.playlists) { pl ->
-                            PlaylistTile(playlist = pl, localTracks = state.localTracks, onClick = {
-                                onAddHistory(query)
-                                onOpenPlaylist(pl.id)
-                            })
+                            PlaylistTile(
+                                playlist = pl,
+                                localTracks = state.localTracks,
+                                isDownloaded = state.downloadedPlaylists.any { it.id == pl.id },
+                                onMore = { onOpenLocalPlaylistMenu(pl.id) },
+                                onClick = {
+                                    onAddHistory(query)
+                                    onOpenPlaylist(pl.id)
+                                }
+                            )
                         }
                     }
                 }

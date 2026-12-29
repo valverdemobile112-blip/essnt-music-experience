@@ -1,5 +1,23 @@
 # Changelog — VIBEATS
 
+## [10.0.0] — 2026-12-29 (versionCode 1000)
+### Salto generacional: Estabilidad de audio, menús de playlist (⋮), Descargas offline y Portadas estilo Canvas
+- **Corrección integral de salto sin audio, paradas aleatorias y bloqueos (ANR):**
+  - Sincronización atómica del estado deseado por deck en `YouTubeDeckController` para evitar que al avanzar a la siguiente canción cambie la portada sin iniciar el audio; eliminación de recargas destructivas cuando el IFrame aún inicializa y watchdog automático en JS/WebView.
+  - Recuperación automática ante errores de pista (`switchToAlternateYouTubeVersion` / avance seguro en cola), gestión real de foco de audio (`AudioManager.OnAudioFocusChangeListener`) con pausa y reanudación automática en interrupciones transitorias, y reactivación de temporizadores WebView en segundo plano.
+  - Descarga a hilos secundarios (`Dispatchers.IO` / `Dispatchers.Default`) de la persistencia JSON, importación de audios locales, decodificación de bitmaps y extracción de colores ambientales para evitar congelamientos de UI.
+- **Menú de 3 puntos (`⋮`) y acciones completas en Playlists:**
+  - Añadido acceso `⋮` en listas locales, editoriales, Biblioteca, Buscar y playlists de YouTube con opciones para **Descargar / Eliminar descarga**, **Reproducir**, **Aleatorio**, **Compartir**, **Reproducir a continuación**, **Añadir a la cola**, **Guardar copia**, **Editar**, **Añadir canciones** y **Eliminar playlist**.
+- **Sección Descargas funcional y almacenamiento real de la app:**
+  - Nuevo gestor `OfflineDownloadManager` en almacenamiento interno (`vibeats_downloads`, cero permisos invasivos) que guarda portadas, letras LRCLIB, copias locales de audio y manifiestos reales, mostrando los MB exactos ocupados en **Descargas**, en las tarjetas de **Biblioteca** y en **Configuración → Almacenamiento**.
+- **Portadas animadas estilo Canvas (opcionales):**
+  - Movimiento orgánico continuo y brillo diagonal sutil en las portadas del reproductor (modo `PORTADA` y modo horizontal, sin usar video), manteniendo exactamente el tamaño y estética originales y con interruptor en **Configuración → Apariencia** (`Portada animada (estilo Canvas)`).
+
+## [9.5.0] — 2026-12-29 (versionCode 950)
+### Gesto de cierre desde arriba con efecto de encaje en el minireproductor
+- **Deslizar hacia abajo desde arriba:** restaurado el cierre deslizando desde el borde superior, el encabezado y la portada del reproductor expandido (y desde la barra superior o portada en modo horizontal), manteniendo intacto el aislamiento táctil en zonas vacías y el salto lateral de pista.
+- **Animación de encaje progresivo al minireproductor:** al deslizar hacia abajo, el reproductor expandido se contrae suavemente en tamaño y esquinas redondeadas, cruza a vista compacta y se acopla exactamente sobre el minireproductor inferior sin saltos visuales.
+
 ## [9.4.0] — 2026-12-29 (versionCode 940)
 ### Corrección crítica de rendimiento (ANR / congelamiento en VIBEMINT)
 - **Apertura instantánea y fluida de VIBEMINT 2.0:**

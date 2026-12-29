@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
@@ -184,6 +185,7 @@ fun PlaylistScreen(
     onOpenTrackPicker: (String) -> Unit = {},
     onRemoveLocalFromPlaylist: (String, String) -> Unit = { _, _ -> },
     onRemoveYouTubeFromPlaylist: (String, String) -> Unit = { _, _ -> },
+    onOpenPlaylistMenu: (String) -> Unit = {},
     onOpenPlayer: () -> Unit = {}
 ) {
     BackHandler { onBack() }
@@ -200,6 +202,7 @@ fun PlaylistScreen(
     val ytSongs = pl.ytTracks
     val totalCount = songs.size + ytSongs.size
     val isMine = state.playlists.any { it.id == pl.id }
+    val isDownloaded = state.downloadedPlaylists.any { it.id == pl.id }
     val tintHex = songs.firstOrNull()?.let { Catalog.tintOf(it) } ?: "#3C3C42"
 
     var localMatchedYtVideoId by remember(state.currentTrackId) { mutableStateOf<String?>(null) }
@@ -226,6 +229,7 @@ fun PlaylistScreen(
             append("Playlist · $totalCount ")
             append(if (totalCount == 1) "pista" else "pistas")
             if (songs.isNotEmpty()) append(" · ${Catalog.totalLabel(songs.map { it.id }, state.localTracks)}")
+            if (isDownloaded) append(" · Descargada")
         },
         tintHex = tintHex,
         heroContent = {
@@ -255,9 +259,9 @@ fun PlaylistScreen(
         currentTrackId = state.currentTrackId,
         bottomPadding = bottomPadding,
         onBack = onBack,
-        topActionIcon = if (isMine) Icons.Rounded.Edit else null,
-        topActionLabel = "Editar lista",
-        onTopActionClick = if (isMine) ({ onEditPlaylist(pl.id) }) else null,
+        topActionIcon = Icons.Rounded.MoreVert,
+        topActionLabel = "Opciones de la playlist",
+        onTopActionClick = { onOpenPlaylistMenu(pl.id) },
         sideIcon = if (isMine || pl.editorial) Icons.Rounded.Add else null,
         sideLabel = if (isMine) "Añadir canciones" else "Guardar copia",
         onSideClick = if (isMine) onExplore else if (pl.editorial) ({ onSaveEditorialCopy(pl.title, pl.description, pl.trackIds) }) else null,
@@ -725,6 +729,7 @@ fun YouTubePlaylistScreen(
     onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
     onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
     onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onOpenYouTubePlaylistMenu: (YouTubePlaylist, List<YouTubeTrack>) -> Unit = { _, _ -> },
     onOpenPlayer: () -> Unit = {}
 ) {
     BackHandler { onBack() }
@@ -736,6 +741,7 @@ fun YouTubePlaylistScreen(
         return
     }
     val songs = state.selectedYtPlaylistItems
+    val isDownloaded = state.downloadedPlaylists.any { it.id == "yt_${pl.id}" }
 
     Box(modifier = Modifier.fillMaxSize().background(visuals.background)) {
         LazyColumn(
@@ -779,7 +785,10 @@ fun YouTubePlaylistScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "${songs.size.takeIf { it > 0 } ?: pl.itemCount} videos · YouTube",
+                        text = buildString {
+                            append("${songs.size.takeIf { it > 0 } ?: pl.itemCount} videos · YouTube")
+                            if (isDownloaded) append(" · Descargada")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = visuals.mutedForeground
                     )
@@ -861,8 +870,19 @@ fun YouTubePlaylistScreen(
                 }
             }
         }
-        Box(modifier = Modifier.statusBarsPadding().padding(16.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
             GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
+            GlassIconButton(
+                icon = Icons.Rounded.MoreVert,
+                label = "Opciones de la playlist",
+                onClick = { onOpenYouTubePlaylistMenu(pl, songs) }
+            )
         }
     }
 }

@@ -72,6 +72,9 @@ data class EssntUiState(
     val savedAlbums: List<String> = emptyList(),
     val followed: List<String> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
+    val downloadedPlaylists: List<DownloadedPlaylist> = emptyList(),
+    val downloadingPlaylistIds: Set<String> = emptySet(),
+    val storageStats: AppStorageStats = AppStorageStats(),
     val history: List<HistoryEntry> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val stationHistory: List<String> = emptyList(),
@@ -84,6 +87,7 @@ data class EssntUiState(
     val menuTrackId: String? = null,
     val menuYouTubeTrack: YouTubeTrack? = null,
     val menuYouTubeContextPlaylistId: String? = null,
+    val menuPlaylistTarget: PlaylistMenuTarget? = null,
     val pickerTrackId: String? = null,
     val pickerYouTubeTrack: YouTubeTrack? = null,
     val showAccountSwitcher: Boolean = false,
@@ -247,6 +251,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val defaultOAuthClientId = application.getString(R.string.google_oauth_client_id)
     private val cloudRepo by lazy { CloudProfileRepository(application) }
+    private val offlineDownloads by lazy { OfflineDownloadManager(application) }
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<EssntUiState> = _state.asStateFlow()
@@ -282,6 +287,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var ytActiveVideoHasStarted: Boolean = false
     @Volatile
+    private var explicitUserPaused: Boolean = false
+    @Volatile
+    private var pausedByTransientFocusLoss: Boolean = false
+    @Volatile
+    private var transientPauseNudgeAtMs: Long = 0L
+    @Volatile
     private var lastYtProgressAtMs: Long = 0L
     @Volatile
     private var lastYtSeekAtMs: Long = 0L
@@ -296,24 +307,60 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val cur = _state.value
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
+                explicitUserPaused = true
+                pausedByTransientFocusLoss = false
                 pauseMediaPlayer()
+                if (cur.activeYouTubeTrack != null) {
+                    YouTubeDeckController.setPlaying(cur.activeYtDeck, false)
+                    YouTubeDeckController.setPlaying(cur.outgoingYtDeck, false)
+                }
                 _state.update { it.copy(playing = false) }
                 syncPlaybackService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                pausedByTransientFocusLoss = cur.playing
                 pauseMediaPlayer()
+                if (cur.activeYouTubeTrack != null) {
+                    YouTubeDeckController.setPlaying(cur.activeYtDeck, false)
+                    YouTubeDeckController.setPlaying(cur.outgoingYtDeck, false)
+                }
                 _state.update { it.copy(playing = false) }
                 syncPlaybackService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                val duck = (_state.value.volume * 0.35f).coerceIn(0f, 1f)
+                val duck = (cur.volume * 0.35f).coerceIn(0f, 1f)
                 runCatching { mediaPlayer?.setVolume(duck, duck) }
+                if (cur.activeYouTubeTrack != null) {
+                    YouTubeDeckController.setVolume(
+                        cur.activeYtDeck,
+                        (duck * cur.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100),
+                        computeYtBoostFactor(),
+                        cur.isUltraAudioActive,
+                        cur.isExtremeModeActive,
+                        cur.extremeIntensity
+                    )
+                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                val vol = _state.value.volume
+                val vol = cur.volume
                 runCatching { mediaPlayer?.setVolume(vol, vol) }
+                if (cur.activeYouTubeTrack != null) {
+                    YouTubeDeckController.setVolume(
+                        cur.activeYtDeck,
+                        (vol * cur.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100),
+                        computeYtBoostFactor(),
+                        cur.isUltraAudioActive,
+                        cur.isExtremeModeActive,
+                        cur.extremeIntensity
+                    )
+                }
+                if (pausedByTransientFocusLoss && !explicitUserPaused && !cur.playing) {
+                    pausedByTransientFocusLoss = false
+                    togglePlay()
+                }
             }
         }
     }
@@ -324,12 +371,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         PlaybackServiceBridge.onPrevious = { previous() }
         PlaybackServiceBridge.onStop = { stopPlaybackAndService() }
         PlaybackServiceBridge.onBackgroundTick = {
+            val s = _state.value
+            if (s.playing && s.activeYouTubeTrack != null) {
+                YouTubeDeckController.resumeTimers(s.activeYtDeck)
+                if (s.outgoingYouTubeTrack != null) {
+                    YouTubeDeckController.resumeTimers(s.outgoingYtDeck)
+                }
+            }
             val nowElapsed = SystemClock.elapsedRealtime()
             if (nowElapsed - lastUnifiedTickElapsedMs >= 180L) {
                 viewModelScope.launch { processPlaybackTick(nowElapsed) }
             }
         }
         startTicker()
+        refreshStorageStats()
         loadHomeCharts(force = false)
         backfillMissingReplayAlbums()
         if (_state.value.ytTokens != null) {
@@ -412,6 +467,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 followed = emptyList(),
                 followedArtists = p.followedArtists.distinct(),
                 playlists = cleanPlaylists,
+                downloadedPlaylists = p.downloadedPlaylists,
                 history = cleanHistory,
                 searchHistory = cleanSearchHistory,
                 stationHistory = emptyList(),
@@ -473,6 +529,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 followed = emptyList(),
                 followedArtists = s.followedArtists.distinct(),
                 playlists = s.playlists,
+                downloadedPlaylists = s.downloadedPlaylists,
                 history = s.history,
                 searchHistory = s.searchHistory,
                 stationHistory = emptyList(),
@@ -499,9 +556,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 disabledModules = s.disabledModules.toList(),
                 dashboardApis = s.dashboardApis.map { it.copy(verifying = false) }
             )
-            runCatching {
-                prefs.edit().putString("state_json", json.encodeToString(payload)).apply()
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val encoded = json.encodeToString(payload)
+                    prefs.edit().putString("state_json", encoded).apply()
+                }
             }
+            refreshStorageStats()
         }
     }
 
@@ -811,9 +872,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopPlaybackAndService() {
+        explicitUserPaused = true
+        pausedByTransientFocusLoss = false
         pauseMediaPlayer()
+        unifiedCrossfadeJob?.cancel()
         ytFadeOutJob?.cancel()
-        _state.update { it.copy(playing = false, outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f) }
+        YouTubeDeckController.setPlaying(0, false)
+        YouTubeDeckController.setPlaying(1, false)
+        _state.update { it.copy(playing = false, outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f) }
         EssntPlaybackService.stop(getApplication())
     }
 
@@ -1135,6 +1201,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             before.getSettingBool("reproduccion", "guardarHistorial")
         val nextDeck = if (shouldCrossfadeDecks) alternateDeck else before.activeYtDeck
         val nextUpcoming = peekNextYouTubeTrack(distinct, startIndex, before)
+        explicitUserPaused = false
+        pausedByTransientFocusLoss = false
+        requestAudioFocus()
         flushListeningTime(previousActive?.videoId)
         activeListeningVideoId = target.videoId
         completedCurrentYtVideoId = null
@@ -1187,6 +1256,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
         // Directly command the WebView deck on main Looper so background skips never wait for Compose!
         val initVolPct = ((before.volume * (if (shouldCrossfadeDecks) 0.04f else 1f)) * 100f).toInt().coerceIn(0, 100)
+        if (!shouldCrossfadeDecks) {
+            unifiedCrossfadeJob?.cancel()
+            ytFadeOutJob?.cancel()
+            ytFadeInJob?.cancel()
+            val idleDeck = 1 - nextDeck
+            if (YouTubeDeckController.hasDeck(idleDeck)) {
+                YouTubeDeckController.setVolume(idleDeck, 0, computeYtBoostFactor(), before.isUltraAudioActive, before.isExtremeModeActive, before.extremeIntensity)
+                YouTubeDeckController.setPlaying(idleDeck, false)
+            }
+        }
         YouTubeDeckController.loadVideo(
             deck = nextDeck,
             videoId = target.videoId,
@@ -1206,13 +1285,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 crossfadeSec = crossfadeSec
             )
         } else {
-            unifiedCrossfadeJob?.cancel()
-            ytFadeOutJob?.cancel()
-            ytFadeInJob?.cancel()
             if (nextUpcoming != null && nextUpcoming.videoId != target.videoId) {
                 val idleDeck = 1 - nextDeck
                 preCueJob = viewModelScope.launch {
-                    delay(2000L)
+                    delay(1800L)
                     val cur = _state.value
                     if (cur.outgoingYouTubeTrack == null &&
                         cur.activeYtDeck == nextDeck &&
@@ -1288,13 +1364,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             // Wait up to 4.0s until the incoming deck genuinely starts playing so we never fade into silence.
             // Retry play command once at 1.6s if WebView buffering stalled.
             val waitStart = SystemClock.elapsedRealtime()
-            var retriedPlay = false
-            while (SystemClock.elapsedRealtime() - waitStart < 4000L) {
+            var retriedPlayCount = 0
+            while (SystemClock.elapsedRealtime() - waitStart < 2800L) {
                 val cur = _state.value
                 if (!cur.playing || cur.activeYtDeck != incomingDeck) return@launch
                 if (ytActiveVideoHasStarted || cur.ytPositionSec > 0.25f) break
-                if (!retriedPlay && SystemClock.elapsedRealtime() - waitStart >= 1600L) {
-                    retriedPlay = true
+                val waited = SystemClock.elapsedRealtime() - waitStart
+                if ((retriedPlayCount == 0 && waited >= 900L) || (retriedPlayCount == 1 && waited >= 1800L)) {
+                    retriedPlayCount++
                     YouTubeDeckController.setPlaying(incomingDeck, true)
                 }
                 delay(65L)
@@ -1366,15 +1443,37 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun syncYouTubePlaying(isPlaying: Boolean) {
         val nowMs = System.currentTimeMillis()
-        if (isPlaying && _state.value.activeYouTubeTrack != null) {
+        val s = _state.value
+        val activeYt = s.activeYouTubeTrack ?: return
+        if (isPlaying) {
             ytActiveVideoHasStarted = true
+            explicitUserPaused = false
             lastYtProgressAtMs = nowMs
-        } else if (!isPlaying && _state.value.activeYouTubeTrack != null && !ytActiveVideoHasStarted && (nowMs - ytTrackStartedAtMs < 2500L)) {
-            // Ignore transient pause emitted by YouTube while transitioning/buffering the next track
+            if (!s.playing) {
+                _state.update { it.copy(playing = true) }
+                syncPlaybackService()
+            }
             return
         }
-        if (_state.value.activeYouTubeTrack != null && _state.value.playing != isPlaying) {
-            _state.update { it.copy(playing = isPlaying) }
+        // Protect against unsolicited Chromium WebView pause(2) events caused by View relayout,
+        // screen lock, or buffer hiccups when the user never paused playback!
+        if (!explicitUserPaused && !pausedByTransientFocusLoss && s.playing) {
+            if (nowMs - transientPauseNudgeAtMs >= 950L) {
+                transientPauseNudgeAtMs = nowMs
+                YouTubeDeckController.setPlaying(s.activeYtDeck, true)
+                YouTubeDeckController.setVolume(
+                    s.activeYtDeck,
+                    (s.volume * s.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100),
+                    computeYtBoostFactor(),
+                    s.isUltraAudioActive,
+                    s.isExtremeModeActive,
+                    s.extremeIntensity
+                )
+            }
+            return
+        }
+        if (s.playing) {
+            _state.update { it.copy(playing = false) }
             syncPlaybackService()
         }
     }
@@ -1542,20 +1641,25 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         if (s.activeYouTubeTrack != null) {
             val nextPlay = !s.playing
+            explicitUserPaused = !nextPlay
+            pausedByTransientFocusLoss = false
             if (!nextPlay) {
                 unifiedCrossfadeJob?.cancel()
                 ytFadeOutJob?.cancel()
                 YouTubeDeckController.setPlaying(s.outgoingYtDeck, false)
-            } else if (s.ytCrossfadeFactor < 0.99f && unifiedCrossfadeJob?.isActive != true) {
-                // Restore full volume when resuming after a pause mid-crossfade
-                YouTubeDeckController.setVolume(
-                    s.activeYtDeck,
-                    (s.volume * 100f).toInt().coerceIn(0, 100),
-                    computeYtBoostFactor(),
-                    s.isUltraAudioActive,
-                    s.isExtremeModeActive,
-                    s.extremeIntensity
-                )
+            } else {
+                requestAudioFocus()
+                if (s.ytCrossfadeFactor < 0.99f && unifiedCrossfadeJob?.isActive != true) {
+                    // Restore full volume when resuming after a pause mid-crossfade
+                    YouTubeDeckController.setVolume(
+                        s.activeYtDeck,
+                        (s.volume * 100f).toInt().coerceIn(0, 100),
+                        computeYtBoostFactor(),
+                        s.isUltraAudioActive,
+                        s.isExtremeModeActive,
+                        s.extremeIntensity
+                    )
+                }
             }
             YouTubeDeckController.setPlaying(s.activeYtDeck, nextPlay)
             _state.update {
@@ -1570,12 +1674,16 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!s.hasSession && s.queue.isNotEmpty()) {
+            explicitUserPaused = false
+            pausedByTransientFocusLoss = false
             _state.update { it.copy(hasSession = true, playing = true) }
             syncAudioEngine(s.currentTrack, play = true)
             syncPlaybackService()
             return
         }
         val nextPlaying = !s.playing
+        explicitUserPaused = !nextPlaying
+        pausedByTransientFocusLoss = false
         _state.update { it.copy(playing = nextPlaying) }
         syncAudioEngine(s.currentTrack, play = nextPlaying)
         syncPlaybackService()
@@ -1737,7 +1845,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                         .filter { it.videoId != activeId }
                     if (pool.isNotEmpty()) {
                         val combined = listOfNotNull(s.activeYouTubeTrack) + pool
-                        playYouTubeQueue(combined, 1, "Autoplay · VIBEATS", crossfadeFromCurrent = true)
+                        playYouTubeQueue(combined, 1, "Autoplay · VIBEATS", crossfadeFromCurrent = auto)
                         return
                     }
                 }
@@ -1745,6 +1853,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     seek(0)
                     _state.update { it.copy(playing = true) }
                 } else if (auto) {
+                    explicitUserPaused = true
                     _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
                 }
                 return
@@ -1755,13 +1864,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 val raw = s.ytQueueIndex + 1
                 if (raw >= s.ytQueue.size) {
                     if (auto && s.repeat == RepeatMode.OFF && !s.autoplay) {
+                        explicitUserPaused = true
                         _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
                         return
                     }
                     0
                 } else raw
             }
-            playYouTubeQueue(s.ytQueue, nextIdx, s.source, crossfadeFromCurrent = true)
+            playYouTubeQueue(s.ytQueue, nextIdx, s.source, crossfadeFromCurrent = auto)
             return
         }
         if (s.queue.isEmpty()) return
@@ -2533,10 +2643,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openYouTubePlaylist(playlist: YouTubePlaylist) {
+    fun openYouTubePlaylist(playlist: YouTubePlaylist, cachedFallbackTracks: List<YouTubeTrack> = emptyList()) {
+        val offlineFallback = cachedFallbackTracks.ifEmpty {
+            _state.value.downloadedPlaylists
+                .firstOrNull { it.id == "yt_${playlist.id}" || it.id == playlist.id }
+                ?.ytTracks
+                .orEmpty()
+        }
         val currentTokens = _state.value.ytTokens
         _state.update {
-            it.copy(selectedYtPlaylist = playlist, selectedYtPlaylistItems = emptyList(), selectedYtPlaylistLoading = true)
+            it.copy(
+                selectedYtPlaylist = playlist,
+                selectedYtPlaylistItems = offlineFallback,
+                selectedYtPlaylistLoading = offlineFallback.isEmpty()
+            )
         }
         viewModelScope.launch {
             var res: Result<List<YouTubeTrack>> = if (currentTokens != null && currentTokens.accessToken.isNotBlank()) {
@@ -2564,16 +2684,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             res.onSuccess { tracks ->
                 _state.update { it.copy(selectedYtPlaylistItems = tracks, selectedYtPlaylistLoading = false, ytAccountError = null) }
             }.onFailure { err ->
-                val needRec = isAuthError(err)
-                _state.update {
-                    it.copy(
-                        selectedYtPlaylistItems = emptyList(),
-                        selectedYtPlaylistLoading = false,
-                        ytAccountError = err.message,
-                        ytNeedsReconnect = needRec
-                    )
+                if (offlineFallback.isNotEmpty()) {
+                    _state.update { it.copy(selectedYtPlaylistLoading = false) }
+                } else {
+                    val needRec = isAuthError(err)
+                    _state.update {
+                        it.copy(
+                            selectedYtPlaylistItems = emptyList(),
+                            selectedYtPlaylistLoading = false,
+                            ytAccountError = err.message,
+                            ytNeedsReconnect = needRec
+                        )
+                    }
+                    showToast(err.message ?: "No se pudo cargar esta playlist")
                 }
-                showToast(err.message ?: "No se pudo cargar esta playlist")
             }
         }
     }
@@ -3368,57 +3492,62 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         showToast("Historial de búsqueda borrado")
     }
 
-    // Local audio import (Zero-permission Android Document Picker)
+    // Local audio import (Zero-permission Android Document Picker, processed off the main thread)
     fun importLocalAudio(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val ctx = getApplication<Application>()
-        val imported = mutableListOf<Track>()
-        for (uri in uris) {
-            runCatching {
-                ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val fileName = runCatching {
-                ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
+        viewModelScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                val out = mutableListOf<Track>()
+                for (uri in uris) {
+                    runCatching {
+                        ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val fileName = runCatching {
+                        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                    }.getOrNull()?.substringBeforeLast('.') ?: "Pista local"
+
+                    val retriever = MediaMetadataRetriever()
+                    var title = fileName
+                    var artist = "Archivo local"
+                    var album = "Música local"
+                    var durationSec = 180
+                    runCatching {
+                        retriever.setDataSource(ctx, uri)
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }?.let { title = it }
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }?.let { artist = it }
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }?.let { album = it }
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { durationSec = (it / 1000L).toInt().coerceAtLeast(1) }
+                    }
+                    runCatching { retriever.release() }
+
+                    val id = "local-${uri.toString().hashCode()}"
+                    out.add(
+                        Track(
+                            id = id,
+                            title = title,
+                            artistIds = emptyList(),
+                            albumId = "local",
+                            duration = durationSec,
+                            localUri = uri.toString(),
+                            localArtist = artist,
+                            localAlbum = album
+                        )
+                    )
                 }
-            }.getOrNull()?.substringBeforeLast('.') ?: "Pista local"
-
-            val retriever = MediaMetadataRetriever()
-            var title = fileName
-            var artist = "Archivo local"
-            var album = "Música local"
-            var durationSec = 180
-            runCatching {
-                retriever.setDataSource(ctx, uri)
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }?.let { title = it }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }?.let { artist = it }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.takeIf { it.isNotBlank() }?.let { album = it }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { durationSec = (it / 1000L).toInt().coerceAtLeast(1) }
+                out
             }
-            runCatching { retriever.release() }
-
-            val id = "local-${uri.toString().hashCode()}"
-            imported.add(
-                Track(
-                    id = id,
-                    title = title,
-                    artistIds = emptyList(),
-                    albumId = "local",
-                    duration = durationSec,
-                    localUri = uri.toString(),
-                    localArtist = artist,
-                    localAlbum = album
-                )
-            )
-        }
-        if (imported.isNotEmpty()) {
-            _state.update { s ->
-                val existingIds = s.localTracks.map { it.id }.toSet()
-                val added = imported.filter { it.id !in existingIds }
-                s.copy(localTracks = added + s.localTracks)
+            if (imported.isNotEmpty()) {
+                _state.update { s ->
+                    val existingIds = s.localTracks.map { it.id }.toSet()
+                    val added = imported.filter { it.id !in existingIds }
+                    s.copy(localTracks = added + s.localTracks)
+                }
+                persistLater()
+                showToast("${imported.size} archivo(s) importado(s)")
             }
-            persistLater()
-            showToast("${imported.size} archivo(s) importado(s)")
         }
     }
 
@@ -3501,13 +3630,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearCache() {
-        LyricsApi.clearCache()
-        YouTubeApi.clearCache()
-        _state.update {
-            it.copy(lyricsMap = emptyMap(), youtubeResults = emptyList(), homeCharts = emptyList(), genreTracksMap = emptyMap())
+        viewModelScope.launch {
+            val stats = offlineDownloads.clearAppCache()
+            _state.update {
+                it.copy(
+                    lyricsMap = emptyMap(),
+                    youtubeResults = emptyList(),
+                    homeCharts = emptyList(),
+                    genreTracksMap = emptyMap(),
+                    storageStats = stats
+                )
+            }
+            loadHomeCharts(force = true)
+            showToast("Caché limpiada · Almacenamiento actualizado")
         }
-        loadHomeCharts(force = true)
-        showToast("Caché limpiada y recargando YouTube")
     }
 
     // Settings
@@ -3935,7 +4071,250 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun openTrackMenu(trackId: String?) = _state.update { it.copy(menuTrackId = trackId) }
     fun openYouTubeTrackMenu(yt: YouTubeTrack?, contextPlaylistId: String? = null) =
         _state.update { it.copy(menuYouTubeTrack = yt, menuYouTubeContextPlaylistId = contextPlaylistId) }
+    fun openPlaylistMenu(target: PlaylistMenuTarget?) = _state.update { it.copy(menuPlaylistTarget = target) }
     fun openPlaylistPicker(trackId: String?) = _state.update { it.copy(pickerTrackId = trackId) }
+
+    fun refreshStorageStats() {
+        viewModelScope.launch {
+            val stats = offlineDownloads.measureStorageStats()
+            _state.update { it.copy(storageStats = stats) }
+        }
+    }
+
+    fun isPlaylistDownloaded(playlistId: String): Boolean {
+        val ytKey = "yt_$playlistId"
+        return _state.value.downloadedPlaylists.any { it.id == playlistId || it.id == ytKey }
+    }
+
+    fun downloadPlaylistById(playlistId: String) {
+        val s = _state.value
+        val pl = s.playlists.firstOrNull { it.id == playlistId }
+            ?: Catalog.editorial.firstOrNull { it.id == playlistId }
+            ?: run {
+                showToast("No se encontró la playlist")
+                return
+            }
+        if (pl.trackIds.isEmpty() && pl.ytTracks.isEmpty()) {
+            showToast("Añade canciones antes de descargar la playlist")
+            return
+        }
+        if (playlistId in s.downloadingPlaylistIds) return
+        viewModelScope.launch {
+            _state.update { it.copy(downloadingPlaylistIds = it.downloadingPlaylistIds + playlistId) }
+            showToast("Descargando “${pl.title}” en Descargas…")
+            offlineDownloads.downloadLocalOrHybridPlaylist(pl, _state.value.localTracks)
+                .onSuccess { entry ->
+                    val stats = offlineDownloads.measureStorageStats()
+                    _state.update { cur ->
+                        val updated = listOf(entry) + cur.downloadedPlaylists.filterNot { it.id == entry.id }
+                        cur.copy(
+                            downloadedPlaylists = updated,
+                            downloadingPlaylistIds = cur.downloadingPlaylistIds - playlistId,
+                            storageStats = stats
+                        )
+                    }
+                    persistLater()
+                    showToast("“${pl.title}” descargada (${formatStorageBytes(entry.sizeBytes)})")
+                }
+                .onFailure {
+                    _state.update { it.copy(downloadingPlaylistIds = it.downloadingPlaylistIds - playlistId) }
+                    showToast("No se pudo completar la descarga de “${pl.title}”")
+                }
+        }
+    }
+
+    fun downloadYouTubePlaylist(playlist: YouTubePlaylist, tracks: List<YouTubeTrack>) {
+        val distinct = tracks.distinctBy { it.videoId }
+        if (distinct.isEmpty()) {
+            showToast("Abre la playlist primero o espera a que carguen sus pistas")
+            return
+        }
+        val key = "yt_${playlist.id}"
+        if (key in _state.value.downloadingPlaylistIds) return
+        viewModelScope.launch {
+            _state.update { it.copy(downloadingPlaylistIds = it.downloadingPlaylistIds + key) }
+            showToast("Descargando “${playlist.title}” en Descargas…")
+            offlineDownloads.downloadYouTubePlaylist(playlist, distinct)
+                .onSuccess { entry ->
+                    val stats = offlineDownloads.measureStorageStats()
+                    _state.update { cur ->
+                        val updated = listOf(entry) + cur.downloadedPlaylists.filterNot { it.id == entry.id }
+                        cur.copy(
+                            downloadedPlaylists = updated,
+                            downloadingPlaylistIds = cur.downloadingPlaylistIds - key,
+                            storageStats = stats
+                        )
+                    }
+                    persistLater()
+                    showToast("“${playlist.title}” descargada (${formatStorageBytes(entry.sizeBytes)})")
+                }
+                .onFailure {
+                    _state.update { it.copy(downloadingPlaylistIds = it.downloadingPlaylistIds - key) }
+                    showToast("No se pudo descargar “${playlist.title}”")
+                }
+        }
+    }
+
+    fun removeDownloadedPlaylist(playlistId: String) {
+        val ytKey = "yt_$playlistId"
+        viewModelScope.launch {
+            val stats = offlineDownloads.removeDownloadedPlaylist(playlistId)
+            _state.update { cur ->
+                cur.copy(
+                    downloadedPlaylists = cur.downloadedPlaylists.filterNot { it.id == playlistId || it.id == ytKey },
+                    storageStats = stats
+                )
+            }
+            persistLater()
+            showToast("Descarga eliminada · Espacio liberado")
+        }
+    }
+
+    fun playLocalPlaylist(playlistId: String, shuffle: Boolean = false) {
+        val s = _state.value
+        val pl = s.playlists.firstOrNull { it.id == playlistId }
+            ?: Catalog.editorial.firstOrNull { it.id == playlistId }
+            ?: return
+        val localIds = pl.trackIds.filter { Catalog.getTrack(it, s.localTracks) != null }
+        when {
+            localIds.isNotEmpty() -> {
+                if (shuffle) shufflePlay(localIds, pl.title) else playTracks(localIds, 0, pl.title)
+            }
+            pl.ytTracks.isNotEmpty() -> {
+                val list = if (shuffle) pl.ytTracks.shuffled() else pl.ytTracks
+                playYouTubeQueue(list, 0, pl.title)
+                if (shuffle) _state.update { it.copy(shuffle = true) }
+            }
+            else -> showToast("Esta playlist está vacía")
+        }
+    }
+
+    fun playDownloadedPlaylist(entry: DownloadedPlaylist, shuffle: Boolean = false) {
+        val s = _state.value
+        val offlineTracks = entry.localTrackIds.mapNotNull { tid ->
+            val copiedUri = entry.localAudioPaths[tid]
+            val base = Catalog.getTrack(tid, s.localTracks)
+            when {
+                base != null && !copiedUri.isNullOrBlank() -> base.copy(localUri = copiedUri)
+                base != null -> base
+                !copiedUri.isNullOrBlank() -> Track(
+                    id = tid,
+                    title = entry.title,
+                    artistIds = emptyList(),
+                    albumId = "local",
+                    duration = 180,
+                    localUri = copiedUri,
+                    localArtist = entry.owner,
+                    localAlbum = "Descargas"
+                )
+                else -> null
+            }
+        }
+        when {
+            offlineTracks.isNotEmpty() -> {
+                _state.update { cur ->
+                    val existing = cur.localTracks.associateBy { it.id }.toMutableMap()
+                    offlineTracks.forEach { t ->
+                        if (t.id !in existing) existing[t.id] = t
+                    }
+                    cur.copy(localTracks = existing.values.toList())
+                }
+                val ids = offlineTracks.map { it.id }
+                if (shuffle) shufflePlay(ids, "${entry.title} (Offline)")
+                else playTracks(ids, 0, "${entry.title} (Offline)")
+            }
+            entry.ytTracks.isNotEmpty() -> {
+                val list = if (shuffle) entry.ytTracks.shuffled() else entry.ytTracks
+                playYouTubeQueue(list, 0, "${entry.title} (Descargas)")
+                if (shuffle) _state.update { it.copy(shuffle = true) }
+            }
+            else -> showToast("No hay pistas disponibles en esta descarga")
+        }
+    }
+
+    fun playPlaylistNext(target: PlaylistMenuTarget) {
+        val s = _state.value
+        when (target) {
+            is PlaylistMenuTarget.Local -> {
+                val pl = s.playlists.firstOrNull { it.id == target.playlistId }
+                    ?: Catalog.editorial.firstOrNull { it.id == target.playlistId }
+                    ?: return
+                val validLocal = pl.trackIds.filter { Catalog.getTrack(it, s.localTracks) != null }
+                if (validLocal.isNotEmpty()) {
+                    validLocal.asReversed().forEach { playNext(it) }
+                    showToast("“${pl.title}” sonará a continuación")
+                } else if (pl.ytTracks.isNotEmpty()) {
+                    pl.ytTracks.asReversed().forEach { playYouTubeNext(it) }
+                    showToast("“${pl.title}” sonará a continuación")
+                } else {
+                    showToast("Esta playlist está vacía")
+                }
+            }
+            is PlaylistMenuTarget.YouTube -> {
+                if (target.tracks.isEmpty()) {
+                    showToast("Abre la playlist primero para cargar sus pistas")
+                    return
+                }
+                target.tracks.asReversed().forEach { playYouTubeNext(it) }
+                showToast("“${target.playlist.title}” sonará a continuación")
+            }
+        }
+    }
+
+    fun addPlaylistToQueue(target: PlaylistMenuTarget) {
+        val s = _state.value
+        when (target) {
+            is PlaylistMenuTarget.Local -> {
+                val pl = s.playlists.firstOrNull { it.id == target.playlistId }
+                    ?: Catalog.editorial.firstOrNull { it.id == target.playlistId }
+                    ?: return
+                val validLocal = pl.trackIds.filter { Catalog.getTrack(it, s.localTracks) != null }
+                if (validLocal.isNotEmpty()) {
+                    validLocal.forEach { addToQueue(it) }
+                    showToast("“${pl.title}” añadida a la cola")
+                } else if (pl.ytTracks.isNotEmpty()) {
+                    pl.ytTracks.forEach { addYouTubeToQueue(it) }
+                    showToast("“${pl.title}” añadida a la cola")
+                } else {
+                    showToast("Esta playlist está vacía")
+                }
+            }
+            is PlaylistMenuTarget.YouTube -> {
+                if (target.tracks.isEmpty()) {
+                    showToast("Abre la playlist primero para cargar sus pistas")
+                    return
+                }
+                target.tracks.forEach { addYouTubeToQueue(it) }
+                showToast("“${target.playlist.title}” añadida a la cola")
+            }
+        }
+    }
+
+    fun savePlaylistCopyFromMenu(target: PlaylistMenuTarget) {
+        val s = _state.value
+        when (target) {
+            is PlaylistMenuTarget.Local -> {
+                val pl = s.playlists.firstOrNull { it.id == target.playlistId }
+                    ?: Catalog.editorial.firstOrNull { it.id == target.playlistId }
+                    ?: return
+                val copyTitle = if (pl.editorial) pl.title else "${pl.title} (Copia)"
+                val newId = savePlaylist(null, copyTitle, pl.description)
+                pl.trackIds.forEach { addToPlaylist(newId, it) }
+                pl.ytTracks.forEach { addYouTubeToLocalPlaylist(newId, it) }
+                showToast("Copia guardada en tu biblioteca")
+            }
+            is PlaylistMenuTarget.YouTube -> {
+                if (target.tracks.isEmpty()) {
+                    showToast("Abre la playlist primero para importar sus pistas")
+                    return
+                }
+                val newId = savePlaylist(null, target.playlist.title, target.playlist.description)
+                target.tracks.forEach { addYouTubeToLocalPlaylist(newId, it) }
+                showToast("“${target.playlist.title}” guardada en tu biblioteca")
+            }
+        }
+    }
+
     fun setAccountSwitcherVisible(show: Boolean) = _state.update { it.copy(showAccountSwitcher = show) }
     fun setProfileSheetVisible(show: Boolean) = _state.update { it.copy(showProfileSheet = show) }
     fun setIntegrationsSheetVisible(show: Boolean) = _state.update { it.copy(showIntegrationsSheet = show) }

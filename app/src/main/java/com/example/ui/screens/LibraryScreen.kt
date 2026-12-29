@@ -31,11 +31,13 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Percent
 import androidx.compose.material.icons.rounded.Person
@@ -97,6 +99,8 @@ fun LibraryScreen(
     onOpenProfile: () -> Unit,
     onOpenReplay: () -> Unit,
     onOpenPlaylist: (String) -> Unit,
+    onOpenLocalPlaylistMenu: (String) -> Unit = {},
+    onOpenYouTubePlaylistMenu: (YouTubePlaylist, List<YouTubeTrack>) -> Unit = { _, _ -> },
     onOpenYouTubePlaylist: (YouTubePlaylist) -> Unit,
     onConnectYouTube: () -> Unit,
     onReconnectYouTube: () -> Unit = onConnectYouTube,
@@ -419,16 +423,49 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(state.ytUserPlaylists, key = { "lib-ytpl-${it.id}" }) { pl ->
+                        val plDownloaded = state.downloadedPlaylists.any { it.id == "yt_${pl.id}" }
                         Column(
                             modifier = Modifier
                                 .width(154.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { onOpenYouTubePlaylist(pl) }
                         ) {
-                            RemoteCoverImage(url = pl.thumbnailUrl, size = 154.dp, radius = 16.dp, contentDescription = pl.title)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(pl.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${pl.itemCount} videos", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                            Box(modifier = Modifier.size(154.dp)) {
+                                RemoteCoverImage(url = pl.thumbnailUrl, size = 154.dp, radius = 16.dp, contentDescription = pl.title)
+                                if (plDownloaded) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(8.dp)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DownloadDone,
+                                            contentDescription = "Descargada",
+                                            tint = OnArt.fg,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(pl.title, style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${pl.itemCount} videos", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val loadedItems = if (state.selectedYtPlaylist?.id == pl.id) state.selectedYtPlaylistItems else emptyList()
+                                        onOpenYouTubePlaylistMenu(pl, loadedItems)
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Opciones de ${pl.title}", tint = visuals.mutedForeground, modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -473,6 +510,7 @@ fun LibraryScreen(
             NavRow(
                 icon = Icons.Rounded.Download,
                 label = "Descargas",
+                value = if (state.downloadedPlaylists.isNotEmpty()) "${state.downloadedPlaylists.size} · ${com.example.data.formatStorageBytes(state.storageStats.downloadsBytes)}" else null,
                 onClick = onOpenDownloads
             )
             NavRow(
@@ -532,7 +570,13 @@ fun LibraryScreen(
                     }
                 }
                 items(state.playlists, key = { it.id }) { pl ->
-                    PlaylistTile(playlist = pl, localTracks = state.localTracks, onClick = { onOpenPlaylist(pl.id) })
+                    PlaylistTile(
+                        playlist = pl,
+                        localTracks = state.localTracks,
+                        isDownloaded = state.downloadedPlaylists.any { it.id == pl.id },
+                        onMore = { onOpenLocalPlaylistMenu(pl.id) },
+                        onClick = { onOpenPlaylist(pl.id) }
+                    )
                 }
             }
         }

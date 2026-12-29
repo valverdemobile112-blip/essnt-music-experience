@@ -65,9 +65,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,6 +83,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -94,6 +98,8 @@ import androidx.core.content.ContextCompat
 import com.example.data.Catalog
 import com.example.data.EssntStore
 import com.example.data.EssntUiState
+import com.example.data.PlaylistMenuTarget
+import com.example.data.YouTubePlaylist
 import com.example.ui.components.AvatarStudioEditor
 import com.example.ui.components.GlassBubbleDialog
 import com.example.ui.components.GlobalSheetsHost
@@ -134,6 +140,8 @@ import com.example.ui.screens.YouTubePlaylistScreen
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.extractAmbientCoverColors
 import com.example.ui.theme.parseHexColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class MainTab(
     val label: String,
@@ -192,6 +200,10 @@ fun EssntApp(
     val density = LocalDensity.current
     val currentRoute = backStack.lastOrNull() ?: Route.Tabs
     var showPlayer by remember { mutableStateOf(false) }
+    var playerCollapseProgress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(showPlayer) {
+        if (!showPlayer) playerCollapseProgress = 0f
+    }
     var showAvatarEditor by remember { mutableStateOf(false) }
     var requestedStartupPermissions by remember { mutableStateOf(false) }
 
@@ -270,17 +282,22 @@ fun EssntApp(
     }
 
     val showBottomBar = currentRoute is Route.Tabs
-    val showMiniPlayer = (state.currentTrack != null || state.activeYouTubeTrack != null) &&
-        !showPlayer &&
+    val canShowMiniPlayer = (state.currentTrack != null || state.activeYouTubeTrack != null) &&
         currentRoute !is Route.Replay && currentRoute !is Route.Login &&
         currentRoute !is Route.PlaylistEdit && currentRoute !is Route.SettingsIndex &&
         currentRoute !is Route.SettingsSection && currentRoute !is Route.SettingsChoice &&
         currentRoute !is Route.Updater && currentRoute !is Route.Modules &&
         currentRoute !is Route.Backup && currentRoute !is Route.MyDashboard
+    val showMiniPlayer = canShowMiniPlayer && (!showPlayer || playerCollapseProgress > 0.35f)
 
     var navCollapsed by remember { mutableStateOf(false) }
     LaunchedEffect(currentRoute, currentTab) {
         navCollapsed = false
+        if (currentRoute is Route.Downloads ||
+            (currentRoute is Route.SettingsSection && currentRoute.sectionId == "almacenamiento")
+        ) {
+            store.refreshStorageStats()
+        }
     }
 
     val chromeScrollConnection = remember(showBottomBar, showPlayer) {
@@ -306,9 +323,9 @@ fun EssntApp(
     // Generous content clearance so scrolling items never hide under floating bars
     val listBottomPadding = when {
         showBottomBar && navCollapsed -> 96.dp
-        showBottomBar && showMiniPlayer -> 182.dp
+        showBottomBar && canShowMiniPlayer -> 182.dp
         showBottomBar -> 112.dp
-        showMiniPlayer -> 108.dp
+        canShowMiniPlayer -> 108.dp
         else -> 36.dp
     }
 
@@ -319,8 +336,9 @@ fun EssntApp(
     ) {
         val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val useSideRail = isLandscape && showBottomBar
+        var miniPlayerBounds by remember(isLandscape, showBottomBar, navCollapsed) { mutableStateOf<Rect?>(null) }
         val effectiveBottomPadding = if (useSideRail) {
-            if (showMiniPlayer) 96.dp else 28.dp
+            if (canShowMiniPlayer) 96.dp else 28.dp
         } else {
             listBottomPadding
         }
@@ -396,9 +414,26 @@ fun EssntApp(
                         onProgressFloatForVideo = { vid, cur, dur -> if (isActiveDeck) store.updateYouTubeProgressForVideo(vid, cur, dur) },
                         onPlaybackError = { errMsg ->
                             if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) {
-                                ytPlaybackError = errMsg
-                                if (errMsg != null) {
+                                val alreadyTried = deckTrack.videoId in triedYtIds
+                                if (errMsg != null && !alreadyTried && !searchingAltYt) {
                                     triedYtIds = triedYtIds + deckTrack.videoId
+                                    searchingAltYt = true
+                                    store.switchToAlternateYouTubeVersion(deckTrack, triedYtIds) { found ->
+                                        searchingAltYt = false
+                                        if (found) {
+                                            ytPlaybackError = null
+                                        } else if (state.playing && state.ytQueue.size > 1) {
+                                            ytPlaybackError = null
+                                            store.next(auto = true, fromVideoId = deckTrack.videoId)
+                                        } else {
+                                            ytPlaybackError = errMsg
+                                            store.syncYouTubePlaying(false)
+                                        }
+                                    }
+                                } else if (errMsg == null) {
+                                    ytPlaybackError = null
+                                } else if (!searchingAltYt) {
+                                    ytPlaybackError = errMsg
                                     store.syncYouTubePlaying(false)
                                 }
                             }
@@ -517,6 +552,8 @@ fun EssntApp(
                                 onOpenProfile = { store.setProfileSheetVisible(true) },
                                 onOpenReplay = { push(Route.Replay) },
                                 onOpenPlaylist = { push(Route.Playlist(it)) },
+                                onOpenLocalPlaylistMenu = { pid -> store.openPlaylistMenu(PlaylistMenuTarget.Local(pid)) },
+                                onOpenYouTubePlaylistMenu = { pl, tracks -> store.openPlaylistMenu(PlaylistMenuTarget.YouTube(pl, tracks)) },
                                 onOpenYouTubePlaylist = { pl ->
                                     store.openYouTubePlaylist(pl)
                                     push(Route.YouTubePlaylist(pl.id))
@@ -552,6 +589,7 @@ fun EssntApp(
                                 onRemoveHistory = { store.removeSearchHistory(it) },
                                 onClearHistory = { store.clearSearchHistory() },
                                 onOpenPlaylist = { push(Route.Playlist(it)) },
+                                onOpenLocalPlaylistMenu = { pid -> store.openPlaylistMenu(PlaylistMenuTarget.Local(pid)) },
                                 onOpenGenre = { push(Route.Genre(it)) },
                                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
                                 onOpenTrackMenu = { store.openTrackMenu(it) },
@@ -650,6 +688,7 @@ fun EssntApp(
                 onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
                 onRemoveLocalFromPlaylist = { pid, tid -> store.removeFromPlaylist(pid, tid) },
                 onRemoveYouTubeFromPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
+                onOpenPlaylistMenu = { pid -> store.openPlaylistMenu(PlaylistMenuTarget.Local(pid)) },
                 onOpenPlayer = { showPlayer = true }
             )
             is Route.Artist -> ArtistScreen(
@@ -708,6 +747,7 @@ fun EssntApp(
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                onOpenYouTubePlaylistMenu = { pl, tracks -> store.openPlaylistMenu(PlaylistMenuTarget.YouTube(pl, tracks)) },
                 onOpenPlayer = { showPlayer = true }
             )
             is Route.LibraryExperience -> LibraryExperienceScreen(
@@ -761,9 +801,30 @@ fun EssntApp(
                 onOpenTrackMenu = { store.openTrackMenu(it) }
             )
             is Route.Downloads -> DownloadsScreen(
+                state = state,
                 bottomPadding = listBottomPadding,
                 onBack = { pop() },
-                onOpenDownloadSettings = { push(Route.SettingsSection("descargas")) }
+                onPlayDownloaded = { entry, shuffle -> store.playDownloadedPlaylist(entry, shuffle) },
+                onOpenDownloadedPlaylist = { entry ->
+                    if (entry.isYouTubePlaylist) {
+                        val ytId = entry.id.removePrefix("yt_")
+                        val ytPl = state.ytUserPlaylists.firstOrNull { it.id == ytId }
+                            ?: YouTubePlaylist(
+                                id = ytId,
+                                title = entry.title,
+                                description = entry.description,
+                                itemCount = entry.ytTracks.size,
+                                thumbnailUrl = entry.ytTracks.firstOrNull()?.thumbnailUrl
+                            )
+                        store.openYouTubePlaylist(ytPl, entry.ytTracks)
+                        push(Route.YouTubePlaylist(ytPl.id))
+                    } else {
+                        push(Route.Playlist(entry.id))
+                    }
+                },
+                onDeleteDownload = { store.removeDownloadedPlaylist(it) },
+                onOpenDownloadSettings = { push(Route.SettingsSection("descargas")) },
+                onOpenStorageSettings = { push(Route.SettingsSection("almacenamiento")) }
             )
             is Route.LocalMusic -> LocalMusicScreen(
                 state = state,
@@ -900,7 +961,10 @@ fun EssntApp(
                         onOpenPlayer = { push(Route.Player) },
                         onTogglePlay = { store.togglePlay() },
                         onNext = { store.next() },
-                        compact = true
+                        compact = true,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            miniPlayerBounds = coords.boundsInRoot()
+                        }
                     )
                 }
             }
@@ -936,7 +1000,11 @@ fun EssntApp(
                                 onTogglePlay = { store.togglePlay() },
                                 onNext = { store.next() },
                                 compact = true,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onGloballyPositioned { coords ->
+                                        miniPlayerBounds = coords.boundsInRoot()
+                                    }
                             )
                         }
                         CollapsedPlusNavButton(
@@ -950,15 +1018,22 @@ fun EssntApp(
                     ) {
                         AnimatedVisibility(
                             visible = showMiniPlayer,
-                            enter = fadeIn() + slideInVertically { it / 2 },
-                            exit = fadeOut() + slideOutVertically { it / 2 }
+                            enter = if (showPlayer || playerCollapseProgress > 0.1f) {
+                                fadeIn(tween(110))
+                            } else {
+                                fadeIn() + slideInVertically { it / 2 }
+                            },
+                            exit = fadeOut(tween(120))
                         ) {
                             MiniPlayerBar(
                                 state = state,
                                 onOpenPlayer = { push(Route.Player) },
                                 onTogglePlay = { store.togglePlay() },
                                 onNext = { store.next() },
-                                compact = false
+                                compact = false,
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    miniPlayerBounds = coords.boundsInRoot()
+                                }
                             )
                         }
 
@@ -973,11 +1048,11 @@ fun EssntApp(
             }
         }
 
-        // Player Overlay (renders above the active tab & chrome so swipe-down reveals the app behind it)
+        // Player Overlay (renders above the active tab & chrome so swipe-down morphs right into the MiniPlayer)
         AnimatedVisibility(
             visible = showPlayer,
             enter = slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220)),
-            exit = fadeOut(tween(140)),
+            exit = fadeOut(tween(100)),
             modifier = Modifier.zIndex(2f)
         ) {
             PlayerScreen(
@@ -1060,7 +1135,11 @@ fun EssntApp(
                     backStack.clear()
                     backStack.add(Route.Tabs)
                     currentTab = MainTab.SEARCH
-                }
+                },
+                miniPlayerBounds = miniPlayerBounds,
+                hasBottomBar = showBottomBar,
+                navCollapsed = navCollapsed,
+                onCollapseProgress = { playerCollapseProgress = it }
             )
         }
 
@@ -1119,20 +1198,33 @@ fun EssntApp(
             url = activeTintYt?.thumbnailUrl,
             highResVideoId = activeTintYt?.videoId
         )
-        val activeTintLocalBmp = remember(activeTintLocal?.id) {
-            activeTintLocal?.let {
-                runCatching {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                    BitmapFactory.decodeResource(context.resources, Catalog.coverResOf(it), opts)
-                }.getOrNull()
+        val activeTintLocalBmp by produceState<android.graphics.Bitmap?>(initialValue = null, activeTintLocal?.id) {
+            value = activeTintLocal?.let {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                        BitmapFactory.decodeResource(context.resources, Catalog.coverResOf(it), opts)
+                    }.getOrNull()
+                }
             }
         }
-        val playerBubbleTint = if (showPlayer && state.getSettingBool("apariencia", "fondo")) {
-            val coverBmp = if (activeTintYt != null && (state.isPureYouTubeSession || activeTintLocal == null)) activeTintYtBmp else activeTintLocalBmp
-            val fallbackHex = activeTintLocal?.let { Catalog.tintOf(it) } ?: "#3A1A22"
-            extractAmbientCoverColors(coverBmp, parseHexColor(fallbackHex)).second
-        } else {
-            null
+        val coverBmpForTint = if (activeTintYt != null && (state.isPureYouTubeSession || activeTintLocal == null)) activeTintYtBmp else activeTintLocalBmp
+        val dynamicBgTint = state.getSettingBool("apariencia", "fondo")
+        val fallbackHexTint = activeTintLocal?.let { Catalog.tintOf(it) } ?: "#3A1A22"
+        val playerBubbleTint by produceState<Color?>(
+            initialValue = if (showPlayer && dynamicBgTint) parseHexColor(fallbackHexTint) else null,
+            showPlayer,
+            dynamicBgTint,
+            coverBmpForTint,
+            fallbackHexTint
+        ) {
+            value = if (showPlayer && dynamicBgTint) {
+                withContext(Dispatchers.Default) {
+                    extractAmbientCoverColors(coverBmpForTint, parseHexColor(fallbackHexTint)).second
+                }
+            } else {
+                null
+            }
         }
 
         // Global Sheets (Track menu, Playlist picker, Account switcher)
@@ -1197,6 +1289,23 @@ fun EssntApp(
             onDisconnectYouTube = { store.disconnectYouTubeAccount() },
             onCloseYouTubePlaylistPicker = { store.openYouTubePlaylistPicker(null) },
             onAddVideoToYouTubePlaylist = { pl, yt -> store.addVideoToYouTubePlaylist(pl, yt) },
+            onClosePlaylistMenu = { store.openPlaylistMenu(null) },
+            onDownloadLocalPlaylist = { store.downloadPlaylistById(it) },
+            onDownloadYouTubePlaylist = { pl, tracks -> store.downloadYouTubePlaylist(pl, tracks) },
+            onRemoveDownloadedPlaylist = { store.removeDownloadedPlaylist(it) },
+            onPlayLocalPlaylist = { pid, shuffle -> store.playLocalPlaylist(pid, shuffle) },
+            onPlayYouTubePlaylistQueue = { list, idx, src -> store.playYouTubeQueue(list, idx, src) },
+            onPlayPlaylistNext = { store.playPlaylistNext(it) },
+            onAddPlaylistToQueue = { store.addPlaylistToQueue(it) },
+            onEditPlaylist = { showPlayer = false; push(Route.PlaylistEdit(id = it)) },
+            onOpenExploreToAdd = {
+                showPlayer = false
+                backStack.clear()
+                backStack.add(Route.Tabs)
+                currentTab = MainTab.SEARCH
+            },
+            onSavePlaylistCopy = { store.savePlaylistCopyFromMenu(it) },
+            onDeletePlaylist = { store.deletePlaylist(it) },
             onToast = { store.showToast(it) },
             bubbleTintOverride = playerBubbleTint
         )

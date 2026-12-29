@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v9.4.0
+  # VIBEATS · v10.0.0
 
-  **Reproductor y plataforma musical nativa para Android con diseño *Liquid Glass*, motor de audio *EXTREME MODE*, fundido cruzado real de doble pista, letras sincronizadas con traducción inteligente y *VIBEMINT 2.0*.**
+  **Reproductor y plataforma musical nativa para Android con diseño *Liquid Glass*, portada animada estilo *Canvas*, descargas offline por playlist, motor de audio *EXTREME MODE*, fundido cruzado real de doble pista, letras sincronizadas con traducción inteligente y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v9.4.0%20(build%20940)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v10.0.0%20(build%201000)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,22 +21,23 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v9.4.0)
+## Características destacadas (v10.0.0)
 
-### Audio de alto impacto y transiciones
+### Audio de alto impacto, estabilidad y transiciones
+- **Reproducción continua estable:** sincronización atómica del estado deseado en el doble motor WebView para evitar saltos silenciosos donde avanza la portada sin iniciar el audio, recuperación automática ante pistas bloqueadas, gestión real de AudioFocus y temporizadores vivos en segundo plano.
 - **EXTREME MODE (procesamiento DSP real):** sistema de potencia sonora con activación independiente, medidor visual de potencia, control de intensidad y límites de seguridad combinando `LoudnessEnhancer`, `Equalizer`, `BassBoost`, foco de audio nativo y `DynamicsCompressorNode` en WebAudio.
-- **Crossfade Dual-Deck (0–12 s):** motor de fundido cruzado real con curva **equal-power** (`cos`/`sin`), temporización monotónica (`SystemClock.elapsedRealtime`), soporte para pista local y streaming, y latido persistente en `EssntPlaybackService` para funcionar dentro de la app, minimizada o con la pantalla bloqueada.
+- **Crossfade Dual-Deck (0–12 s):** motor de fundido cruzado real con curva **equal-power** (`cos`/`sin`), temporización monotónica (`SystemClock.elapsedRealtime`), soporte para pista local y streaming, y latido persistente en `EssntPlaybackService`.
 - **Gestión de salida y batería Bluetooth real:** lectura del nivel de batería en auriculares TWS (izquierdo, derecho y estuche cuando el hardware lo reporta) o parlantes conectados, además de cambio rápido de dispositivo desde el reproductor.
 
-### Experiencia visual y usabilidad
-- **Interfaz Liquid Glass adaptativa:** tema claro blanco puro y tema oscuro negro profundo con fondos cromáticos desenfocados extraídos dinámicamente de la portada activa.
-- **Modo Horizontal (Landscape):** barra lateral flotante (`NavigationRail`) y reproductor de dos paneles optimizado para pantallas anchas, tablets y uso horizontal.
-- **Aislamiento táctil preciso:** reproductor expandido con bloqueo de propagación de toques en zonas vacías y soporte completo para alta tasa de refresco (90/120/144 Hz+).
+### Experiencia visual, portadas Canvas y descargas
+- **Portadas animadas estilo Canvas (opcional):** movimiento orgánico continuo en las portadas del reproductor (`PORTADA` y modo horizontal) activable o desactivable desde **Configuración → Apariencia** manteniendo intacto el tamaño y estética.
+- **Descargas offline por playlist y almacenamiento real:** nuevo menú de opciones **3 puntos (`⋮`)** en playlists con descarga al almacenamiento interno de la app (sin pedir permisos adicionales), gestión en **Descargas** y cálculo real de bytes en **Configuración → Almacenamiento**.
+- **Interfaz Liquid Glass adaptativa y Modo Horizontal:** tema claro blanco puro y tema oscuro negro profundo, barra lateral flotante (`NavigationRail`), reproductor de dos paneles, gesto de cierre deslizando hacia abajo y aislamiento táctil preciso.
 
 ### Descubrimiento, letras y analítica
-- **Motor de búsqueda optimizado:** expansión progresiva de consultas sin restringir resultados a *"official audio"*, normalización sin tildes, puntuación por relevancia musical, preservación de variantes (*live*, *remix*, *acoustic*) y filtrado de videos eliminados o ruido.
+- **Motor de búsqueda optimizado:** expansión progresiva de consultas sin restringir resultados a *"official audio"*, normalización sin tildes, puntuación por relevancia musical, preservación de variantes (*live*, *remix*, *acoustic*) y filtrado de ruido.
 - **Letras sincronizadas + Traducción inteligente:** cliente LRCLIB en tiempo real con desplazamiento por verso, división de duetos y traducción automática al idioma seleccionado en la app.
-- **VIBEMINT 2.0:** resumen anual interactivo de 14 capítulos con datos 100 % reales (Top 10 canciones, artistas y álbumes verificados, Top 5 géneros, gráfico mensual, horarios de escucha, personalidad dinámica, cuenta regresiva del 1 de diciembre al 1 de enero y tarjetas PNG exportables de `1080×1920`).
+- **VIBEMINT 2.0:** resumen anual interactivo de 14 capítulos con datos 100 % reales y tarjetas PNG exportables de `1080×1920`.
 - **Biblioteca y listas externas:** creación de playlists, listas COLAB, importación desde enlaces de YouTube / YouTube Music / Spotify y reproductor nativo para archivos locales (`OpenMultipleDocuments`).
 
 ---
@@ -67,10 +68,10 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK:** `lanzamientos/VIBEATS-v9.4.0.apk`
-- **Versión:** `9.4.0` (`versionCode = 940`)
+- **Archivo APK:** `lanzamientos/VIBEATS-v10.0.0.apk`
+- **Versión:** `10.0.0` (`versionCode = 1000`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
-- **Verificación SHA-256:** `lanzamientos/VIBEATS-v9.4.0.apk.sha256`
+- **Verificación SHA-256:** `lanzamientos/VIBEATS-v10.0.0.apk.sha256`
 
 ### Compilar desde código fuente
 ```sh

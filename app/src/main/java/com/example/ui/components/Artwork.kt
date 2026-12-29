@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -395,7 +397,9 @@ fun PlaylistTile(
     playlist: Playlist,
     localTracks: List<Track>,
     onClick: () -> Unit,
-    width: Dp = 154.dp
+    width: Dp = 154.dp,
+    isDownloaded: Boolean = false,
+    onMore: (() -> Unit)? = null
 ) {
     val visuals = LocalEssntVisuals.current
     val tracks = playlist.trackIds.mapNotNull { Catalog.getTrack(it, localTracks) }
@@ -407,32 +411,72 @@ fun PlaylistTile(
             .clickable(onClick = onClick)
             .padding(bottom = 4.dp)
     ) {
-        if (tracks.isEmpty() && playlist.ytTracks.isNotEmpty()) {
-            RemoteCoverImage(
-                url = playlist.ytTracks.first().thumbnailUrl,
-                highResVideoId = playlist.ytTracks.first().videoId,
-                size = width,
-                radius = 16.dp,
-                contentDescription = playlist.title
-            )
-        } else {
-            MosaicCover(tracks = tracks, size = width, radius = 16.dp)
+        Box(modifier = Modifier.size(width)) {
+            if (tracks.isEmpty() && playlist.ytTracks.isNotEmpty()) {
+                RemoteCoverImage(
+                    url = playlist.ytTracks.first().thumbnailUrl,
+                    highResVideoId = playlist.ytTracks.first().videoId,
+                    size = width,
+                    radius = 16.dp,
+                    contentDescription = playlist.title
+                )
+            } else {
+                MosaicCover(tracks = tracks, size = width, radius = 16.dp)
+            }
+            if (isDownloaded) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.72f))
+                ) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.DownloadDone,
+                        contentDescription = "Descargada",
+                        tint = OnArt.fg,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = playlist.title,
-            style = MaterialTheme.typography.titleSmall,
-            color = visuals.foreground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "${playlist.owner} · $totalCount ${if (totalCount == 1) "pista" else "pistas"}",
-            style = MaterialTheme.typography.bodySmall,
-            color = visuals.mutedForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = visuals.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${playlist.owner} · $totalCount ${if (totalCount == 1) "pista" else "pistas"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = visuals.mutedForeground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (onMore != null) {
+                androidx.compose.material3.IconButton(
+                    onClick = onMore,
+                    modifier = Modifier.testTag("playlist_tile_more_${playlist.id}")
+                ) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.MoreVert,
+                        contentDescription = "Opciones de ${playlist.title}",
+                        tint = visuals.mutedForeground,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

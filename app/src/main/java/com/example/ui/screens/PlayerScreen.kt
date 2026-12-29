@@ -20,6 +20,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -40,6 +41,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -48,11 +51,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -127,6 +133,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -149,10 +156,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -160,8 +169,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
 import com.example.audio.AudioDeviceKind
 import com.example.audio.AudioOutputManager
 import com.example.audio.ConnectedAudioDevice
@@ -186,8 +197,10 @@ import com.example.ui.theme.OnArt
 import com.example.ui.theme.extractAmbientCoverColors
 import com.example.ui.theme.mixColor
 import com.example.ui.theme.parseHexColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class PlayerMode { COVER, LYRICS, QUEUE }
 private enum class MediaView { PORTADA, VIDEO }
@@ -252,7 +265,11 @@ fun PlayerScreen(
     onRetryYouTube: () -> Unit = {},
     onFindAlternateYouTube: () -> Unit = {},
     onVideoSlotBoundsChanged: (Rect?) -> Unit = {},
-    onOpenSearch: () -> Unit
+    onOpenSearch: () -> Unit,
+    miniPlayerBounds: Rect? = null,
+    hasBottomBar: Boolean = true,
+    navCollapsed: Boolean = false,
+    onCollapseProgress: (Float) -> Unit = {}
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
@@ -280,15 +297,37 @@ fun PlayerScreen(
     }
 
     val dismissOffset = remember { Animatable(0f) }
-    val collapseProgress = (dismissOffset.value / 900f).coerceIn(0f, 1f)
+    val density = LocalDensity.current
+    var maxCollapseTravelPx by remember { mutableFloatStateOf(1600f) }
+    var isClosingPlayer by remember { mutableStateOf(false) }
 
     fun animateClose() {
+        if (isClosingPlayer) return
+        isClosingPlayer = true
         scope.launch {
             dismissOffset.animateTo(
-                targetValue = 1800f,
-                animationSpec = tween(durationMillis = 260)
+                targetValue = maxCollapseTravelPx,
+                animationSpec = tween(durationMillis = 270, easing = FastOutSlowInEasing)
             )
             onClose()
+        }
+    }
+
+    fun settleDismissDrag(lastDeltaY: Float) {
+        scope.launch {
+            val shouldDismiss = dismissOffset.value > maxCollapseTravelPx * 0.16f ||
+                (lastDeltaY > 14f && dismissOffset.value > 28f)
+            if (shouldDismiss) {
+                animateClose()
+            } else {
+                dismissOffset.animateTo(
+                    0f,
+                    spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
         }
     }
 
@@ -344,11 +383,61 @@ fun PlayerScreen(
         animationSpec = tween(durationMillis = 650),
         label = "playerTint"
     )
-    val artScale by animateFloatAsState(
-        targetValue = if (state.playing || !breathes) 1.03f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessVeryLow),
-        label = "fullArtScale"
+    val canvasBlend by animateFloatAsState(
+        targetValue = if (breathes && !visuals.reduceMotion && state.playing) 1f else 0f,
+        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        label = "canvasBlend"
     )
+    val canvasTransition = rememberInfiniteTransition(label = "coverCanvas")
+    val rawCanvasScale by canvasTransition.animateFloat(
+        initialValue = 1.04f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 7600, easing = FastOutSlowInEasing),
+            repeatMode = AnimRepeatMode.Reverse
+        ),
+        label = "canvasScale"
+    )
+    val rawCanvasShiftX by canvasTransition.animateFloat(
+        initialValue = -14f,
+        targetValue = 14f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9400, easing = FastOutSlowInEasing),
+            repeatMode = AnimRepeatMode.Reverse
+        ),
+        label = "canvasShiftX"
+    )
+    val rawCanvasShiftY by canvasTransition.animateFloat(
+        initialValue = -10f,
+        targetValue = 10f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6600, easing = FastOutSlowInEasing),
+            repeatMode = AnimRepeatMode.Reverse
+        ),
+        label = "canvasShiftY"
+    )
+    val rawCanvasRot by canvasTransition.animateFloat(
+        initialValue = -1.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 11200, easing = FastOutSlowInEasing),
+            repeatMode = AnimRepeatMode.Reverse
+        ),
+        label = "canvasRot"
+    )
+    val rawCanvasSheen by canvasTransition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6800, easing = LinearEasing),
+            repeatMode = AnimRepeatMode.Restart
+        ),
+        label = "canvasSheen"
+    )
+    val canvasScale = 1f + (rawCanvasScale - 1f) * canvasBlend
+    val canvasShiftX = rawCanvasShiftX * canvasBlend
+    val canvasShiftY = rawCanvasShiftY * canvasBlend
+    val canvasRot = rawCanvasRot * canvasBlend
 
     val bgBrush = Brush.verticalGradient(
         colors = if (visuals.highContrastPlayer) {
@@ -363,24 +452,31 @@ fun PlayerScreen(
         }
     )
 
-    val dynamicCorner = (collapseProgress * 32f).dp
     val showVideoCard = mode == PlayerMode.COVER && mediaView == MediaView.VIDEO
     val showFullBleedArt = mode == PlayerMode.COVER && mediaView == MediaView.PORTADA
     val ytCoverBitmap = rememberRemoteBitmap(
         url = activeYt?.thumbnailUrl,
         highResVideoId = activeYt?.videoId
     )
-    val localCoverBitmap = remember(track?.id) {
-        track?.let {
-            runCatching {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                BitmapFactory.decodeResource(context.resources, Catalog.coverResOf(it), opts)
-            }.getOrNull()
+    val localCoverBitmap by produceState<Bitmap?>(initialValue = null, track?.id) {
+        value = track?.let {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    BitmapFactory.decodeResource(context.resources, Catalog.coverResOf(it), opts)
+                }.getOrNull()
+            }
         }
     }
     val activeCoverBitmap = if (activeYt != null && (isPureYt || track == null)) ytCoverBitmap else localCoverBitmap
-    val ambientPalette = remember(activeCoverBitmap, baseTint) {
-        extractAmbientCoverColors(activeCoverBitmap, baseTint)
+    val ambientPalette by produceState(
+        initialValue = Triple(baseTint, baseTint, baseTint),
+        activeCoverBitmap,
+        baseTint
+    ) {
+        value = withContext(Dispatchers.Default) {
+            extractAmbientCoverColors(activeCoverBitmap, baseTint)
+        }
     }
     val ambientTop by animateColorAsState(ambientPalette.first, tween(650), label = "ambientTop")
     val ambientMid by animateColorAsState(ambientPalette.second, tween(650), label = "ambientMid")
@@ -389,28 +485,98 @@ fun PlayerScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                val dy = dismissOffset.value.coerceAtLeast(0f)
-                translationY = dy
-                val p = (dy / 900f).coerceIn(0f, 1f)
-                scaleX = 1f - 0.06f * p
-                scaleY = 1f - 0.06f * p
-                shadowElevation = if (p > 0.01f) 32f else 0f
-            }
-            .clip(RoundedCornerShape(topStart = dynamicCorner, topEnd = dynamicCorner))
-            .background(
-                Brush.verticalGradient(
-                    colors = if (visuals.highContrastPlayer) {
-                        listOf(mixColor(ambientTop, Color.Black, 0.42f), mixColor(ambientMid, Color.Black, 0.56f), mixColor(ambientBottom, Color.Black, 0.64f))
-                    } else {
-                        listOf(ambientTop, ambientMid, ambientBottom)
-                    }
-                )
-            )
             .blockBackgroundTouches()
     ) {
-        // Full-bleed blurred cover layer diffusing artwork seamlessly from top to bottom
-        if (activeCoverBitmap != null && tinted) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+        val useSideRail = isLandscape && hasBottomBar
+        val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val fallbackLeftDp = when {
+            useSideRail -> 94.dp
+            !isLandscape && hasBottomBar && navCollapsed -> 76.dp
+            else -> 14.dp
+        }
+        val fallbackRightDp = when {
+            useSideRail -> 16.dp
+            !isLandscape && hasBottomBar && navCollapsed -> 76.dp
+            else -> 14.dp
+        }
+        val fallbackHeightDp = if (useSideRail || (!isLandscape && hasBottomBar && navCollapsed)) 54.dp else 62.dp
+        val fallbackBottomDp = when {
+            !isLandscape && hasBottomBar && !navCollapsed -> navBottomDp + 88.dp
+            else -> navBottomDp + 10.dp
+        }
+        val targetLeftDp = miniPlayerBounds?.let { with(density) { it.left.toDp().coerceAtLeast(0.dp) } } ?: fallbackLeftDp
+        val targetRightDp = miniPlayerBounds?.let {
+            with(density) { (maxWidth.toPx() - it.right).coerceAtLeast(0f).toDp() }
+        } ?: fallbackRightDp
+        val targetBottomDp = miniPlayerBounds?.let {
+            with(density) { (maxHeight.toPx() - it.bottom).coerceAtLeast(0f).toDp() }
+        } ?: fallbackBottomDp
+        val targetHeightDp = miniPlayerBounds?.let {
+            with(density) { it.height.toDp().coerceAtLeast(44.dp) }
+        } ?: fallbackHeightDp
+        val targetTopDp = miniPlayerBounds?.let {
+            with(density) { it.top.toDp().coerceAtLeast(0.dp) }
+        } ?: (maxHeight - targetHeightDp - targetBottomDp).coerceAtLeast(0.dp)
+
+        val maxHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+        val targetTopPx = with(density) { targetTopDp.toPx() }
+        val computedTravelPx = targetTopPx.coerceIn(220f, maxHeightPx)
+        LaunchedEffect(computedTravelPx) {
+            maxCollapseTravelPx = computedTravelPx
+        }
+        val collapseProgress = (dismissOffset.value / computedTravelPx).coerceIn(0f, 1f)
+        val easedCollapse = FastOutSlowInEasing.transform(collapseProgress)
+
+        LaunchedEffect(collapseProgress) {
+            onCollapseProgress(collapseProgress)
+            if (collapseProgress >= 0.03f) {
+                onVideoSlotBoundsChanged(null)
+            }
+        }
+
+        val leftMargin = lerp(0.dp, targetLeftDp, easedCollapse)
+        val rightMargin = lerp(0.dp, targetRightDp, easedCollapse)
+        val topMargin = lerp(0.dp, targetTopDp, easedCollapse)
+        val bottomMargin = lerp(0.dp, targetBottomDp, easedCollapse)
+        val dynamicCorner = lerp(0.dp, 32.dp, easedCollapse)
+        val fullContentAlpha = (1f - collapseProgress * 1.65f).coerceIn(0f, 1f)
+        val miniPreviewAlpha = ((collapseProgress - 0.14f) / 0.50f).coerceIn(0f, 1f)
+
+        // Subtle backdrop scrim while player shrinks down into the mini-player dock
+        if (collapseProgress > 0.002f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = (0.42f * (1f - easedCollapse)).coerceIn(0f, 0.42f)))
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = leftMargin, end = rightMargin, top = topMargin, bottom = bottomMargin)
+                .graphicsLayer {
+                    shadowElevation = if (collapseProgress > 0.01f) 24f * (1f - collapseProgress * 0.25f) else 0f
+                }
+                .clip(RoundedCornerShape(dynamicCorner))
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (visuals.highContrastPlayer) {
+                            listOf(mixColor(ambientTop, Color.Black, 0.42f), mixColor(ambientMid, Color.Black, 0.56f), mixColor(ambientBottom, Color.Black, 0.64f))
+                        } else {
+                            listOf(ambientTop, ambientMid, ambientBottom)
+                        }
+                    )
+                )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = fullContentAlpha }
+            ) {
+                // Full-bleed blurred cover layer diffusing artwork seamlessly from top to bottom
+                if (activeCoverBitmap != null && tinted) {
             Image(
                 bitmap = activeCoverBitmap.asImageBitmap(),
                 contentDescription = null,
@@ -437,12 +603,9 @@ fun PlayerScreen(
             )
         }
 
-        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
-
         // Full-Screen Edge-to-Edge Cover Artwork in PORTADA mode with seamless DstIn alpha fade (zero hard separation)
         if (showFullBleedArt && !isLandscape) {
             val swipePlayerEnabled = state.getSettingBool("gestos", "deslizarReproductor")
-            var totalDrag by remember { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -462,28 +625,67 @@ fun PlayerScreen(
                             blendMode = BlendMode.DstIn
                         )
                     }
-                    .pointerInput(track?.id ?: activeYt?.videoId, swipePlayerEnabled) {
-                        if (swipePlayerEnabled) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    if (totalDrag < -110f) onNext()
-                                    else if (totalDrag > 110f) onPrevious()
-                                    totalDrag = 0f
-                                },
-                                onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount }
-                            )
+                    .pointerInput(track?.id ?: activeYt?.videoId, swipePlayerEnabled, computedTravelPx) {
+                        val slop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var dx = 0f
+                            var dy = 0f
+                            var axis = 0 // 0=undecided, 1=horizontal skip, 2=vertical dismiss-down
+                            var lastDyStep = 0f
+                            var trackedDragPx = dismissOffset.value
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: break
+                                if (!change.pressed) {
+                                    if (axis == 1 && swipePlayerEnabled) {
+                                        if (dx < -110f) onNext()
+                                        else if (dx > 110f) onPrevious()
+                                    } else if (axis == 2) {
+                                        settleDismissDrag(lastDyStep)
+                                    }
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                dx += delta.x
+                                dy += delta.y
+                                if (axis == 0) {
+                                    if (dy > slop && dy > abs(dx) * 1.15f) {
+                                        axis = 2
+                                        trackedDragPx = dismissOffset.value
+                                    } else if (swipePlayerEnabled && abs(dx) > slop && abs(dx) > abs(dy) * 1.15f) {
+                                        axis = 1
+                                    }
+                                }
+                                if (axis == 2) {
+                                    change.consume()
+                                    lastDyStep = delta.y
+                                    trackedDragPx = (trackedDragPx + delta.y).coerceIn(0f, computedTravelPx)
+                                    val snapTarget = trackedDragPx
+                                    scope.launch { dismissOffset.snapTo(snapTarget) }
+                                } else if (axis == 1) {
+                                    change.consume()
+                                }
+                            }
                         }
                     }
             ) {
+                val canvasMotionModifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = canvasScale
+                        scaleY = canvasScale
+                        translationX = canvasShiftX
+                        translationY = canvasShiftY
+                        rotationZ = canvasRot
+                    }
                 if (activeYt != null && (isPureYt || track == null)) {
                     if (ytCoverBitmap != null) {
                         Image(
                             bitmap = ytCoverBitmap.asImageBitmap(),
                             contentDescription = activeYt.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .scale(artScale)
+                            modifier = canvasMotionModifier
                         )
                     } else {
                         Box(
@@ -517,11 +719,32 @@ fun PlayerScreen(
                             painter = painterResource(id = Catalog.coverResOf(activeTrack)),
                             contentDescription = activeTrack.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .scale(artScale)
+                            modifier = canvasMotionModifier
                         )
                     }
+                }
+
+                if (canvasBlend > 0.02f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                drawContent()
+                                val centerX = size.width * rawCanvasSheen
+                                val centerY = size.height * (0.4f + (rawCanvasSheen * 0.2f))
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.White.copy(alpha = 0.07f * canvasBlend),
+                                            Color.Transparent
+                                        ),
+                                        start = Offset(centerX - size.width * 0.35f, centerY - size.height * 0.35f),
+                                        end = Offset(centerX + size.width * 0.35f, centerY + size.height * 0.35f)
+                                    )
+                                )
+                            }
+                    )
                 }
 
                 Box(
@@ -590,21 +813,49 @@ fun PlayerScreen(
                             .then(
                                 if (showVideoCard && activeYt != null) {
                                     Modifier.onGloballyPositioned { coords ->
-                                        onVideoSlotBoundsChanged(coords.boundsInRoot())
+                                        if (collapseProgress < 0.03f) {
+                                            onVideoSlotBoundsChanged(coords.boundsInRoot())
+                                        }
                                     }
                                 } else {
-                                    Modifier
+                                    var landArtLastDy by remember { mutableFloatStateOf(0f) }
+                                    var landArtTrackedPx by remember { mutableFloatStateOf(0f) }
+                                    Modifier.pointerInput(computedTravelPx) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                landArtLastDy = 0f
+                                                landArtTrackedPx = dismissOffset.value
+                                            },
+                                            onDragEnd = { settleDismissDrag(landArtLastDy) },
+                                            onDragCancel = { settleDismissDrag(0f) },
+                                            onVerticalDrag = { _, dragAmount ->
+                                                landArtLastDy = dragAmount
+                                                landArtTrackedPx = (landArtTrackedPx + dragAmount).coerceIn(0f, computedTravelPx)
+                                                val snapTarget = landArtTrackedPx
+                                                scope.launch { dismissOffset.snapTo(snapTarget) }
+                                            }
+                                        )
+                                    }
                                 }
                             )
                     ) {
                         if (!(showVideoCard && activeYt != null)) {
+                            val landCanvasModifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = canvasScale
+                                    scaleY = canvasScale
+                                    translationX = canvasShiftX * 0.7f
+                                    translationY = canvasShiftY * 0.7f
+                                    rotationZ = canvasRot * 0.8f
+                                }
                             if (activeYt != null && (isPureYt || track == null)) {
                                 if (ytCoverBitmap != null) {
                                     Image(
                                         bitmap = ytCoverBitmap.asImageBitmap(),
                                         contentDescription = activeYt.title,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = landCanvasModifier
                                     )
                                 } else {
                                     Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = OnArt.fg.copy(alpha = 0.3f), modifier = Modifier.size(64.dp))
@@ -614,7 +865,29 @@ fun PlayerScreen(
                                     painter = painterResource(id = Catalog.coverResOf(track)),
                                     contentDescription = track.title,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = landCanvasModifier
+                                )
+                            }
+                            if (canvasBlend > 0.02f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .drawWithContent {
+                                            drawContent()
+                                            val centerX = size.width * rawCanvasSheen
+                                            val centerY = size.height * (0.4f + (rawCanvasSheen * 0.2f))
+                                            drawRect(
+                                                brush = Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color.Transparent,
+                                                        Color.White.copy(alpha = 0.07f * canvasBlend),
+                                                        Color.Transparent
+                                                    ),
+                                                    start = Offset(centerX - size.width * 0.35f, centerY - size.height * 0.35f),
+                                                    end = Offset(centerX + size.width * 0.35f, centerY + size.height * 0.35f)
+                                                )
+                                            )
+                                        }
                                 )
                             }
                         }
@@ -635,11 +908,30 @@ fun PlayerScreen(
                         .weight(0.54f)
                         .fillMaxHeight()
                 ) {
-                    // Compact top bar with source + close button
+                    // Compact top bar with source + swipe-down/tap close button
+                    var landLastDy by remember { mutableFloatStateOf(0f) }
+                    var landTrackedPx by remember { mutableFloatStateOf(0f) }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(computedTravelPx) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        landLastDy = 0f
+                                        landTrackedPx = dismissOffset.value
+                                    },
+                                    onDragEnd = { settleDismissDrag(landLastDy) },
+                                    onDragCancel = { settleDismissDrag(0f) },
+                                    onVerticalDrag = { _, dragAmount ->
+                                        landLastDy = dragAmount
+                                        landTrackedPx = (landTrackedPx + dragAmount).coerceIn(0f, computedTravelPx)
+                                        val snapTarget = landTrackedPx
+                                        scope.launch { dismissOffset.snapTo(snapTarget) }
+                                    }
+                                )
+                            }
                     ) {
                         Text(
                             text = "Reproduciendo desde ${state.source}",
@@ -931,53 +1223,40 @@ fun PlayerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 10.dp)
+                .padding(start = 24.dp, end = 24.dp, bottom = 10.dp)
         ) {
-            // Interactive swipe-down grabber handle + source header (hides after 6s in immersive lyrics)
+            // Interactive swipe-down grabber handle + source header (starts from very top status edge, hides after 6s in immersive lyrics)
             AnimatedVisibility(
                 visible = !(mode == PlayerMode.LYRICS && immersiveLyrics),
                 enter = fadeIn(tween(260)) + expandVertically(tween(280)),
                 exit = fadeOut(tween(320)) + shrinkVertically(tween(320))
             ) {
+                var headerLastDy by remember { mutableFloatStateOf(0f) }
+                var headerTrackedPx by remember { mutableFloatStateOf(0f) }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(Unit) {
+                        .pointerInput(computedTravelPx) {
                             detectVerticalDragGestures(
-                                onDragEnd = {
-                                    scope.launch {
-                                        if (dismissOffset.value > 220f) {
-                                            dismissOffset.animateTo(1800f, tween(240))
-                                            onClose()
-                                        } else {
-                                            dismissOffset.animateTo(
-                                                0f,
-                                                spring(
-                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                    stiffness = Spring.StiffnessMediumLow
-                                                )
-                                            )
-                                        }
-                                    }
+                                onDragStart = {
+                                    headerLastDy = 0f
+                                    headerTrackedPx = dismissOffset.value
                                 },
-                                onDragCancel = {
-                                    scope.launch {
-                                        dismissOffset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
-                                    }
-                                },
+                                onDragEnd = { settleDismissDrag(headerLastDy) },
+                                onDragCancel = { settleDismissDrag(0f) },
                                 onVerticalDrag = { _, dragAmount ->
-                                    scope.launch {
-                                        val next = (dismissOffset.value + dragAmount).coerceAtLeast(0f)
-                                        dismissOffset.snapTo(next)
-                                    }
+                                    headerLastDy = dragAmount
+                                    headerTrackedPx = (headerTrackedPx + dragAmount).coerceIn(0f, computedTravelPx)
+                                    val snapTarget = headerTrackedPx
+                                    scope.launch { dismissOffset.snapTo(snapTarget) }
                                 }
                             )
                         }
                         .clickable { animateClose() }
-                        .padding(top = 6.dp, bottom = 6.dp)
+                        .statusBarsPadding()
+                        .padding(top = 12.dp, bottom = 14.dp)
                         .testTag("player_close_handle")
                 ) {
                     Box(
@@ -1062,7 +1341,9 @@ fun PlayerScreen(
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
                             .onGloballyPositioned { coords ->
-                                onVideoSlotBoundsChanged(coords.boundsInRoot())
+                                if (collapseProgress < 0.03f) {
+                                    onVideoSlotBoundsChanged(coords.boundsInRoot())
+                                }
                             }
                     )
                 }
@@ -1804,6 +2085,103 @@ fun PlayerScreen(
             }
         }
         }
+
+                // Fallback Top Edge Swipe-Down Zone when immersive lyrics hides the header
+                if (!isLandscape && mode == PlayerMode.LYRICS && immersiveLyrics) {
+                    var topEdgeLastDy by remember { mutableFloatStateOf(0f) }
+                    var topEdgeTrackedPx by remember { mutableFloatStateOf(0f) }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(52.dp)
+                            .pointerInput(computedTravelPx) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        topEdgeLastDy = 0f
+                                        topEdgeTrackedPx = dismissOffset.value
+                                    },
+                                    onDragEnd = { settleDismissDrag(topEdgeLastDy) },
+                                    onDragCancel = { settleDismissDrag(0f) },
+                                    onVerticalDrag = { _, dragAmount ->
+                                        topEdgeLastDy = dragAmount
+                                        topEdgeTrackedPx = (topEdgeTrackedPx + dragAmount).coerceIn(0f, computedTravelPx)
+                                        val snapTarget = topEdgeTrackedPx
+                                        scope.launch { dismissOffset.snapTo(snapTarget) }
+                                    }
+                                )
+                            }
+                    )
+                }
+            } // end full-content alpha Box
+
+            // Mini-Player Dock Morph Preview (fades in smoothly as the full player tucks into the mini-player pill)
+            if (miniPreviewAlpha > 0.01f) {
+                val miniTitle = if (track != null) track.title else activeYt?.title.orEmpty()
+                val miniSubtitle = if (track != null) Catalog.artistNames(track) else activeYt?.channelTitle.orEmpty()
+                val miniArtSize = if (isLandscape) 36.dp else 42.dp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = miniPreviewAlpha }
+                        .padding(start = 10.dp, end = 6.dp)
+                ) {
+                    if (activeYt != null && (isPureYt || track == null)) {
+                        RemoteCoverImage(
+                            url = activeYt.thumbnailUrl,
+                            highResVideoId = activeYt.videoId,
+                            size = miniArtSize,
+                            radius = if (isLandscape) 18.dp else 12.dp,
+                            contentDescription = miniTitle
+                        )
+                    } else if (track != null) {
+                        CoverImage(
+                            resId = Catalog.coverResOf(track),
+                            size = miniArtSize,
+                            radius = if (isLandscape) 18.dp else 12.dp,
+                            contentDescription = miniTitle
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = miniTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = OnArt.fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!isLandscape) {
+                            Text(
+                                text = miniSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OnArt.dim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(onClick = onTogglePlay) {
+                        Icon(
+                            imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (state.playing) "Pausar" else "Reproducir",
+                            tint = OnArt.fg,
+                            modifier = Modifier.size(if (isLandscape) 25.dp else 28.dp)
+                        )
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Siguiente",
+                            tint = OnArt.fg,
+                            modifier = Modifier.size(if (isLandscape) 24.dp else 26.dp)
+                        )
+                    }
+                }
+            }
+        } // end morphing Player Card Box
     }
 
     // Connected Audio & Bluetooth Devices Push Bubble (cover-tinted)
