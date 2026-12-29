@@ -1,5 +1,12 @@
 # Changelog — VIBEATS
 
+## [10.1.0] — 2026-12-29 (versionCode 1010)
+### Navegación gestual restaurada: salida por scroll en letras y encaje superior al minireproductor
+- **Salida por scroll en visualización completa de letras (`LyricsView`):**
+  - Al deslizar o hacer scroll hacia arriba en letras sincronizadas, texto plano, carga o vistas cortas se muestran inmediatamente los controles ocultos (con reinicio del temporizador inmersivo de 6 s) y el desplazamiento adicional hacia arriba sale limpiamente de la vista de letras hacia el reproductor principal (`PORTADA` / `VIDEO`) sin eliminar ninguna función existente.
+- **Deslizante superior de cierre con efecto de encaje en el minireproductor:**
+  - Gestos unificados en la barra superior del reproductor expandido (`player_close_handle`), zona superior de `MediaView.VIDEO`, cabecera en modo horizontal y franja superior en letras inmersivas para contraer progresivamente el reproductor grande y meterlo con precisión dentro del minireproductor inferior.
+
 ## [10.0.0] — 2026-12-29 (versionCode 1000)
 ### Salto generacional: Estabilidad de audio, menús de playlist (⋮), Descargas offline y Portadas estilo Canvas
 - **Corrección integral de salto sin audio, paradas aleatorias y bloqueos (ANR):**

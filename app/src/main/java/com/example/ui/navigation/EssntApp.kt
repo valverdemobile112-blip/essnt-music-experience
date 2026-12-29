@@ -288,7 +288,7 @@ fun EssntApp(
         currentRoute !is Route.SettingsSection && currentRoute !is Route.SettingsChoice &&
         currentRoute !is Route.Updater && currentRoute !is Route.Modules &&
         currentRoute !is Route.Backup && currentRoute !is Route.MyDashboard
-    val showMiniPlayer = canShowMiniPlayer && (!showPlayer || playerCollapseProgress > 0.35f)
+    val showMiniPlayer = canShowMiniPlayer && (!showPlayer || playerCollapseProgress > 0.18f)
 
     var navCollapsed by remember { mutableStateOf(false) }
     LaunchedEffect(currentRoute, currentTab) {
@@ -1052,7 +1052,7 @@ fun EssntApp(
         AnimatedVisibility(
             visible = showPlayer,
             enter = slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220)),
-            exit = fadeOut(tween(100)),
+            exit = fadeOut(tween(55)),
             modifier = Modifier.zIndex(2f)
         ) {
             PlayerScreen(

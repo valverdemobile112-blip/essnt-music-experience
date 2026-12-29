@@ -136,6 +136,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -284,8 +285,9 @@ fun PlayerScreen(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var editingQueue by remember { mutableStateOf(false) }
     var immersiveLyrics by remember { mutableStateOf(false) }
+    var lyricsInteractionTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(mode, state.playing, immersiveLyrics, track?.id, activeYt?.videoId) {
+    LaunchedEffect(mode, state.playing, immersiveLyrics, lyricsInteractionTick, track?.id, activeYt?.videoId) {
         if (mode != PlayerMode.LYRICS || !state.playing) {
             immersiveLyrics = false
         } else if (!immersiveLyrics) {
@@ -301,13 +303,21 @@ fun PlayerScreen(
     var maxCollapseTravelPx by remember { mutableFloatStateOf(1600f) }
     var isClosingPlayer by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        isClosingPlayer = false
+        dismissOffset.snapTo(0f)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onCollapseProgress(0f) }
+    }
+
     fun animateClose() {
         if (isClosingPlayer) return
         isClosingPlayer = true
         scope.launch {
             dismissOffset.animateTo(
                 targetValue = maxCollapseTravelPx,
-                animationSpec = tween(durationMillis = 270, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
             )
             onClose()
         }
@@ -316,10 +326,11 @@ fun PlayerScreen(
     fun settleDismissDrag(lastDeltaY: Float) {
         scope.launch {
             val shouldDismiss = dismissOffset.value > maxCollapseTravelPx * 0.16f ||
-                (lastDeltaY > 14f && dismissOffset.value > 28f)
+                (lastDeltaY > 12f && dismissOffset.value > 24f)
             if (shouldDismiss) {
                 animateClose()
             } else {
+                isClosingPlayer = false
                 dismissOffset.animateTo(
                     0f,
                     spring(
@@ -1118,10 +1129,12 @@ fun PlayerScreen(
                                         isPlaying = state.playing,
                                         sampleTrackId = track.id,
                                         state = state,
+                                        isImmersive = false,
                                         onSeek = onSeek,
                                         onRetry = { onLoadLyrics(track) },
                                         onToggleSmartTranslation = onToggleSmartTranslation,
-                                        onRevealControls = { mode = PlayerMode.COVER }
+                                        onRevealControls = { mode = PlayerMode.COVER },
+                                        onExitLyrics = { mode = PlayerMode.COVER }
                                     )
                                 } else if (activeYt != null) {
                                     LyricsView(
@@ -1130,10 +1143,12 @@ fun PlayerScreen(
                                         isPlaying = state.playing,
                                         sampleTrackId = null,
                                         state = state,
+                                        isImmersive = false,
                                         onSeek = onSeek,
                                         onRetry = { onLoadYouTubeTrackLyrics(activeYt, true) },
                                         onToggleSmartTranslation = onToggleSmartTranslation,
-                                        onRevealControls = { mode = PlayerMode.COVER }
+                                        onRevealControls = { mode = PlayerMode.COVER },
+                                        onExitLyrics = { mode = PlayerMode.COVER }
                                     )
                                 }
                             }
@@ -1232,39 +1247,57 @@ fun PlayerScreen(
                 enter = fadeIn(tween(260)) + expandVertically(tween(280)),
                 exit = fadeOut(tween(320)) + shrinkVertically(tween(320))
             ) {
-                var headerLastDy by remember { mutableFloatStateOf(0f) }
-                var headerTrackedPx by remember { mutableFloatStateOf(0f) }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(computedTravelPx) {
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    headerLastDy = 0f
-                                    headerTrackedPx = dismissOffset.value
-                                },
-                                onDragEnd = { settleDismissDrag(headerLastDy) },
-                                onDragCancel = { settleDismissDrag(0f) },
-                                onVerticalDrag = { _, dragAmount ->
-                                    headerLastDy = dragAmount
-                                    headerTrackedPx = (headerTrackedPx + dragAmount).coerceIn(0f, computedTravelPx)
-                                    val snapTarget = headerTrackedPx
-                                    scope.launch { dismissOffset.snapTo(snapTarget) }
+                            val slop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var draggingDown = false
+                                var lastDyStep = 0f
+                                var trackedPx = dismissOffset.value
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull() ?: break
+                                    if (!change.pressed) {
+                                        if (draggingDown) {
+                                            settleDismissDrag(lastDyStep)
+                                        } else if (abs(totalDx) < slop && abs(totalDy) < slop) {
+                                            animateClose()
+                                        }
+                                        break
+                                    }
+                                    val delta = change.positionChange()
+                                    totalDx += delta.x
+                                    totalDy += delta.y
+                                    if (!draggingDown && totalDy > slop * 0.6f && totalDy > abs(totalDx)) {
+                                        draggingDown = true
+                                        trackedPx = dismissOffset.value
+                                    }
+                                    if (draggingDown) {
+                                        change.consume()
+                                        lastDyStep = delta.y
+                                        trackedPx = (trackedPx + delta.y).coerceIn(0f, computedTravelPx)
+                                        val snapTarget = trackedPx
+                                        scope.launch { dismissOffset.snapTo(snapTarget) }
+                                    }
                                 }
-                            )
+                            }
                         }
-                        .clickable { animateClose() }
                         .statusBarsPadding()
-                        .padding(top = 12.dp, bottom = 14.dp)
+                        .padding(top = 12.dp, bottom = 16.dp)
                         .testTag("player_close_handle")
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(42.dp)
+                            .width(lerp(42.dp, 54.dp, collapseProgress.coerceIn(0f, 1f)))
                             .height(5.dp)
                             .clip(CircleShape)
-                            .background(OnArt.fg.copy(alpha = 0.62f))
+                            .background(OnArt.fg.copy(alpha = 0.68f))
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -1366,6 +1399,43 @@ fun PlayerScreen(
                                         .weight(1f)
                                         .fillMaxWidth()
                                         .padding(vertical = 10.dp)
+                                        .then(
+                                            if (showVideoCard) {
+                                                Modifier.pointerInput(computedTravelPx) {
+                                                    val slop = viewConfiguration.touchSlop
+                                                    awaitEachGesture {
+                                                        awaitFirstDown(requireUnconsumed = false)
+                                                        var dx = 0f
+                                                        var dy = 0f
+                                                        var draggingDown = false
+                                                        var lastDyStep = 0f
+                                                        var trackedPx = dismissOffset.value
+                                                        while (true) {
+                                                            val event = awaitPointerEvent()
+                                                            val change = event.changes.firstOrNull() ?: break
+                                                            if (!change.pressed) {
+                                                                if (draggingDown) settleDismissDrag(lastDyStep)
+                                                                break
+                                                            }
+                                                            val delta = change.positionChange()
+                                                            dx += delta.x
+                                                            dy += delta.y
+                                                            if (!draggingDown && dy > slop && dy > abs(dx) * 1.15f) {
+                                                                draggingDown = true
+                                                                trackedPx = dismissOffset.value
+                                                            }
+                                                            if (draggingDown) {
+                                                                change.consume()
+                                                                lastDyStep = delta.y
+                                                                trackedPx = (trackedPx + delta.y).coerceIn(0f, computedTravelPx)
+                                                                val snapTarget = trackedPx
+                                                                scope.launch { dismissOffset.snapTo(snapTarget) }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } else Modifier
+                                        )
                                 ) {
                                     if (activeYt == null && showVideoCard) {
                                         Box(
@@ -1757,10 +1827,18 @@ fun PlayerScreen(
                                         isPlaying = state.playing,
                                         sampleTrackId = track.id,
                                         state = state,
+                                        isImmersive = immersiveLyrics,
                                         onSeek = onSeek,
                                         onRetry = { onLoadLyrics(track) },
                                         onToggleSmartTranslation = onToggleSmartTranslation,
-                                        onRevealControls = { immersiveLyrics = false }
+                                        onRevealControls = {
+                                            lyricsInteractionTick++
+                                            immersiveLyrics = false
+                                        },
+                                        onExitLyrics = {
+                                            immersiveLyrics = false
+                                            mode = PlayerMode.COVER
+                                        }
                                     )
                                 } else if (activeYt != null) {
                                     LyricsView(
@@ -1769,10 +1847,18 @@ fun PlayerScreen(
                                         isPlaying = state.playing,
                                         sampleTrackId = null,
                                         state = state,
+                                        isImmersive = immersiveLyrics,
                                         onSeek = onSeek,
                                         onRetry = { onLoadYouTubeTrackLyrics(activeYt, true) },
                                         onToggleSmartTranslation = onToggleSmartTranslation,
-                                        onRevealControls = { immersiveLyrics = false }
+                                        onRevealControls = {
+                                            lyricsInteractionTick++
+                                            immersiveLyrics = false
+                                        },
+                                        onExitLyrics = {
+                                            immersiveLyrics = false
+                                            mode = PlayerMode.COVER
+                                        }
                                     )
                                 }
                             }
@@ -2095,7 +2181,7 @@ fun PlayerScreen(
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .height(52.dp)
+                            .height(72.dp)
                             .pointerInput(computedTravelPx) {
                                 detectVerticalDragGestures(
                                     onDragStart = {
@@ -2948,10 +3034,12 @@ private fun LyricsView(
     isPlaying: Boolean,
     sampleTrackId: String?,
     state: EssntUiState,
+    isImmersive: Boolean = false,
     onSeek: (Int) -> Unit,
     onRetry: () -> Unit,
     onToggleSmartTranslation: (Boolean) -> Unit = {},
-    onRevealControls: () -> Unit = {}
+    onRevealControls: () -> Unit = {},
+    onExitLyrics: () -> Unit = {}
 ) {
     val lyrics = state.lyricsMap[lyricsKey] ?: sampleTrackId?.let { Catalog.sampleLyricsFor(it) }
     val targetLang = state.appLanguageCode
@@ -2964,28 +3052,86 @@ private fun LyricsView(
         else -> 27.sp
     }
     val listState = rememberLazyListState()
-    val revealScrollConnection = remember {
+    val latestRevealControls by rememberUpdatedState(onRevealControls)
+    val latestExitLyrics by rememberUpdatedState(onExitLyrics)
+    val revealScrollConnection = remember(lyricsKey) {
         object : NestedScrollConnection {
+            private var overscrollUpPx = 0f
+            private var overscrollDownPx = 0f
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && kotlin.math.abs(available.y) > 8f) {
-                    onRevealControls()
+                if (source == NestedScrollSource.UserInput) {
+                    if (kotlin.math.abs(available.y) > 4f) {
+                        latestRevealControls()
+                    }
+                    if ((available.y > 0f && overscrollUpPx < 0f) || (available.y < 0f && overscrollDownPx > 0f)) {
+                        overscrollUpPx = 0f
+                        overscrollDownPx = 0f
+                    }
                 }
                 return Offset.Zero
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput &&
-                    (kotlin.math.abs(consumed.y) > 8f || kotlin.math.abs(available.y) > 8f)
-                ) {
-                    onRevealControls()
+                if (source == NestedScrollSource.UserInput) {
+                    if (kotlin.math.abs(consumed.y) > 4f || kotlin.math.abs(available.y) > 4f) {
+                        latestRevealControls()
+                    }
+                    // Pulling/scrolling UP beyond the bottom (or on short lyrics that fit on screen) exits full-screen lyrics
+                    if (available.y < -2f) {
+                        overscrollUpPx += available.y
+                        if (overscrollUpPx <= -68f) {
+                            overscrollUpPx = 0f
+                            latestExitLyrics()
+                        }
+                    } else if (available.y > 2f && !listState.canScrollBackward) {
+                        overscrollDownPx += available.y
+                        if (overscrollDownPx >= 88f) {
+                            overscrollDownPx = 0f
+                            latestExitLyrics()
+                        }
+                    }
                 }
                 return Offset.Zero
             }
         }
     }
 
+    // Also detect non-consuming vertical gestures anywhere in LyricsView (works for short lyrics, loading, and empty states)
+    val lyricsSwipeExitModifier = Modifier.pointerInput(lyricsKey) {
+        val exitThresholdPx = 88f
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var totalDy = 0f
+            var totalDx = 0f
+            var revealedThisGesture = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull() ?: break
+                if (!change.pressed) {
+                    if (!revealedThisGesture && abs(totalDy) > 10f && abs(totalDy) > abs(totalDx)) {
+                        latestRevealControls()
+                    }
+                    break
+                }
+                val delta = change.positionChange()
+                totalDx += delta.x
+                totalDy += delta.y
+                if (!revealedThisGesture && abs(totalDy) > 10f && abs(totalDy) > abs(totalDx)) {
+                    revealedThisGesture = true
+                    latestRevealControls()
+                }
+                val isShortOrStatic = !listState.canScrollForward && !listState.canScrollBackward
+                if (isShortOrStatic && totalDy < -exitThresholdPx && abs(totalDy) > abs(totalDx) * 1.2f) {
+                    latestExitLyrics()
+                    break
+                }
+            }
+        }
+    }
+
     if (state.lyricsLoading && lyrics == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize().then(lyricsSwipeExitModifier), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(color = OnArt.fg)
                 Text("Buscando letras en vivo en LRCLIB…", style = MaterialTheme.typography.bodyMedium, color = OnArt.dim)
@@ -3005,7 +3151,7 @@ private fun LyricsView(
                 }
             }
         }
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().then(lyricsSwipeExitModifier)) {
             // Smart Translation quick header chip
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -3146,8 +3292,10 @@ private fun LyricsView(
         }
     } else if (lyrics?.plain != null) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .then(lyricsSwipeExitModifier)
                 .nestedScroll(revealScrollConnection)
                 .padding(top = 12.dp)
         ) {
@@ -3163,7 +3311,7 @@ private fun LyricsView(
             }
         }
     } else {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize().then(lyricsSwipeExitModifier), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(24.dp)) {
                 Icon(Icons.Rounded.FormatQuote, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(36.dp))
                 Text("Letra no disponible", style = MaterialTheme.typography.titleLarge, color = OnArt.fg)
