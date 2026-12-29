@@ -1,4 +1,4 @@
-name: ESSNT MUSIC Build & Release
+name: VIBEATS Build & Release
 
 on:
   push:
@@ -154,7 +154,7 @@ jobs:
         id: verify
         run: |
           APK_SRC="app/build/outputs/apk/debug/app-debug.apk"
-          APK_OUT="ESSNT-MUSIC-v${{ steps.meta.outputs.version }}.apk"
+          APK_OUT="VIBEATS-v${{ steps.meta.outputs.version }}.apk"
           SHA_OUT="${APK_OUT}.sha256"
           cp "$APK_SRC" "$APK_OUT"
 
@@ -176,7 +176,7 @@ jobs:
       - name: Upload APK and SHA-256 build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ESSNT-MUSIC-v${{ steps.meta.outputs.version }}-build-${{ steps.meta.outputs.code }}
+          name: VIBEATS-v${{ steps.meta.outputs.version }}-build-${{ steps.meta.outputs.code }}
           path: |
             ${{ steps.verify.outputs.apk_file }}
             ${{ steps.verify.outputs.sha_file }}
@@ -188,14 +188,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: ESSNT MUSIC v${{ steps.meta.outputs.version }}
+          name: VIBEATS v${{ steps.meta.outputs.version }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ inputs.prerelease == true || contains(steps.meta.outputs.version, '-beta') || contains(steps.meta.outputs.version, '-alpha') || contains(steps.meta.outputs.version, '-rc') }}
           draft: false
           make_latest: ${{ !(inputs.prerelease == true || contains(steps.meta.outputs.version, '-beta') || contains(steps.meta.outputs.version, '-alpha') || contains(steps.meta.outputs.version, '-rc')) }}
           generate_release_notes: true
           body: |
-            ## ESSNT MUSIC v${{ steps.meta.outputs.version }}
+            ## VIBEATS v${{ steps.meta.outputs.version }}
             - **versionCode:** `${{ steps.meta.outputs.code }}`
             - **applicationId:** `${{ steps.meta.outputs.app_id }}`
             - **SHA-256:** `${{ steps.verify.outputs.sha256 }}`

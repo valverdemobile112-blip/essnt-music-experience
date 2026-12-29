@@ -1,4 +1,31 @@
-# Changelog — ESSNT MUSIC
+# Changelog — VIBEATS
+
+## [9.3.0] — 2026-12-29 (versionCode 930)
+### Novedades, optimizaciones y correcciones críticas
+- **Motor de fundido cruzado (Crossfade) 0–12 s dentro y fuera de la app:**
+  - Curva **equal-power** (`cos`/`sin`) real en ambos motores (audio local y streaming de YouTube) impulsada por tiempo monotónico (`SystemClock.elapsedRealtime()`).
+  - Latido autónomo en `EssntPlaybackService` (`PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_LOW_LATENCY`) para ejecutar transiciones con la app minimizada, en otra aplicación o con pantalla bloqueada.
+  - Rango completo de `0` a `12` segundos en Ajustes y control seguro ante pausa/reanudación, cambio manual de volumen, salto manual y cancelación limpia.
+- **VIBEMINT 2.0 (14 capítulos con analítica 100 % real y tarjetas PNG):**
+  - Nuevas métricas reales sin datos inventados: tiempo activo de reproducción, horas totales, días activos, canción inicial del año, artistas recién descubiertos vs. recurrentes, evolución sonora temprana vs. tardía, obsesiones, rachas y récords personales.
+  - Gráficos en `Canvas` para actividad mensual y distribución Top 5 de géneros, junto a Top 10 canciones, artistas y álbumes verificados.
+  - Arquetipo de personalidad dinámico basado en hábitos reales de escucha y exportador nativo de **6 tipos de tarjetas PNG (`1080×1920`)** compartibles mediante `FileProvider`.
+- **Motor avanzado de búsqueda y descubrimiento en YouTube:**
+  - Búsqueda progresiva multiconsulta sin forzar `"official audio"` en el primer intento, conservando versiones *indie*, *Topic*, *live*, *remix* y acústicas.
+  - Normalización sin tildes, puntuación por relevancia musical, filtrado de videos eliminados/privados o ruido y deduplicación canónica manteniendo variantes distintas.
+- **Aislamiento táctil en el reproductor expandido:**
+  - Corregido el bug donde tocar zonas vacías del reproductor grande seleccionaba canciones de la lista subyacente (`blockBackgroundTouches()` + `zIndex` en la superposición del reproductor).
+
+## [9.2.0] — 2026-12-29 (versionCode 920)
+### Estabilidad de reproducción y cola
+- Corregido el doble salto automático de canciones (`A → B → C`), orden de acoplamiento de WebView (`attach`), recarga de respaldo `nocookie`, recuperación de audio en `sendCmd` y bloqueo de pausas fantasma al iniciar pista.
+
+## [9.0.0] — 2026-12-29 (versionCode 900)
+### Salto generacional: Rebranding a VIBEATS y EXTREME MODE
+- **Nueva identidad VIBEATS:** nuevo nombre oficial en plataforma, launcher y experiencia de bienvenida renovada para primeros usuarios.
+- **EXTREME MODE:** procesamiento DSP real con activación independiente, medidor visual de potencia, compresión dinámica y control seguro de distorsión.
+- **VIBEMINT anual y multilingüe:** cuenta regresiva del 1 de diciembre al 1 de enero, selector ampliado de idiomas (Español, Latinoamericano/Argentino, Catalán, Gallego, Inglés, Portugués, Chino, Japonés, Coreano y más) y **Traducción inteligente** de letras en tiempo real.
+- Corregido el parpadeo negro momentáneo al presionar Play.
 
 ## [8.0.0] — 2026-12-29 (versionCode 800)
 ### Novedades principales de la versión 8.0.0 (Salto generacional)
