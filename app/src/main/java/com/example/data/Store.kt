@@ -1564,9 +1564,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
 
         // End-of-track auto-advance watchdog when crossfade is off or track couldn't crossfade earlier
-        if (canAutoSkipNow &&
-            cleanDur > 3f &&
-            remaining <= 0.30f &&
+        if (cleanDur > 3f &&
+            (remaining <= 0.30f || cleanCur >= cleanDur - 0.20f) &&
             ytCrossfadeTriggeredVideoId != activeYt.videoId
         ) {
             next(auto = true, fromVideoId = activeYt.videoId)

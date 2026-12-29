@@ -1,7 +1,18 @@
 # Changelog — VIBEATS
 
+## [10.3.0] — 2026-12-29 (versionCode 1030)
+### Corrección de transición automática de canciones, scroll libre en letras y gestos fluidos
+- **Salto automático garantizado al terminar cada canción de YouTube:**
+  - Solucionado el error por el cual algunas pistas de streaming no avanzaban automáticamente a la siguiente al finalizar: el watchdog de fin de pista ahora detecta de forma fiable el cierre o el umbral de duración (≤ 0,30 s) sin falsos bloqueos.
+- **Scroll libre dentro de la letra de la canción (`LyricsView` y burbuja de letras):**
+  - Desplazamiento vertical fluido en letras sincronizadas y texto plano: al desplazarte manualmente por la letra, el seguimiento automático espera 4,5 segundos sin interrumpir ni devolverte de golpe al verso actual, y el umbral de salida solo se activa al tirar intencionalmente más allá del borde.
+- **Salida por scroll en visualización completa de letras y deslizante superior al minireproductor:**
+  - Control unificado para revelar controles, salir de letras al tirar del borde y contraer suavemente el reproductor expandido dentro del minireproductor inferior.
+
 ## [10.2.0] — 2026-12-29 (versionCode 1020)
-### Refinamiento gestual: scroll libre en letras, salida por scroll en letras completas y encaje fluido al minireproductor
+### Corrección crítica de transición automática de canciones, scroll libre y gestos
+- **Salto automático garantizado al terminar cada canción de YouTube:**
+  - Solucionado el error por el cual algunas pistas de streaming no avanzaban automáticamente a la siguiente al finalizar: el watchdog de fin de pista ahora detecta de forma fiable el cierre del archivo o el umbral de duración (≤ 0,30 s) sin falsos bloqueos de tiempo inicial.
 - **Scroll libre dentro de la letra de la canción (`LyricsView` y burbuja de letras):**
   - Restaurado el desplazamiento vertical fluido en letras sincronizadas y texto plano: al desplazarte manualmente por la letra, el seguimiento automático espera 4,5 segundos sin interrumpir ni devolverte de golpe al verso actual, y el umbral de salida solo se activa al tirar intencionalmente más allá del borde sin impedir leer toda la canción.
 - **Salida por scroll en visualización completa de letras (`LyricsView`):**
