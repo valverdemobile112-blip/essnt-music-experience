@@ -1,5 +1,34 @@
 # Changelog — ESSNT MUSIC
 
+## [8.0.0] — 2026-12-29 (versionCode 800)
+### Novedades principales de la versión 8.0.0 (Salto generacional)
+- **Versión Horizontal (Landscape) completa**:
+  - Nueva experiencia adaptativa al girar el celular en horizontal: barra lateral flotante *Liquid Glass* (`NavigationRail`) y mini-reproductor compacto en toda la app, además de un reproductor horizontal de **dos paneles** (portada/video en vivo a la izquierda; controles, letras y cola a la derecha).
+- **Buscador mejorado con Artistas y Mejor Resultado destacado**:
+  - Ahora puedes buscar artistas directamente (catálogo y perfiles en vivo de YouTube) con su propia pestaña y carrusel horizontal.
+  - Cuando buscas una canción en concreto, el primer resultado aparece en una tarjeta **Mejor resultado** más grande con acceso rápido a **Reproducir**, **Estrella de favoritos** y menú de **3 puntos (`⋮`)**.
+- **Botón `+` en Biblioteca (Crear, Importar YouTube/YT Music/Spotify y COLAB)**:
+  - Crea nuevas playlists, importa listas desde enlaces de **YouTube / YouTube Music** (`list=...`), importa desde enlaces de **Spotify** o crea una playlist **COLAB** con amigos directamente desde el botón `+` de Biblioteca.
+- **Nueva pantalla de Experiencia y Tops en Biblioteca (separada de Replay)**:
+  - Carrusel horizontal ampliado en Biblioteca (**Experiencia**, **Artistas**, **Canciones**, **Álbumes**, **Playlists** y **Porcentajes**).
+  - Al tocar cualquiera de esas tarjetas se abre una nueva pantalla con fondos degradados, **Top 5** de artistas, canciones (reproducibles), álbumes, géneros, playlists destacadas y **5 porcentajes clave** de tu escucha. **Replay** ahora se abre exclusivamente desde su botón **Replay**.
+- **Batería real de dispositivos Bluetooth (TWS I/D + estuche y parlantes)**:
+  - El panel de dispositivos conectados ahora lee el nivel de batería real de tus auriculares inalámbricos (mostrando **Izquierdo**, **Derecho** y **Estuche** cuando el dispositivo los reporta) o la batería general si es un parlante/auricular único, además de permitir conectar dispositivos emparejados sin salir de la app.
+- **Fluidez máxima (todos los Hz de tu pantalla)**:
+  - Solicita automáticamente la tasa de refresco más alta disponible en el dispositivo (90/120/144 Hz+) mediante `DisplayManager`.
+- **Control y experiencia del reproductor refinados**:
+  - Seleccionar una canción ya no abre automáticamente el reproductor grande (se abre solo al tocar el mini-reproductor o la portada en vivo).
+  - Eliminado el texto `YouTube Oficial · ULTRA ?/?` sobre el botón de Play en el reproductor.
+  - Nuevos permisos necesarios solicitados al inicio (`BLUETOOTH_SCAN`, `BLUETOOTH_ADMIN`, `MODIFY_AUDIO_SETTINGS`, `READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE`).
+
+### Audio extremo y correcciones críticas
+- **Fundido cruzado (Crossfade) reparado con curva de igual potencia**:
+  - Transición suave real con curvas `cos`/`sin` entre los dos reproductores de YouTube y actualización directa sin depender de la suspensión de frames de Compose.
+- **Salto y controles en segundo plano garantizados fuera de la app**:
+  - Nuevo controlador directo `YouTubeDeckController` para cambiar canción, pausar, reanudar y ajustar volumen inmediatamente desde notificaciones, pantalla de bloqueo o auriculares Bluetooth incluso con la app cerrada o en segundo plano.
+- **Refuerzo de volumen extremo (+120 dB / +200 dB)**:
+  - Niveles máximos ampliados (`Rompe oido +120 dB`, `Destroza tímpanos +200 dB`) combinando `LoudnessEnhancer`, ecualizador y `GainNode` en WebAudio (sujetos siempre al límite físico del altavoz/DAC del dispositivo).
+
 ## [7.0.0] — 2026-12-28 (versionCode 700)
 ### Novedades principales de la versión 7.0.0
 - **Video en vivo en cabecera de playlists (Live Video Hero Cover)**:

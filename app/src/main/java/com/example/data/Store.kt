@@ -23,6 +23,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.service.EssntPlaybackService
 import com.example.service.PlaybackServiceBridge
+import com.example.ui.components.YouTubeDeckController
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import android.accounts.Account
 import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -603,17 +607,17 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val normalizeBonus = if (s.getSettingBool("calidad", "normalizar")) 300 else 0
         val ultraClarityBonus = if (isUltraQualitySelected()) 250 else 0
         val boostBonus = when (s.getSettingString("calidad", "refuerzoVolumen")) {
-            "destroza_timpanos" -> 30000
-            "rompe_oido" -> 24000
-            "agresivo" -> 18000
-            "alto" -> 12000
-            "medio" -> 6000
-            "bajo" -> 2000
-            "aburrido" -> 500
+            "destroza_timpanos" -> 200000 // 200 dB real amplification
+            "rompe_oido" -> 120000 // 120 dB
+            "agresivo" -> 60000 // 60 dB
+            "alto" -> 24000
+            "medio" -> 12000
+            "bajo" -> 4000
+            "aburrido" -> 1000
             "indigencia" -> 0
-            else -> 12000
+            else -> 60000
         }
-        return (normalizeBonus + ultraClarityBonus + boostBonus).coerceIn(0, 30000)
+        return (normalizeBonus + ultraClarityBonus + boostBonus).coerceIn(0, 250000)
     }
 
     private fun computeBassStrength(): Short {
@@ -638,6 +642,22 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         runCatching {
             val eq = Equalizer(0, sessionId)
             applyEqualizerPreset(eq, _state.value.getSettingString("calidad", "ecualizador"))
+            val boostLevel = _state.value.getSettingString("calidad", "refuerzoVolumen")
+            val extraMb = when (boostLevel) {
+                "destroza_timpanos" -> 1500
+                "rompe_oido" -> 1100
+                "agresivo" -> 700
+                "alto" -> 300
+                else -> 0
+            }
+            if (extraMb > 0) {
+                val range = eq.bandLevelRange
+                val maxLevel = range.getOrNull(1) ?: 1500
+                for (band in 0 until eq.numberOfBands) {
+                    val cur = eq.getBandLevel(band.toShort()).toInt()
+                    eq.setBandLevel(band.toShort(), (cur + extraMb).coerceAtMost(maxLevel.toInt()).toShort())
+                }
+            }
             eq.enabled = true
             equalizer = eq
         }
@@ -1029,6 +1049,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
         val recordHistory = !before.getSettingBool("privacidad", "privada") &&
             before.getSettingBool("reproduccion", "guardarHistorial")
+        val nextDeck = if (shouldCrossfadeDecks) 1 - before.activeYtDeck else before.activeYtDeck
         _state.update { s ->
             val updatedHist = if (!recordHistory) {
                 s.ytHistory
@@ -1039,7 +1060,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val updatedPlays = ReplayStats.record(
                 s.replayPlays, target, System.currentTimeMillis(), genreId, recordHistory
             )
-            val nextDeck = if (shouldCrossfadeDecks) 1 - s.activeYtDeck else s.activeYtDeck
             s.copy(
                 replayPlays = updatedPlays,
                 activeYouTubeTrack = target,
@@ -1054,7 +1074,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 ytPositionSec = 0f,
                 ytDuration = 0,
                 ytDurationSec = 0f,
-                ytCrossfadeFactor = if (crossfadeSec > 0) 0.06f else 1f,
+                ytCrossfadeFactor = if (shouldCrossfadeDecks) 0.04f else 1f,
                 ytQueue = distinct,
                 ytQueueIndex = startIndex,
                 ytHistory = updatedHist,
@@ -1066,12 +1086,26 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         lastAutoEndedVideoId = null
         ytCrossfadeTriggeredVideoId = null
         lastYtProgressAtMs = 0L
+
+        // Directly command the WebView deck on main Looper so background skips never wait for Compose!
+        val initVolPct = ((before.volume * (if (shouldCrossfadeDecks) 0.04f else 1f)) * 100f).toInt().coerceIn(0, 100)
+        YouTubeDeckController.loadVideo(
+            deck = nextDeck,
+            videoId = target.videoId,
+            shouldPlay = true,
+            volPct = initVolPct,
+            speed = before.playbackSpeed,
+            boost = computeYtBoostFactor(),
+            ultraMode = before.isUltraAudioActive
+        )
+
         if (shouldCrossfadeDecks) {
             startYouTubeDeckFadeOut(crossfadeSec)
+            startYouTubeFadeIn(waitForPlaybackStart = true)
         } else {
             ytFadeOutJob?.cancel()
+            ytFadeInJob?.cancel()
         }
-        startYouTubeFadeIn(waitForPlaybackStart = shouldCrossfadeDecks)
         syncPlaybackService()
         persistLater()
         if (recordHistory) {
@@ -1093,6 +1127,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun computeYtBoostFactor(): Float = when (_state.value.getSettingString("calidad", "refuerzoVolumen")) {
+        "destroza_timpanos" -> 12.0f
+        "rompe_oido" -> 9.0f
+        "agresivo" -> 6.0f
+        "alto" -> 3.0f
+        "medio" -> 1.8f
+        "bajo" -> 1.0f
+        "aburrido" -> 0.5f
+        "indigencia" -> 0.2f
+        else -> 4.0f
+    }
+
     private fun startYouTubeDeckFadeOut(crossfadeSec: Int) {
         ytFadeOutJob?.cancel()
         if (crossfadeSec <= 0) {
@@ -1100,15 +1146,26 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             return
         }
         ytFadeOutJob = viewModelScope.launch {
-            val steps = (crossfadeSec * 10).coerceIn(10, 60)
-            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(40L, 140L)
+            val steps = (crossfadeSec * 12).coerceIn(12, 72)
+            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(35L, 120L)
             for (step in 1..steps) {
                 delay(stepDelay)
-                val v = (1f - step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
-                _state.update { cur ->
-                    if (cur.outgoingYouTubeTrack != null) cur.copy(outgoingYtVolumeFactor = v) else cur
+                val progress = (step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                // Equal-power fade-out curve: smooth natural energy transition
+                val v = cos(progress * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
+                val s = _state.value
+                if (s.outgoingYouTubeTrack != null) {
+                    val outPct = (s.volume * v * 100f).toInt().coerceIn(0, 100)
+                    YouTubeDeckController.setVolume(s.outgoingYtDeck, outPct, computeYtBoostFactor(), s.isUltraAudioActive)
+                    _state.update { cur ->
+                        if (cur.outgoingYouTubeTrack != null) cur.copy(outgoingYtVolumeFactor = v) else cur
+                    }
+                } else {
+                    break
                 }
             }
+            val doneState = _state.value
+            YouTubeDeckController.setPlaying(doneState.outgoingYtDeck, false)
             _state.update { it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f) }
         }
     }
@@ -1122,28 +1179,39 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         ytFadeInJob = viewModelScope.launch {
             if (waitForPlaybackStart) {
-                // Wait briefly for the incoming deck WebView to start rendering audio before ramping up
+                // Brief wait for incoming deck to begin rendering audio
                 var waitedMs = 0L
-                while (waitedMs < 1800L) {
+                while (waitedMs < 1400L) {
                     val cur = _state.value
-                    if (!cur.playing || cur.ytPositionSec > 0.08f) break
-                    delay(80L)
-                    waitedMs += 80L
+                    if (!cur.playing || cur.ytPositionSec > 0.05f) break
+                    delay(70L)
+                    waitedMs += 70L
                 }
             }
-            val steps = (crossfadeSec * 8).coerceIn(10, 40)
-            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(45L, 140L)
+            val steps = (crossfadeSec * 12).coerceIn(12, 72)
+            val stepDelay = ((crossfadeSec * 1000L) / steps).coerceIn(35L, 120L)
             for (step in 1..steps) {
                 delay(stepDelay)
-                val factor = (0.06f + 0.94f * (step.toFloat() / steps.toFloat())).coerceIn(0.06f, 1f)
-                _state.update {
-                    if (it.activeYouTubeTrack != null && it.ytPositionSec < crossfadeSec + 5f) {
-                        it.copy(ytCrossfadeFactor = factor)
-                    } else {
-                        it
+                val progress = (step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                // Equal-power fade-in curve paired with cos() fade-out
+                val factor = sin(progress * (PI / 2.0)).toFloat().coerceIn(0.04f, 1f)
+                val cur = _state.value
+                if (cur.activeYouTubeTrack != null) {
+                    val inPct = (cur.volume * factor * 100f).toInt().coerceIn(0, 100)
+                    YouTubeDeckController.setVolume(cur.activeYtDeck, inPct, computeYtBoostFactor(), cur.isUltraAudioActive)
+                    _state.update {
+                        if (it.activeYouTubeTrack != null && it.ytPositionSec < crossfadeSec + 6f) {
+                            it.copy(ytCrossfadeFactor = factor)
+                        } else {
+                            it
+                        }
                     }
+                } else {
+                    break
                 }
             }
+            val cur = _state.value
+            YouTubeDeckController.setVolume(cur.activeYtDeck, (cur.volume * 100f).toInt().coerceIn(0, 100), computeYtBoostFactor(), cur.isUltraAudioActive)
             _state.update { it.copy(ytCrossfadeFactor = 1f) }
         }
     }
@@ -1298,7 +1366,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val nextPlay = !s.playing
             if (!nextPlay) {
                 ytFadeOutJob?.cancel()
+                YouTubeDeckController.setPlaying(s.outgoingYtDeck, false)
             }
+            YouTubeDeckController.setPlaying(s.activeYtDeck, nextPlay)
             _state.update {
                 it.copy(
                     playing = nextPlay,
@@ -1328,6 +1398,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val clampedYt = seconds.coerceIn(0, maxYt)
             lastAutoEndedVideoId = null
             lastYtSeekAtMs = System.currentTimeMillis()
+            YouTubeDeckController.seekTo(s.activeYtDeck, clampedYt)
             _state.update {
                 it.copy(
                     ytPosition = clampedYt,
@@ -1352,13 +1423,22 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun setVolume(volume: Float) {
         val v = volume.coerceIn(0f, 1f)
+        val s = _state.value
         _state.update { it.copy(volume = v) }
         runCatching { mediaPlayer?.setVolume(v, v) }
+        if (s.activeYouTubeTrack != null) {
+            val pct = (v * s.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100)
+            YouTubeDeckController.setVolume(s.activeYtDeck, pct, computeYtBoostFactor(), s.isUltraAudioActive)
+        }
         persistLater()
     }
 
     fun setPlaybackSpeed(speed: Float) {
+        val s = _state.value
         _state.update { it.copy(playbackSpeed = speed) }
+        if (s.activeYouTubeTrack != null) {
+            YouTubeDeckController.setSpeed(s.activeYtDeck, speed)
+        }
         runCatching {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
                 mediaPlayer?.let { mp ->
@@ -2643,6 +2723,146 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch { cloudRepo.upsertPlaylist(created) }
         }
         return created.id
+    }
+
+    fun createColabPlaylist(rawTitle: String, description: String = "Playlist colaborativa con amigos"): String {
+        val cleanTitle = rawTitle.trim().ifBlank { "COLAB · ESSNT" }
+        val code = (1000..9999).random()
+        val id = savePlaylist(
+            id = null,
+            title = cleanTitle,
+            description = "$description · Código: ESSNT-$code"
+        )
+        showToast("Playlist Colab creada · Código ESSNT-$code")
+        return id
+    }
+
+    fun importPlaylistFromUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) {
+            showToast("Pega un enlace válido de YouTube Music o Spotify")
+            return
+        }
+        viewModelScope.launch {
+            val ytListMatch = Regex("""[?&]list=([A-Za-z0-9_-]+)""").find(trimmed)
+            val spotifyMatch = Regex("""spotify\.com/playlist/([A-Za-z0-9]+)""").find(trimmed)
+            when {
+                ytListMatch != null -> {
+                    val playlistId = ytListMatch.groupValues[1]
+                    showToast("Importando playlist de YouTube…")
+                    val access = _state.value.ytTokens?.accessToken
+                    val itemsResult = if (!access.isNullOrBlank()) {
+                        YouTubeAccountApi.fetchPlaylistItems(access, playlistId)
+                    } else {
+                        Result.failure(Exception("Conecta tu cuenta de YouTube para importar listas completas."))
+                    }
+                    itemsResult.onSuccess { ytTracks ->
+                        if (ytTracks.isEmpty()) {
+                            showToast("La playlist está vacía o es privada")
+                            return@onSuccess
+                        }
+                        val owner = _state.value.ytProfile?.title ?: _state.value.displayUserName
+                        val pl = Playlist(
+                            id = "pl-yt-${System.currentTimeMillis()}",
+                            title = "Importada de YouTube (${ytTracks.size})",
+                            description = "Importada desde $trimmed",
+                            owner = owner,
+                            trackIds = emptyList(),
+                            ytTracks = ytTracks
+                        )
+                        _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
+                        persistLater()
+                        if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+                            cloudRepo.upsertPlaylist(pl)
+                        }
+                        showToast("Playlist importada (${ytTracks.size} canciones)")
+                    }.onFailure { err ->
+                        showToast(err.message ?: "No se pudo importar la playlist de YouTube")
+                    }
+                }
+                spotifyMatch != null -> {
+                    showToast("Analizando enlace de Spotify…")
+                    val playlistId = spotifyMatch.groupValues[1]
+                    val spotifyToken = _state.value.dashboardApis
+                        .firstOrNull { it.provider == ApiProviderType.SPOTIFY && it.connected }?.apiKeyOrToken
+                    val fetchedTitleAndTracks: Result<Pair<String, List<String>>> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        runCatching {
+                            // Use Spotify oEmbed to read real playlist name cleanly without requiring private keys
+                            val oEmbedUrl = java.net.URL("https://open.spotify.com/oembed?url=${Uri.encode(trimmed)}")
+                            val oConn = (oEmbedUrl.openConnection() as java.net.HttpURLConnection).apply {
+                                connectTimeout = 6000
+                                readTimeout = 6000
+                            }
+                            val oTitle = try {
+                                if (oConn.responseCode in 200..299) {
+                                    val body = oConn.inputStream.bufferedReader().readText()
+                                    org.json.JSONObject(body).optString("title", "Playlist de Spotify")
+                                } else "Playlist de Spotify"
+                            } finally {
+                                oConn.disconnect()
+                            }
+                            val queries = mutableListOf<String>()
+                            if (!spotifyToken.isNullOrBlank()) {
+                                val apiConn = (java.net.URL("https://api.spotify.com/v1/playlists/$playlistId/tracks?limit=40").openConnection() as java.net.HttpURLConnection).apply {
+                                    setRequestProperty("Authorization", "Bearer $spotifyToken")
+                                    connectTimeout = 7000
+                                    readTimeout = 7000
+                                }
+                                try {
+                                    if (apiConn.responseCode in 200..299) {
+                                        val json = org.json.JSONObject(apiConn.inputStream.bufferedReader().readText())
+                                        val items = json.optJSONArray("items")
+                                        if (items != null) {
+                                            for (i in 0 until items.length()) {
+                                                val trackObj = items.optJSONObject(i)?.optJSONObject("track") ?: continue
+                                                val tName = trackObj.optString("name", "")
+                                                val artists = trackObj.optJSONArray("artists")
+                                                val aName = artists?.optJSONObject(0)?.optString("name", "") ?: ""
+                                                if (tName.isNotBlank()) queries.add("$tName $aName".trim())
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    apiConn.disconnect()
+                                }
+                            }
+                            oTitle to queries
+                        }
+                    }
+                    fetchedTitleAndTracks.onSuccess { (title, queries) ->
+                        val matched = mutableListOf<YouTubeTrack>()
+                        for (q in queries.take(25)) {
+                            YouTubeApi.searchOfficialAudio(q, maxResults = 1).getOrNull()?.firstOrNull()?.let { matched.add(it) }
+                        }
+                        val owner = _state.value.ytProfile?.title ?: _state.value.displayUserName
+                        val pl = Playlist(
+                            id = "pl-sp-${System.currentTimeMillis()}",
+                            title = title,
+                            description = if (matched.isNotEmpty()) {
+                                "Importada de Spotify · ${matched.size} canciones enlazadas"
+                            } else {
+                                "Importada de Spotify ($trimmed). Conecta tu token de Spotify en My Dashboard para importar cada pista."
+                            },
+                            owner = owner,
+                            trackIds = emptyList(),
+                            ytTracks = matched
+                        )
+                        _state.update { it.copy(playlists = listOf(pl) + it.playlists) }
+                        persistLater()
+                        if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+                            cloudRepo.upsertPlaylist(pl)
+                        }
+                        showToast(
+                            if (matched.isNotEmpty()) "“$title” importada (${matched.size} pistas)"
+                            else "“$title” creada (conecta Spotify en My Dashboard para traer las pistas)"
+                        )
+                    }.onFailure {
+                        showToast("No se pudo leer el enlace de Spotify")
+                    }
+                }
+                else -> showToast("Enlace no reconocido. Usa una playlist de YouTube Music o Spotify.")
+            }
+        }
     }
 
     fun deletePlaylist(id: String) {

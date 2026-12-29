@@ -81,6 +81,7 @@ import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
@@ -100,6 +101,9 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
@@ -350,7 +354,7 @@ fun PlayerScreen(
     val ambientMid by animateColorAsState(ambientPalette.second, tween(650), label = "ambientMid")
     val ambientBottom by animateColorAsState(ambientPalette.third, tween(650), label = "ambientBottom")
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -400,8 +404,10 @@ fun PlayerScreen(
             )
         }
 
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+
         // Full-Screen Edge-to-Edge Cover Artwork in PORTADA mode with seamless DstIn alpha fade (zero hard separation)
-        if (showFullBleedArt) {
+        if (showFullBleedArt && !isLandscape) {
             val swipePlayerEnabled = state.getSettingBool("gestos", "deslizarReproductor")
             var totalDrag by remember { mutableFloatStateOf(0f) }
             Box(
@@ -499,7 +505,394 @@ fun PlayerScreen(
             }
         }
 
-        // Foreground Controls Overlay
+        if (isLandscape) {
+            DisposableEffect(showVideoCard, activeYt?.videoId) {
+                if (!showVideoCard || activeYt == null) {
+                    onVideoSlotBoundsChanged(null)
+                }
+                onDispose {
+                    onVideoSlotBoundsChanged(null)
+                }
+            }
+            val isYtPlayback = activeYt != null
+            val activePos = if (isYtPlayback) state.ytPosition else state.position
+            val activeDur = if (isYtPlayback) state.ytDuration else (track?.duration ?: 0)
+            val effectiveDur = if (activeDur > 0) activeDur else if (isYtPlayback) 240 else 180
+            val effectiveDurF = effectiveDur.toFloat()
+            val durationF = activeDur.coerceAtLeast(1).toFloat()
+            var isScrubbingLand by remember(track?.id, activeYt?.videoId) { mutableStateOf(false) }
+            var scrubFracLand by remember(track?.id, activeYt?.videoId) { mutableFloatStateOf(0f) }
+            val displayFracLand = if (isScrubbingLand) {
+                scrubFracLand
+            } else if (activeDur > 0) {
+                (activePos.toFloat() / durationF).coerceIn(0f, 1f)
+            } else 0f
+            val shownPosLand = if (isScrubbingLand) (scrubFracLand * effectiveDurF).toInt() else activePos
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp)
+            ) {
+                // LEFT PANE: Artwork / Live Video + Media Toggle
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight()
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .aspectRatio(if (showVideoCard && activeYt != null) 16f / 9f else 1f)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color.Black.copy(alpha = 0.25f))
+                            .then(
+                                if (showVideoCard && activeYt != null) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        onVideoSlotBoundsChanged(coords.boundsInRoot())
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        if (!(showVideoCard && activeYt != null)) {
+                            if (activeYt != null && (isPureYt || track == null)) {
+                                if (ytCoverBitmap != null) {
+                                    Image(
+                                        bitmap = ytCoverBitmap.asImageBitmap(),
+                                        contentDescription = activeYt.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = OnArt.fg.copy(alpha = 0.3f), modifier = Modifier.size(64.dp))
+                                }
+                            } else if (track != null) {
+                                Image(
+                                    painter = painterResource(id = Catalog.coverResOf(track)),
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                    if (activeYt != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        MediaViewDoubleCapsule(
+                            selected = mediaView,
+                            onSelect = { mediaView = it }
+                        )
+                    }
+                }
+
+                // RIGHT PANE: Close handle + Title/Controls OR Lyrics OR Queue
+                Column(
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxHeight()
+                ) {
+                    // Compact top bar with source + close button
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Reproduciendo desde ${state.source}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = OnArt.fg.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { animateClose() },
+                            modifier = Modifier.testTag("player_close_handle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Minimizar reproductor",
+                                tint = OnArt.fg
+                            )
+                        }
+                    }
+
+                    AnimatedContent(
+                        targetState = mode,
+                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                        label = "landscapePlayerMode",
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) { activeMode ->
+                        when (activeMode) {
+                            PlayerMode.COVER -> {
+                                Column(
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    // Track metadata row
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            val titleText = when {
+                                                activeYt != null && (isPureYt || mediaView == MediaView.VIDEO || track == null) ->
+                                                    if (!isPureYt && track != null) track.title else activeYt.title
+                                                track != null -> track.title
+                                                else -> ""
+                                            }
+                                            val artistText = when {
+                                                activeYt != null && (isPureYt || mediaView == MediaView.VIDEO || track == null) ->
+                                                    if (!isPureYt && track != null) Catalog.artistNames(track) else activeYt.channelTitle
+                                                track != null -> Catalog.artistNames(track)
+                                                else -> ""
+                                            }
+                                            Text(
+                                                text = titleText,
+                                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = OnArt.fg,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = artistText,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = OnArt.dim,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        if (activeYt != null && (isPureYt || track == null)) {
+                                                            val (parsedArtist, _) = YouTubeApi.extractArtistAndTitle(activeYt.title, activeYt.channelTitle)
+                                                            onOpenArtistProfile(parsedArtist.ifBlank { activeYt.channelTitle })
+                                                        } else {
+                                                            track?.artistIds?.firstOrNull()?.let(onOpenArtist)
+                                                        }
+                                                    }
+                                                    .padding(vertical = 2.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (activeYt != null && isPureYt) {
+                                            val isYtLiked = state.ytLiked.any { it.videoId == activeYt.videoId }
+                                            IconButton(onClick = { onToggleYtLike(activeYt) }) {
+                                                Icon(
+                                                    imageVector = if (isYtLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = if (isYtLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                    tint = OnArt.fg
+                                                )
+                                            }
+                                            IconButton(onClick = { onOpenYouTubeTrackMenu(activeYt) }) {
+                                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "Más opciones", tint = OnArt.fg)
+                                            }
+                                        } else if (track != null) {
+                                            val isLiked = track.id in state.liked
+                                            IconButton(onClick = { onToggleLike(track.id) }) {
+                                                Icon(
+                                                    imageVector = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = if (isLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                    tint = OnArt.fg
+                                                )
+                                            }
+                                            IconButton(onClick = { onOpenMenu(track.id) }) {
+                                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "Más opciones", tint = OnArt.fg)
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    // Scrubber
+                                    FluidBar(
+                                        value = displayFracLand,
+                                        onValueChange = { frac ->
+                                            isScrubbingLand = true
+                                            scrubFracLand = frac.coerceIn(0f, 1f)
+                                            if (!isYtPlayback) onSeek((scrubFracLand * effectiveDurF).toInt())
+                                        },
+                                        onValueChangeFinished = {
+                                            onSeek((scrubFracLand * effectiveDurF).toInt())
+                                            isScrubbingLand = false
+                                        },
+                                        activeColor = OnArt.fg,
+                                        trackColor = OnArt.fill,
+                                        restingHeight = 6.dp,
+                                        activeHeight = 11.dp,
+                                        touchHeight = 36.dp
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(Catalog.formatTime(shownPosLand), style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
+                                        Text(
+                                            text = if (activeDur > 0) "-${Catalog.formatTime((activeDur - shownPosLand).coerceAtLeast(0))}" else "--:--",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OnArt.dim
+                                        )
+                                    }
+
+                                    // Transport controls
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                    ) {
+                                        IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
+                                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = OnArt.fg, modifier = Modifier.size(38.dp))
+                                        }
+                                        IconButton(onClick = onTogglePlay, modifier = Modifier.size(68.dp)) {
+                                            Icon(
+                                                imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (state.playing) "Pausar" else "Reproducir",
+                                                tint = OnArt.fg,
+                                                modifier = Modifier.size(50.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
+                                            Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = OnArt.fg, modifier = Modifier.size(38.dp))
+                                        }
+                                    }
+
+                                    // Volume bar
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(18.dp))
+                                        FluidBar(
+                                            value = state.volume,
+                                            onValueChange = onVolumeChange,
+                                            activeColor = OnArt.fg.copy(alpha = 0.85f),
+                                            trackColor = OnArt.fill,
+                                            restingHeight = 5.dp,
+                                            activeHeight = 9.dp,
+                                            touchHeight = 32.dp,
+                                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                        )
+                                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            PlayerMode.LYRICS -> {
+                                if (track != null && !isPureYt) {
+                                    LyricsView(
+                                        lyricsKey = track.id,
+                                        positionSecFloat = state.positionMs / 1000f,
+                                        isPlaying = state.playing,
+                                        sampleTrackId = track.id,
+                                        state = state,
+                                        onSeek = onSeek,
+                                        onRetry = { onLoadLyrics(track) },
+                                        onRevealControls = { mode = PlayerMode.COVER }
+                                    )
+                                } else if (activeYt != null) {
+                                    LyricsView(
+                                        lyricsKey = "yt:${activeYt.videoId}",
+                                        positionSecFloat = state.ytPositionSec,
+                                        isPlaying = state.playing,
+                                        sampleTrackId = null,
+                                        state = state,
+                                        onSeek = onSeek,
+                                        onRetry = { onLoadYouTubeTrackLyrics(activeYt, true) },
+                                        onRevealControls = { mode = PlayerMode.COVER }
+                                    )
+                                }
+                            }
+                            PlayerMode.QUEUE -> {
+                                if (isPureYt) {
+                                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                        itemsIndexed(state.ytQueue, key = { idx, y -> "lytq-$idx-${y.videoId}" }) { idx, qYt ->
+                                            val isCur = idx == state.ytQueueIndex && qYt.videoId == activeYt?.videoId
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (isCur) OnArt.fill else Color.Transparent)
+                                                    .clickable { onPlayYouTubeQueue(state.ytQueue, idx, state.source) }
+                                                    .padding(horizontal = 8.dp, vertical = 7.dp)
+                                            ) {
+                                                RemoteCoverImage(url = qYt.thumbnailUrl, highResVideoId = qYt.videoId, size = 40.dp, radius = 8.dp, contentDescription = qYt.title)
+                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(qYt.title, style = MaterialTheme.typography.titleSmall, color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(qYt.channelTitle, style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    val upcoming = state.queue.drop(state.index + 1)
+                                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                        itemsIndexed(upcoming, key = { i, id -> "lq-$id-$i" }) { relIdx, trackId ->
+                                            val absIdx = state.index + 1 + relIdx
+                                            val qTrack = Catalog.getTrack(trackId, state.localTracks)
+                                            if (qTrack != null) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { onJumpTo(absIdx) }
+                                                        .padding(vertical = 7.dp, horizontal = 6.dp)
+                                                ) {
+                                                    CoverImage(resId = Catalog.coverResOf(qTrack), size = 40.dp, radius = 8.dp)
+                                                    Spacer(modifier = Modifier.width(10.dp))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(qTrack.title, style = MaterialTheme.typography.titleSmall, color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(Catalog.artistNames(qTrack), style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom Action Pills Row in Landscape
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        IconButton(
+                            onClick = { mode = if (mode == PlayerMode.LYRICS) PlayerMode.COVER else PlayerMode.LYRICS },
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(if (mode == PlayerMode.LYRICS) OnArt.faint else Color.Transparent)
+                        ) {
+                            Icon(Icons.Rounded.FormatQuote, contentDescription = "Letras", tint = OnArt.fg, modifier = Modifier.size(22.dp))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            IconButton(onClick = { showSpeedSheet = true }) {
+                                Icon(Icons.Rounded.Speed, contentDescription = "Velocidad y temporizador", tint = OnArt.dim, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { showOutputSheet = true }) {
+                                Icon(Icons.Rounded.Headphones, contentDescription = "Dispositivos conectados", tint = OnArt.dim, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        IconButton(
+                            onClick = { mode = if (mode == PlayerMode.QUEUE) PlayerMode.COVER else PlayerMode.QUEUE },
+                            modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(if (mode == PlayerMode.QUEUE) OnArt.faint else Color.Transparent)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Cola", tint = OnArt.fg, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+            }
+        } else {
+        // Foreground Controls Overlay (Portrait)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1260,24 +1653,6 @@ fun PlayerScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(Catalog.formatTime(shownPos), style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(OnArt.fill)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            val ultraBadge = if (isUltraActive) " · ULTRA" else ""
-                            Text(
-                                text = when {
-                                    isYtPlayback && isPureYt && state.ytQueue.size > 1 -> "YouTube Oficial$ultraBadge · ${state.ytQueueIndex + 1}/${state.ytQueue.size}"
-                                    isYtPlayback -> "YouTube Oficial$ultraBadge"
-                                    track?.localUri != null -> if (isUltraActive) "Audio local · ULTRA 24-bit" else "Audio local · Lossless"
-                                    else -> "ESSNT$ultraBadge"
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = OnArt.dim
-                            )
-                        }
                         Text(
                             text = if (activeDur > 0) "-${Catalog.formatTime((activeDur - shownPos).coerceAtLeast(0))}" else if (isScrubbing) Catalog.formatTime(shownPos) else "--:--",
                             style = MaterialTheme.typography.labelSmall,
@@ -1391,6 +1766,7 @@ fun PlayerScreen(
                 }
             }
         }
+        }
     }
 
     // Connected Audio & Bluetooth Devices Push Bubble (cover-tinted)
@@ -1418,8 +1794,22 @@ fun PlayerScreen(
                 }
             }
             runCatching { am?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
+            val batteryFilter = android.content.IntentFilter("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
+            val batteryReceiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    refreshTick++
+                }
+            }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(batteryReceiver, batteryFilter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    context.registerReceiver(batteryReceiver, batteryFilter)
+                }
+            }
             onDispose {
                 runCatching { am?.unregisterAudioDeviceCallback(callback) }
+                runCatching { context.unregisterReceiver(batteryReceiver) }
             }
         }
 
@@ -1461,9 +1851,10 @@ fun PlayerScreen(
                     }
                 }
 
-                // Active real audio outputs (Bluetooth A2DP/BLE, wired, USB, speaker)
+                // Active real audio outputs (Bluetooth A2DP/BLE, speaker, wired, USB, phone)
                 activeOutputs.forEach { device ->
                     val icon = when (device.kind) {
+                        AudioDeviceKind.BLUETOOTH_SPEAKER -> Icons.Rounded.Speaker
                         AudioDeviceKind.BLUETOOTH -> Icons.Rounded.BluetoothConnected
                         AudioDeviceKind.WIRED -> Icons.Rounded.Headphones
                         AudioDeviceKind.USB -> Icons.Rounded.Usb
@@ -1478,7 +1869,7 @@ fun PlayerScreen(
                                 if (device.isActiveOutput) visuals.surfaceElevated else visuals.surfaceElevated.copy(alpha = 0.6f)
                             )
                             .clickable {
-                                if (device.kind == AudioDeviceKind.BLUETOOTH) {
+                                if (device.kind == AudioDeviceKind.BLUETOOTH || device.kind == AudioDeviceKind.BLUETOOTH_SPEAKER) {
                                     AudioOutputManager.openBluetoothSettings(context)
                                 } else {
                                     AudioOutputManager.openMediaOutputSwitcher(context)
@@ -1492,7 +1883,7 @@ fun PlayerScreen(
                             tint = if (device.isActiveOutput) visuals.accent else visuals.foreground
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = device.name,
                                 style = MaterialTheme.typography.titleMedium.copy(
@@ -1503,6 +1894,63 @@ fun PlayerScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(device.subtitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                            device.battery?.let { bat ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (bat.isDualEarbuds && (bat.leftPercent != null || bat.rightPercent != null)) {
+                                        bat.leftPercent?.let { lp ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(visuals.accent.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.BatteryFull, contentDescription = null, tint = if (lp <= 20) Color(0xFFFF5252) else visuals.accent, modifier = Modifier.size(12.dp))
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text("I: $lp%", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), color = visuals.foreground)
+                                            }
+                                        }
+                                        bat.rightPercent?.let { rp ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(visuals.accent.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.BatteryFull, contentDescription = null, tint = if (rp <= 20) Color(0xFFFF5252) else visuals.accent, modifier = Modifier.size(12.dp))
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text("D: $rp%", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), color = visuals.foreground)
+                                            }
+                                        }
+                                        bat.casePercent?.let { cp ->
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(visuals.surface)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, tint = visuals.mutedForeground, modifier = Modifier.size(12.dp))
+                                                Spacer(modifier = Modifier.width(2.dp))
+                                                Text("$cp%", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = visuals.mutedForeground)
+                                            }
+                                        }
+                                    } else bat.overallPercent?.let { pct ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(visuals.accent.copy(alpha = 0.16f))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.BatteryFull, contentDescription = null, tint = if (pct <= 20) Color(0xFFFF5252) else visuals.accent, modifier = Modifier.size(13.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text("Batería $pct%", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), color = visuals.foreground)
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (device.isActiveOutput) {
                             Icon(Icons.Rounded.Check, contentDescription = "Activo", tint = visuals.accent)
@@ -1532,7 +1980,7 @@ fun PlayerScreen(
                                 color = visuals.foreground
                             )
                             Text(
-                                "Toca para ver y administrar tus auriculares o parlantes Bluetooth.",
+                                "Toca para ver la batería real y administrar tus auriculares o parlantes Bluetooth.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = visuals.mutedForeground
                             )
@@ -1545,23 +1993,30 @@ fun PlayerScreen(
                         color = visuals.mutedForeground,
                         modifier = Modifier.padding(top = 4.dp, start = 4.dp)
                     )
-                    extraPairedBt.take(4).forEach { device ->
+                    extraPairedBt.take(5).forEach { device ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(visuals.surfaceElevated.copy(alpha = 0.55f))
-                                .clickable { AudioOutputManager.openBluetoothSettings(context) }
+                                .clickable {
+                                    AudioOutputManager.connectPairedDevice(context, device.address)
+                                    refreshTick++
+                                }
                                 .padding(14.dp)
                         ) {
                             Icon(
-                                imageVector = if (device.isConnected) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
+                                imageVector = when {
+                                    device.kind == AudioDeviceKind.BLUETOOTH_SPEAKER -> Icons.Rounded.Speaker
+                                    device.isConnected -> Icons.Rounded.BluetoothConnected
+                                    else -> Icons.Rounded.Bluetooth
+                                },
                                 contentDescription = null,
                                 tint = if (device.isConnected) visuals.accent else visuals.mutedForeground
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     device.name,
                                     style = MaterialTheme.typography.titleSmall,
@@ -1570,6 +2025,9 @@ fun PlayerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(device.subtitle, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                                device.battery?.overallPercent?.let { pct ->
+                                    Text("Batería $pct%", style = MaterialTheme.typography.labelSmall, color = visuals.accent)
+                                }
                             }
                         }
                     }

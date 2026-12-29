@@ -231,10 +231,10 @@ object SettingsSchema {
                                 ChoiceOption("aburrido", "Aburrido"),
                                 ChoiceOption("bajo", "Bajo"),
                                 ChoiceOption("medio", "Medio"),
-                                ChoiceOption("alto", "Alto"),
-                                ChoiceOption("agresivo", "Agresivo"),
-                                ChoiceOption("rompe_oido", "Rompe oido"),
-                                ChoiceOption("destroza_timpanos", "Destroza tímpanos")
+                                ChoiceOption("alto", "Alto (+24 dB)"),
+                                ChoiceOption("agresivo", "Agresivo (+60 dB)"),
+                                ChoiceOption("rompe_oido", "Rompe oido (+120 dB)"),
+                                ChoiceOption("destroza_timpanos", "Destroza tímpanos (+200 dB)")
                             )
                         ),
                         SettingItem.Info("formatos", "Formatos compatibles", "FLAC, WAV, ALAC, AAC, MP3, OGG · 24-bit")

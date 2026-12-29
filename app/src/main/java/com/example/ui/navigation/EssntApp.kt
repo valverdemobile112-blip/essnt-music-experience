@@ -27,9 +27,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -109,6 +112,7 @@ import com.example.ui.screens.FlowSessionsScreen
 import com.example.ui.screens.GenreScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryExperienceScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.LocalMusicScreen
 import com.example.ui.screens.LoginScreen
@@ -165,6 +169,7 @@ sealed class Route {
     data class ArtistProfile(val name: String) : Route()
     data class Genre(val id: String) : Route()
     data class YouTubePlaylist(val id: String) : Route()
+    data class LibraryExperience(val section: String = "todo") : Route()
     data class PlaylistEdit(val id: String? = null, val addTrackId: String? = null) : Route()
     data class SettingsSection(val sectionId: String) : Route()
     data class SettingsChoice(val sectionId: String, val itemKey: String) : Route()
@@ -202,10 +207,20 @@ fun EssntApp(
                 ) {
                     add(Manifest.permission.POST_NOTIFICATIONS)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.BLUETOOTH_CONNECT)
+                    }
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.BLUETOOTH_SCAN)
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        add(Manifest.permission.READ_MEDIA_AUDIO)
+                    }
+                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                    add(Manifest.permission.READ_EXTERNAL_STORAGE)
                 }
             }
             if (missing.isNotEmpty()) {
@@ -223,15 +238,15 @@ fun EssntApp(
     var videoSlotBounds by remember { mutableStateOf<Rect?>(null) }
 
     val boostFactor = when (state.getSettingString("calidad", "refuerzoVolumen")) {
-        "destroza_timpanos" -> 5000000000f
-        "rompe_oido" -> 5000000f
-        "agresivo" -> 5000f
-        "alto" -> 5.0f
-        "medio" -> 2.0f
+        "destroza_timpanos" -> 12.0f
+        "rompe_oido" -> 9.0f
+        "agresivo" -> 6.0f
+        "alto" -> 3.0f
+        "medio" -> 1.8f
         "bajo" -> 1.0f
         "aburrido" -> 0.5f
         "indigencia" -> 0.2f
-        else -> 5.0f
+        else -> 3.0f
     }
     val keepBgAlive = state.getSettingBool("reproduccion", "segundoPlano")
     val ultraAudioEnabled = state.isUltraAudioActive
@@ -295,11 +310,18 @@ fun EssntApp(
         else -> 36.dp
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(visuals.background)
     ) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+        val useSideRail = isLandscape && showBottomBar
+        val effectiveBottomPadding = if (useSideRail) {
+            if (showMiniPlayer) 96.dp else 28.dp
+        } else {
+            listBottomPadding
+        }
         // Dual persistent root-level YouTube decks (Deck 0 & Deck 1) for true overlapping crossfades
         val outgoingYt = state.outgoingYouTubeTrack
         listOf(0, 1).forEach { deck ->
@@ -334,6 +356,7 @@ fun EssntApp(
                         (state.volume * state.outgoingYtVolumeFactor).coerceIn(0f, 1f)
                     }
                     PersistentYouTubePlayerCard(
+                        deckIndex = deck,
                         video = deckTrack,
                         playing = state.playing,
                         volume = deckVolume,
@@ -392,6 +415,7 @@ fun EssntApp(
             label = "routeTransition",
             modifier = Modifier
                 .fillMaxSize()
+                .padding(start = if (useSideRail) 88.dp else 0.dp)
                 .nestedScroll(chromeScrollConnection)
         ) { r ->
             when (r) {
@@ -407,7 +431,7 @@ fun EssntApp(
                         when (tab) {
                             MainTab.HOME -> HomeScreen(
                                 state = state,
-                                bottomPadding = listBottomPadding,
+                                bottomPadding = effectiveBottomPadding,
                                 onOpenHistory = { push(Route.History) },
                                 onOpenReplay = { push(Route.Replay) },
                                 onOpenProfile = { store.setProfileSheetVisible(true) },
@@ -416,7 +440,6 @@ fun EssntApp(
                                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
                                 onPlayYouTubeQueue = { list, i, src ->
                                     store.playYouTubeQueue(list, i, src)
-                                    showPlayer = true
                                 },
                                 onOpenYouTubePlaylist = { pl ->
                                     store.openYouTubePlaylist(pl)
@@ -439,12 +462,11 @@ fun EssntApp(
                             )
                             MainTab.EXPLORE -> ExploreScreen(
                                 state = state,
-                                bottomPadding = listBottomPadding,
+                                bottomPadding = effectiveBottomPadding,
                                 onOpenGenre = { push(Route.Genre(it)) },
                                 onOpenSearch = { currentTab = MainTab.SEARCH },
                                 onPlayYouTubeQueue = { list, i, src ->
                                     store.playYouTubeQueue(list, i, src)
-                                    showPlayer = true
                                 },
                                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
@@ -454,10 +476,9 @@ fun EssntApp(
                             )
                             MainTab.RADIO -> RadioScreen(
                                 state = state,
-                                bottomPadding = listBottomPadding,
+                                bottomPadding = effectiveBottomPadding,
                                 onPlayYouTubeQueue = { list, i, src ->
                                     store.playYouTubeQueue(list, i, src)
-                                    showPlayer = true
                                 },
                                 onOpenGenre = { push(Route.Genre(it)) },
                                 onOpenYouTubePlaylist = { pl ->
@@ -468,7 +489,7 @@ fun EssntApp(
                             )
                             MainTab.LIBRARY -> LibraryScreen(
                                 state = state,
-                                bottomPadding = listBottomPadding,
+                                bottomPadding = effectiveBottomPadding,
                                 onOpenHistory = { push(Route.History) },
                                 onOpenProfile = { store.setProfileSheetVisible(true) },
                                 onOpenReplay = { push(Route.Replay) },
@@ -483,7 +504,6 @@ fun EssntApp(
                                 onDisconnectYouTube = { store.disconnectYouTubeAccount() },
                                 onPlayYouTubeQueue = { list, i, src ->
                                     store.playYouTubeQueue(list, i, src)
-                                    showPlayer = true
                                 },
                                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
@@ -495,11 +515,14 @@ fun EssntApp(
                                 onOpenFlow = { push(Route.Flow) },
                                 onOpenSmartLibrary = { push(Route.SmartLibrary) },
                                 onOpenStats = { push(Route.Stats) },
-                                onOpenDashboard = { push(Route.MyDashboard) }
+                                onOpenDashboard = { push(Route.MyDashboard) },
+                                onOpenExperience = { push(Route.LibraryExperience(it)) },
+                                onImportPlaylistUrl = { store.importPlaylistFromUrl(it) },
+                                onCreateColabPlaylist = { store.createColabPlaylist(it) }
                             )
                             MainTab.SEARCH -> SearchScreen(
                                 state = state,
-                                bottomPadding = listBottomPadding,
+                                bottomPadding = effectiveBottomPadding,
                                 onQueryChange = { store.updateSearchQuery(it) },
                                 onClearResults = { store.clearYouTubeResults() },
                                 onAddHistory = { store.addSearchHistory(it) },
@@ -512,7 +535,6 @@ fun EssntApp(
                                 onSearchYouTube = { store.searchYouTube(it) },
                                 onPlayYouTubeQueue = { list, i, src ->
                                     store.playYouTubeQueue(list, i, src)
-                                    showPlayer = true
                                 },
                                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
@@ -520,7 +542,14 @@ fun EssntApp(
                                 onPlayNextLocal = { tid -> store.playNext(tid) },
                                 onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
                                 onFetchLyricsByQuery = { store.fetchAndShowLiveLyricsByQuery(it) },
-                                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) }
+                                onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
+                                onToggleYtLike = { store.toggleYtLike(it) },
+                                onToggleLocalLike = { store.toggleLike(it) },
+                                onOpenArtistProfile = { name ->
+                                    store.loadArtistProfile(name)
+                                    push(Route.ArtistProfile(name))
+                                },
+                                onOpenArtist = { push(Route.Artist(it)) }
                             )
                         }
                     }
@@ -531,7 +560,6 @@ fun EssntApp(
                 onClose = { pop() },
                 onPlayYouTube = { list, i ->
                     store.playYouTubeQueue(list, i, "Replay 2026")
-                    showPlayer = true
                 },
                 onOpenArtistProfile = { name ->
                     store.loadArtistProfile(name)
@@ -591,7 +619,6 @@ fun EssntApp(
                 onOpenTrackMenu = { store.openTrackMenu(it) },
                 onPlayYouTubeQueue = { list, i, src ->
                     store.playYouTubeQueue(list, i, src)
-                    showPlayer = true
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt, ctxPid -> store.openYouTubeTrackMenu(yt, ctxPid) },
@@ -621,10 +648,9 @@ fun EssntApp(
                 onToggleFollow = { store.toggleFollowArtistName(it) },
                 onPlayYouTubeQueue = { list, i, src ->
                     store.playYouTubeQueue(list, i, src)
-                    showPlayer = true
                 },
                 onPlayAlbum = { album ->
-                    store.playArtistAlbum(album) { showPlayer = true }
+                    store.playArtistAlbum(album) {}
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
@@ -639,7 +665,6 @@ fun EssntApp(
                 onLoadGenre = { id, name -> store.loadGenreTracks(id, name) },
                 onPlayYouTubeQueue = { list, i, src ->
                     store.playYouTubeQueue(list, i, src)
-                    showPlayer = true
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
@@ -655,13 +680,26 @@ fun EssntApp(
                 },
                 onPlayYouTubeQueue = { list, i, src ->
                     store.playYouTubeQueue(list, i, src)
-                    showPlayer = true
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
                 onOpenPlayer = { showPlayer = true }
+            )
+            is Route.LibraryExperience -> LibraryExperienceScreen(
+                state = state,
+                initialSection = r.section,
+                bottomPadding = effectiveBottomPadding,
+                onBack = { pop() },
+                onPlayYouTubeQueue = { list, i, src ->
+                    store.playYouTubeQueue(list, i, src)
+                },
+                onOpenArtistProfile = { name ->
+                    store.loadArtistProfile(name)
+                    push(Route.ArtistProfile(name))
+                },
+                onOpenPlaylist = { push(Route.Playlist(it)) }
             )
             is Route.PlaylistEdit -> PlaylistEditScreen(
                 playlistId = r.id,
@@ -690,7 +728,6 @@ fun EssntApp(
                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
                 onPlayYouTubeQueue = { list, i, src ->
                     store.playYouTubeQueue(list, i, src)
-                    showPlayer = true
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
@@ -782,7 +819,6 @@ fun EssntApp(
                 onSaveSession = { name, mood -> store.saveCurrentQueueAsFlowSession(name, mood) },
                 onPlaySession = { session ->
                     store.playFlowSession(session)
-                    showPlayer = true
                 },
                 onDeleteSession = { store.deleteFlowSession(it) }
             )
@@ -817,7 +853,35 @@ fun EssntApp(
         }
 
         // Bottom Floating Chrome: expands stacked MiniPlayer + 5-Tab Bar, or morphs on scroll-down to compact inline MiniPlayer + circular (+) button
-        if (showBottomBar || showMiniPlayer) {
+        // Responsive Navigation Chrome: Side Rail in landscape, floating bottom bar in portrait
+        if (useSideRail) {
+            FloatingLiquidGlassSideRail(
+                selected = currentTab,
+                onSelect = { currentTab = it },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(start = 10.dp, top = 10.dp, bottom = 10.dp)
+            )
+            if (showMiniPlayer) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 94.dp, end = 16.dp, bottom = 10.dp)
+                ) {
+                    MiniPlayerBar(
+                        state = state,
+                        onOpenPlayer = { push(Route.Player) },
+                        onTogglePlay = { store.togglePlay() },
+                        onNext = { store.next() },
+                        compact = true
+                    )
+                }
+            }
+        } else if (showBottomBar || showMiniPlayer) {
             AnimatedContent(
                 targetState = showBottomBar && navCollapsed,
                 transitionSpec = {
@@ -1061,7 +1125,7 @@ fun EssntApp(
             onOpenAlbum = { showPlayer = false; push(Route.Album(it)) },
             onOpenArtist = { showPlayer = false; push(Route.Artist(it)) },
             onOpenYouTubeAlbum = { yt ->
-                store.openYouTubeTrackAlbum(yt) { showPlayer = true }
+                store.openYouTubeTrackAlbum(yt) {}
             },
             onOpenArtistProfile = { name ->
                 showPlayer = false
@@ -1249,6 +1313,75 @@ private fun FloatingLiquidGlassNavBar(
                         contentDescription = tab.label,
                         tint = itemTint,
                         modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = itemTint,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingLiquidGlassSideRail(
+    selected: MainTab,
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val visuals = LocalEssntVisuals.current
+    LiquidGlassSurface(
+        shape = RoundedCornerShape(30.dp),
+        navTranslucent = true,
+        elevation = 20.dp,
+        modifier = modifier
+            .width(72.dp)
+            .fillMaxHeight()
+            .testTag("floating_side_rail")
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = 8.dp, horizontal = 6.dp)
+        ) {
+            MainTab.entries.forEach { tab ->
+                val isSelected = tab == selected
+                val pillColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        if (visuals.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.12f)
+                    } else Color.Transparent,
+                    animationSpec = tween(220),
+                    label = "sideRailPill"
+                )
+                val itemTint by animateColorAsState(
+                    targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
+                    animationSpec = tween(200),
+                    label = "sideRailTint"
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(pillColor)
+                        .clickable { onSelect(tab) }
+                        .testTag("rail_tab_${tab.name.lowercase()}")
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) tab.selectedIcon else tab.icon,
+                        contentDescription = tab.label,
+                        tint = itemTint,
+                        modifier = Modifier.size(21.dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(

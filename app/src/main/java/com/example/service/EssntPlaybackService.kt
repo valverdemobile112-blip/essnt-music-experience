@@ -72,9 +72,9 @@ class EssntPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_TOGGLE_PLAY -> PlaybackServiceBridge.onTogglePlay?.invoke()
-            ACTION_NEXT -> PlaybackServiceBridge.onNext?.invoke()
-            ACTION_PREV -> PlaybackServiceBridge.onPrevious?.invoke()
+            ACTION_TOGGLE_PLAY -> mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
+            ACTION_NEXT -> mainHandler.post { PlaybackServiceBridge.onNext?.invoke() }
+            ACTION_PREV -> mainHandler.post { PlaybackServiceBridge.onPrevious?.invoke() }
             ACTION_STOP -> {
                 PlaybackServiceBridge.onStop?.invoke()
                 releaseLocks()
@@ -298,23 +298,55 @@ class EssntPlaybackService : Service() {
                 setMediaButtonReceiver(pendingIntent)
                 setCallback(object : MediaSession.Callback() {
                     override fun onPlay() {
-                        PlaybackServiceBridge.onTogglePlay?.invoke()
+                        mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
                     }
 
                     override fun onPause() {
-                        PlaybackServiceBridge.onTogglePlay?.invoke()
+                        mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
                     }
 
                     override fun onSkipToNext() {
-                        PlaybackServiceBridge.onNext?.invoke()
+                        mainHandler.post { PlaybackServiceBridge.onNext?.invoke() }
                     }
 
                     override fun onSkipToPrevious() {
-                        PlaybackServiceBridge.onPrevious?.invoke()
+                        mainHandler.post { PlaybackServiceBridge.onPrevious?.invoke() }
                     }
 
                     override fun onStop() {
-                        PlaybackServiceBridge.onStop?.invoke()
+                        mainHandler.post { PlaybackServiceBridge.onStop?.invoke() }
+                    }
+
+                    override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                        val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                        }
+                        if (keyEvent?.action == android.view.KeyEvent.ACTION_DOWN) {
+                            when (keyEvent.keyCode) {
+                                android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                                    mainHandler.post { PlaybackServiceBridge.onNext?.invoke() }
+                                    return true
+                                }
+                                android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                                    mainHandler.post { PlaybackServiceBridge.onPrevious?.invoke() }
+                                    return true
+                                }
+                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                                android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
+                                    mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
+                                    return true
+                                }
+                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+                                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                                    mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
+                                    return true
+                                }
+                            }
+                        }
+                        return super.onMediaButtonEvent(mediaButtonIntent)
                     }
                 })
                 isActive = true

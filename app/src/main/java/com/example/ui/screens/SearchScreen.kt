@@ -31,8 +31,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +69,7 @@ import com.example.data.YouTubeTrack
 import com.example.ui.components.EmptyState
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.PlaylistTile
+import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
 import com.example.ui.components.SwipeTrackRow
@@ -92,14 +100,18 @@ fun SearchScreen(
     onPlayNextLocal: (String) -> Unit = {},
     onOpenTrackPicker: (String) -> Unit = {},
     onFetchLyricsByQuery: (String) -> Unit,
-    onFetchLyricsForYouTube: (String, String) -> Unit
+    onFetchLyricsForYouTube: (String, String) -> Unit,
+    onToggleYtLike: (YouTubeTrack) -> Unit = {},
+    onToggleLocalLike: (String) -> Unit = {},
+    onOpenArtistProfile: (String) -> Unit = {},
+    onOpenArtist: (String) -> Unit = {}
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val query = state.searchQuery
     var tab by remember { mutableStateOf("Todo") }
-    val tabs = listOf("Todo", "YouTube", "Local", "Playlists", "Géneros")
+    val tabs = listOf("Todo", "Artistas", "YouTube", "Local", "Playlists", "Géneros")
 
     val localResults = remember(query, state.localTracks, state.playlists) {
         Catalog.search(query, state.localTracks, state.playlists)
@@ -107,11 +119,22 @@ fun SearchScreen(
     val ytUnique = remember(state.youtubeResults) {
         state.youtubeResults.distinctBy { it.videoId }
     }
+    val discoveredArtists = remember(ytUnique) {
+        ytUnique.mapNotNull { yt ->
+            val (artist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+            val clean = artist
+                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (clean.length >= 2) clean to yt.thumbnailUrl else null
+        }.distinctBy { it.first.lowercase() }.take(8)
+    }
     val hasQuery = query.trim().isNotEmpty()
     val noAnyResults = hasQuery &&
         !state.youtubeLoading &&
         ytUnique.isEmpty() &&
         localResults.tracks.isEmpty() &&
+        localResults.artists.isEmpty() &&
         localResults.playlists.isEmpty() &&
         localResults.genres.isEmpty()
 
@@ -280,6 +303,276 @@ fun SearchScreen(
                 }
             }
 
+            // Hero Best Result Card (appears prominently at top for any concrete song/artist query!)
+            if (tab == "Todo" && (ytUnique.isNotEmpty() || localResults.tracks.isNotEmpty())) {
+                val topYt = ytUnique.firstOrNull()
+                if (topYt != null) {
+                    val isFav = state.ytLiked.any { it.videoId == topYt.videoId } ||
+                        state.ytAccountLiked.any { it.videoId == topYt.videoId }
+                    item(key = "hero-yt-${topYt.videoId}") {
+                        val (topArtist, topTitle) = remember(topYt.videoId) {
+                            YouTubeApi.extractArtistAndTitle(topYt.title, topYt.channelTitle)
+                        }
+                        SectionTitle(title = "Mejor resultado")
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(visuals.surfaceElevated, visuals.surface)
+                                    )
+                                )
+                                .border(0.9.dp, visuals.border, RoundedCornerShape(26.dp))
+                                .clickable {
+                                    keyboard?.hide()
+                                    onAddHistory(query)
+                                    onPlayYouTubeQueue(ytUnique, 0, "Búsqueda · ${query.trim()}")
+                                }
+                                .padding(18.dp)
+                                .testTag("search_hero_result_card")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                RemoteCoverImage(
+                                    url = topYt.thumbnailUrl,
+                                    highResVideoId = topYt.videoId,
+                                    size = 86.dp,
+                                    radius = 18.dp,
+                                    contentDescription = topTitle
+                                )
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = "CANCIÓN",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = androidx.compose.ui.unit.TextUnit(1.1f, androidx.compose.ui.unit.TextUnitType.Sp)
+                                        ),
+                                        color = visuals.accent
+                                    )
+                                    Text(
+                                        text = topTitle.ifBlank { topYt.title },
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = visuals.foreground,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = topArtist.ifBlank { topYt.channelTitle },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = visuals.mutedForeground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.clickable {
+                                            if (topArtist.isNotBlank()) onOpenArtistProfile(topArtist)
+                                        }
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onOpenYouTubeTrackMenu(topYt) },
+                                    modifier = Modifier.testTag("search_hero_more_button")
+                                ) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones", tint = visuals.foreground)
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = {
+                                        keyboard?.hide()
+                                        onAddHistory(query)
+                                        onPlayYouTubeQueue(ytUnique, 0, "Búsqueda · ${query.trim()}")
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = visuals.foreground,
+                                        contentColor = visuals.background
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("search_hero_play_button")
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Reproducir", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isFav) visuals.accent.copy(alpha = 0.2f) else visuals.surfaceElevated)
+                                        .border(0.8.dp, if (isFav) visuals.accent else visuals.border, CircleShape)
+                                        .clickable { onToggleYtLike(topYt) }
+                                        .testTag("search_hero_star_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                        contentDescription = if (isFav) "Quitar de favoritos" else "Añadir a favoritos",
+                                        tint = if (isFav) visuals.accent else visuals.foreground
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val topLocal = localResults.tracks.first()
+                    val isFav = topLocal.id in state.liked
+                    item(key = "hero-local-${topLocal.id}") {
+                        SectionTitle(title = "Mejor resultado")
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(visuals.surfaceElevated)
+                                .border(0.9.dp, visuals.border, RoundedCornerShape(26.dp))
+                                .clickable {
+                                    keyboard?.hide()
+                                    onAddHistory(query)
+                                    onPlayTracks(localResults.tracks.map { it.id }, 0, "Búsqueda local")
+                                }
+                                .padding(18.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("CANCIÓN LOCAL", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = visuals.accent)
+                                    Text(topLocal.title, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = visuals.foreground, maxLines = 2)
+                                    Text(Catalog.artistNames(topLocal), style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
+                                }
+                                IconButton(onClick = { onOpenTrackMenu(topLocal.id) }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones", tint = visuals.foreground)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        keyboard?.hide()
+                                        onAddHistory(query)
+                                        onPlayTracks(localResults.tracks.map { it.id }, 0, "Búsqueda local")
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = visuals.foreground, contentColor = visuals.background),
+                                    modifier = Modifier.weight(1f).height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Reproducir")
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isFav) visuals.accent.copy(alpha = 0.2f) else visuals.surface)
+                                        .clickable { onToggleLocalLike(topLocal.id) }
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                        contentDescription = "Favorito",
+                                        tint = if (isFav) visuals.accent else visuals.foreground
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Artists Search Section (catalog artists + live YouTube artist profiles!)
+            if ((tab == "Todo" || tab == "Artistas") && (discoveredArtists.isNotEmpty() || localResults.artists.isNotEmpty() || tab == "Artistas")) {
+                item {
+                    SectionTitle(title = "Artistas")
+                    if (discoveredArtists.isEmpty() && localResults.artists.isEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(visuals.surface)
+                                .clickable {
+                                    keyboard?.hide()
+                                    onAddHistory(query)
+                                    onOpenArtistProfile(query.trim())
+                                }
+                                .padding(14.dp)
+                        ) {
+                            Icon(Icons.Rounded.Person, contentDescription = null, tint = visuals.accent)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Abrir perfil de “${query.trim()}”", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.foreground)
+                                Text("Buscar discografía, canciones y álbumes reales", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(localResults.artists, key = { "cat-art-${it.id}" }) { artist ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(96.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            keyboard?.hide()
+                                            onAddHistory(artist.name)
+                                            onOpenArtist(artist.id)
+                                        }
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(80.dp)
+                                            .clip(CircleShape)
+                                            .background(visuals.surfaceElevated)
+                                    ) {
+                                        Icon(Icons.Rounded.Person, contentDescription = artist.name, tint = visuals.foreground, modifier = Modifier.size(34.dp))
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(artist.name, style = MaterialTheme.typography.labelLarge, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            items(discoveredArtists, key = { "yt-art-${it.first.lowercase()}" }) { (artistName, thumb) ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(96.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            keyboard?.hide()
+                                            onAddHistory(artistName)
+                                            onOpenArtistProfile(artistName)
+                                        }
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    RemoteCoverImage(url = thumb, size = 80.dp, radius = 40.dp, contentDescription = artistName)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(artistName, style = MaterialTheme.typography.labelLarge, color = visuals.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Artista", style = MaterialTheme.typography.labelSmall, color = visuals.mutedForeground)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // YouTube Live Results Section (deduplicated, real thumbnails, debounced!)
             if (tab == "Todo" || tab == "YouTube") {
                 val showYtSection = state.youtubeLoading || ytUnique.isNotEmpty() || state.youtubeError != null || tab == "YouTube"
@@ -326,7 +619,10 @@ fun SearchScreen(
                             }
                         }
                         ytUnique.isNotEmpty() -> {
-                            itemsIndexed(ytUnique, key = { _, y -> "search-yt-${y.videoId}" }) { idx, yt ->
+                            val listItems = if (tab == "Todo" && ytUnique.size > 1) ytUnique.drop(1) else ytUnique
+                            val indexOffset = if (tab == "Todo" && ytUnique.size > 1) 1 else 0
+                            itemsIndexed(listItems, key = { _, y -> "search-yt-${y.videoId}" }) { idx, yt ->
+                                val realIdx = idx + indexOffset
                                 SwipeTrackRow(
                                     state = state,
                                     onSwipePlayNext = { onPlayYouTubeNext(yt) },
@@ -338,7 +634,7 @@ fun SearchScreen(
                                         onClick = {
                                             keyboard?.hide()
                                             onAddHistory(query)
-                                            onPlayYouTubeQueue(ytUnique, idx, "Búsqueda · ${query.trim()}")
+                                            onPlayYouTubeQueue(ytUnique, realIdx, "Búsqueda · ${query.trim()}")
                                         },
                                         onLyrics = {
                                             val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)

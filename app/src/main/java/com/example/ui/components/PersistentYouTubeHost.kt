@@ -69,6 +69,89 @@ private const val YT_EMBED_ORIGIN = "https://com.aistudio.essntmusic.xqkwmr"
 private const val YT_EMBED_BASE_URL = "https://com.aistudio.essntmusic.xqkwmr/"
 
 /**
+ * Direct main-thread WebView command bridge for Deck 0 and Deck 1.
+ * Bypasses Jetpack Compose recomposition/Choreographer pauses when the app is in the background
+ * or the screen is off, guaranteeing instant track skips, play/pause, seek, and crossfade volume ramps.
+ */
+object YouTubeDeckController {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val decks = arrayOfNulls<java.lang.ref.WeakReference<WebView>>(2)
+    private val deckVideoIds = arrayOfNulls<String>(2)
+
+    fun attach(deck: Int, webView: WebView, videoId: String?) {
+        if (deck !in 0..1) return
+        decks[deck] = java.lang.ref.WeakReference(webView)
+        deckVideoIds[deck] = videoId
+    }
+
+    fun detach(deck: Int, webView: WebView) {
+        if (deck !in 0..1) return
+        if (decks[deck]?.get() === webView) {
+            decks[deck] = null
+            deckVideoIds[deck] = null
+        }
+    }
+
+    fun currentVideoId(deck: Int): String? = if (deck in 0..1) deckVideoIds[deck] else null
+
+    fun loadVideo(
+        deck: Int,
+        videoId: String,
+        shouldPlay: Boolean,
+        volPct: Int,
+        speed: Float,
+        boost: Float,
+        ultraMode: Boolean
+    ) {
+        if (deck !in 0..1) return
+        val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+        if (safeId.isBlank()) return
+        deckVideoIds[deck] = safeId
+        runJs(
+            deck,
+            "window.essntLoadVideo && window.essntLoadVideo('$safeId', ${if (shouldPlay) "true" else "false"}, ${volPct.coerceIn(0, 100)}, $speed, $boost, ${if (ultraMode) "true" else "false"});"
+        )
+    }
+
+    fun setPlaying(deck: Int, shouldPlay: Boolean) {
+        runJs(deck, "window.essntSetPlaying && window.essntSetPlaying(${if (shouldPlay) "true" else "false"});")
+    }
+
+    fun setVolume(deck: Int, volPct: Int, boost: Float, ultraMode: Boolean) {
+        runJs(
+            deck,
+            "window.essntSetVolume && window.essntSetVolume(${volPct.coerceIn(0, 100)}, $boost, ${if (ultraMode) "true" else "false"});"
+        )
+    }
+
+    fun setSpeed(deck: Int, speed: Float) {
+        runJs(deck, "window.essntSetSpeed && window.essntSetSpeed($speed);")
+    }
+
+    fun seekTo(deck: Int, sec: Int) {
+        runJs(deck, "window.essntSeekTo && window.essntSeekTo(${sec.coerceAtLeast(0)});")
+    }
+
+    fun resumeTimers(deck: Int) {
+        if (deck !in 0..1) return
+        mainHandler.post {
+            runCatching { decks[deck]?.get()?.resumeTimers() }
+        }
+    }
+
+    private fun runJs(deck: Int, js: String) {
+        if (deck !in 0..1) return
+        mainHandler.post {
+            val wv = decks[deck]?.get() ?: return@post
+            runCatching {
+                wv.resumeTimers()
+                wv.evaluateJavascript(js, null)
+            }
+        }
+    }
+}
+
+/**
  * WebView subclass that keeps playback timers active when the app moves to the background
  * or the screen locks, so audio continues alongside EssntPlaybackService.
  */
@@ -124,6 +207,7 @@ fun PersistentYouTubePlayerCard(
     keepAliveInBackground: Boolean,
     ultraAudioMode: Boolean = true,
     isOutgoingDeck: Boolean = false,
+    deckIndex: Int = 0,
     seekSerial: Long,
     seekTargetSec: Int,
     externalReloadSignal: Int,
@@ -344,19 +428,25 @@ fun PersistentYouTubePlayerCard(
                     )
                     tag = "${video.videoId}::$embedAttempt::$reloadNonce"
                     webViewRef = this
+                    YouTubeDeckController.attach(deckIndex, this, video.videoId)
                     loadDataWithBaseURL(YT_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
                 }
             },
             update = { webView ->
                 webViewRef = webView
                 webView.keepAliveInBackground = keepAliveInBackground
+                YouTubeDeckController.attach(deckIndex, webView, video.videoId)
                 val expectedTag = "${video.videoId}::$embedAttempt::$reloadNonce"
                 if (webView.tag != expectedTag) {
                     webView.tag = expectedTag
-                    webView.loadDataWithBaseURL(YT_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
+                    val alreadyLoadedViaJs = YouTubeDeckController.currentVideoId(deckIndex) == video.videoId
+                    if (!alreadyLoadedViaJs) {
+                        webView.loadDataWithBaseURL(YT_EMBED_BASE_URL, html, "text/html", "UTF-8", null)
+                    }
                 }
             },
             onRelease = { webView ->
+                YouTubeDeckController.detach(deckIndex, webView)
                 webViewRef = null
                 runCatching {
                     webView.removeJavascriptInterface("EssntYtBridge")
@@ -557,9 +647,9 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                   if (media.__essntCtx && media.__essntCtx.state === 'suspended') {
                     media.__essntCtx.resume();
                   }
-                  if (media.__essntLow) media.__essntLow.gain.value = ultraMode ? 2.2 : 0.0;
-                  if (media.__essntHigh) media.__essntHigh.gain.value = ultraMode ? 2.6 : 0.0;
-                  var maxGain = ultraMode ? 3.8 : 3.4;
+                  if (media.__essntLow) media.__essntLow.gain.value = ultraMode ? 6.0 : 2.0;
+                  if (media.__essntHigh) media.__essntHigh.gain.value = ultraMode ? 5.5 : 1.5;
+                  var maxGain = ultraMode ? 12.0 : 8.0;
                   media.__essntGain.gain.value = Math.max(0.0, Math.min(maxGain, boost || 1.0));
                 } catch (_) {}
               }
@@ -654,6 +744,29 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean): Strin
                 if (typeof ultraMode === 'boolean') desiredUltra = ultraMode;
                 endedFired = false;
                 applyDesiredState();
+              };
+
+              window.essntLoadVideo = function(videoId, shouldPlay, volPct, speed, boost, ultraMode) {
+                desiredPlaying = shouldPlay;
+                desiredVolume = volPct;
+                desiredSpeed = speed;
+                desiredBoost = boost || 1.0;
+                if (typeof ultraMode === 'boolean') desiredUltra = ultraMode;
+                endedFired = false;
+                try {
+                  if (ytPlayer && ytReady && typeof ytPlayer.loadVideoById === 'function') {
+                    ytPlayer.loadVideoById({ videoId: videoId, startSeconds: 0 });
+                    setTimeout(applyDesiredState, 80);
+                    return;
+                  }
+                } catch (_) {}
+                try {
+                  var frame = document.getElementById('yt-frame');
+                  if (frame) {
+                    var base = frame.src.split('/embed/')[0];
+                    frame.src = base + '/embed/' + videoId + '?enablejsapi=1&autoplay=1&playsinline=1&controls=0&rel=0&modestbranding=1';
+                  }
+                } catch (_) {}
               };
 
               window.essntSetPlaying = function(shouldPlay) {

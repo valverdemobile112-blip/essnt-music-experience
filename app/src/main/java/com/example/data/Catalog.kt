@@ -77,10 +77,11 @@ object Catalog {
     fun search(query: String, localTracks: List<Track> = emptyList(), userPlaylists: List<Playlist> = emptyList()): SearchResults {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return SearchResults()
+        val allTracks = (localTracks + tracks).distinctBy { it.id }
         return SearchResults(
-            tracks = localTracks.filter { it.title.lowercase().contains(q) || artistNames(it).lowercase().contains(q) },
-            albums = emptyList(),
-            artists = emptyList(),
+            tracks = allTracks.filter { it.title.lowercase().contains(q) || artistNames(it).lowercase().contains(q) },
+            albums = albums.filter { it.title.lowercase().contains(q) },
+            artists = artists.filter { it.name.lowercase().contains(q) },
             playlists = userPlaylists.filter { it.title.lowercase().contains(q) || it.description.lowercase().contains(q) },
             genres = genres.filter { it.name.lowercase().contains(q) }
         )

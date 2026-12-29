@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableHighRefreshRate()
         handleIncomingIntent(intent)
         enableEdgeToEdge()
         setContent {
@@ -77,6 +78,31 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableHighRefreshRate()
+    }
+
+    private fun enableHighRefreshRate() {
+        runCatching {
+            val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
+            val disp = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return
+            val currentMode = disp.mode ?: return
+            val bestMode = disp.supportedModes
+                .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+                ?: disp.supportedModes.maxByOrNull { it.refreshRate }
+            if (bestMode != null) {
+                val params = window.attributes
+                params.preferredDisplayModeId = bestMode.modeId
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    params.preferredRefreshRate = bestMode.refreshRate
+                }
+                window.attributes = params
+            }
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
