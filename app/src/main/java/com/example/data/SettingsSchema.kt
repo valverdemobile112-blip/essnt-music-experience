@@ -160,13 +160,15 @@ object SettingsSchema {
                         SettingItem.Choice(
                             "crossfade",
                             "Fundido entre canciones",
+                            "Duración del fundido cruzado real (equal-power) en primer y segundo plano",
                             default = "3",
-                            options = listOf(
-                                ChoiceOption("0", "Desactivado"),
-                                ChoiceOption("3", "3 segundos"),
-                                ChoiceOption("6", "6 segundos"),
-                                ChoiceOption("12", "12 segundos")
-                            )
+                            options = (0..12).map { sec ->
+                                when (sec) {
+                                    0 -> ChoiceOption("0", "Desactivado", "Transición directa sin superposición")
+                                    1 -> ChoiceOption("1", "1 segundo", "Cambio rápido suave")
+                                    else -> ChoiceOption("$sec", "$sec segundos", if (sec == 3) "Equilibrado (recomendado)" else null)
+                                }
+                            }
                         ),
                         SettingItem.Choice(
                             "velocidad",

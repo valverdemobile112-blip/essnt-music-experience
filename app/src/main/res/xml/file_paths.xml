@@ -3,4 +3,7 @@
     <cache-path
         name="essnt_updates"
         path="updates/" />
+    <cache-path
+        name="vibemint_cards"
+        path="vibemint_cards/" />
 </paths>

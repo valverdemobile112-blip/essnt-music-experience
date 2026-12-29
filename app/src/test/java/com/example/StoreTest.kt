@@ -372,7 +372,93 @@ class StoreTest {
         assertFalse(summary.artists.any { it.name.contains("&") || it.name.contains("feat", ignoreCase = true) })
         assertTrue(summary.genres.isNotEmpty())
         assertTrue(summary.estimatedMinutes > 0)
-        assertEquals("Pulso Urbano", summary.personality.archetype)
+        assertEquals("Oyente versátil", summary.personality.archetype)
+        assertTrue(summary.personality.traits.contains("Pulso Urbano"))
+    }
+
+    @Test
+    fun youtubeApi_progressiveQueriesDoNotForceOfficialAudioFirst() {
+        val queries = YouTubeApi.buildProgressiveQueries("Milo J - Rara Vez")
+        assertTrue(queries.isNotEmpty())
+        assertEquals("Milo J - Rara Vez", queries.first())
+        assertFalse(queries.first().contains("official audio", ignoreCase = true))
+        val accented = YouTubeApi.buildProgressiveQueries("Canción de José")
+        assertTrue(accented.any { it.equals("Cancion de Jose", ignoreCase = true) })
+    }
+
+    @Test
+    fun youtubeApi_rankAndDeduplicateKeepsDistinctVariantsAndFiltersNoise() {
+        val cands = listOf(
+            com.example.data.CandidateTrack(
+                track = com.example.data.YouTubeTrack("v1", "Bad Bunny - Tití Me Preguntó (Official Audio)", "Bad Bunny - Topic", url = "https://youtu.be/v1"),
+                durationSec = 243
+            ),
+            com.example.data.CandidateTrack(
+                track = com.example.data.YouTubeTrack("v2", "Bad Bunny - Titi Me Pregunto", "Random Uploader", url = "https://youtu.be/v2"),
+                durationSec = 243
+            ),
+            com.example.data.CandidateTrack(
+                track = com.example.data.YouTubeTrack("v3", "Bad Bunny - Tití Me Preguntó (Live at Coachella)", "Bad Bunny", url = "https://youtu.be/v3"),
+                durationSec = 250
+            ),
+            com.example.data.CandidateTrack(
+                track = com.example.data.YouTubeTrack("v4", "[Deleted video]", "Unknown", url = "https://youtu.be/v4"),
+                durationSec = 0
+            ),
+            com.example.data.CandidateTrack(
+                track = com.example.data.YouTubeTrack("v5", "Bad Bunny - Tití Me Preguntó 1 hour loop", "LoopChannel", url = "https://youtu.be/v5"),
+                durationSec = 3600
+            )
+        )
+        val ranked = YouTubeApi.rankAndDeduplicate(cands, "Tití Me Preguntó Bad Bunny", limit = 10)
+        assertFalse(ranked.any { it.videoId == "v4" })
+        assertEquals("v1", ranked.first().videoId)
+        // Duplicate exact version collapsed, distinct live variant preserved
+        assertTrue(ranked.any { it.videoId == "v3" })
+        assertFalse(ranked.any { it.videoId == "v2" })
+        // 1 hour loop ranked below real track or filtered
+        if (ranked.any { it.videoId == "v5" }) {
+            assertTrue(ranked.indexOfFirst { it.videoId == "v5" } > ranked.indexOfFirst { it.videoId == "v3" })
+        }
+    }
+
+    @Test
+    fun replayStats_tracksRealListeningTimeAndTop10AndCrossfadeRange() {
+        val now = 1766918400000L
+        val year = com.example.data.ReplayStats.yearAt(now)
+        val tracks = (1..12).map { i ->
+            com.example.data.YouTubeTrack("t$i", "Artista $i - Tema $i", "Artista $i", url = "https://youtu.be/t$i")
+        }
+        var plays = emptyList<com.example.data.ReplayPlay>()
+        tracks.forEachIndexed { idx, t ->
+            repeat(idx + 1) {
+                plays = com.example.data.ReplayStats.record(plays, t, now + (idx * 3600_000L), "pop", enabled = true)
+            }
+            plays = com.example.data.ReplayStats.addListeningProgress(
+                current = plays,
+                videoId = t.videoId,
+                year = year,
+                deltaSec = 180L,
+                durationSec = 200,
+                markCompleted = true,
+                enabled = true
+            )
+        }
+        val summary = com.example.data.ReplayStats.summarize(plays, year)
+        assertEquals(10, summary.top10Songs.size)
+        assertEquals(10, summary.top10Artists.size)
+        assertEquals(5, summary.songs.size)
+        assertTrue(summary.usesTrackedDuration)
+        assertEquals(36, summary.trackedMinutes)
+        assertEquals(12, summary.completedPlays)
+        assertTrue(summary.top10Albums.isEmpty()) // Never invents fake albums
+
+        val crossfadeOption = com.example.data.SettingsSchema.sections
+            .first { it.id == "reproduccion" }
+            .groups
+            .flatMap { it.items }
+            .first { it.key == "crossfade" } as com.example.data.SettingItem.Choice
+        assertEquals((0..12).map { it.toString() }, crossfadeOption.options.map { it.value })
     }
 
     @Test

@@ -147,6 +147,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
@@ -190,6 +191,22 @@ import kotlinx.coroutines.launch
 
 private enum class PlayerMode { COVER, LYRICS, QUEUE }
 private enum class MediaView { PORTADA, VIDEO }
+
+/**
+ * Prevents touch events on empty/non-interactive areas of the expanded player
+ * from passing through to underlying playlist rows or screens.
+ */
+private fun Modifier.blockBackgroundTouches(): Modifier =
+    this.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                event.changes.forEach { change ->
+                    if (!change.isConsumed) change.consume()
+                }
+            }
+        }
+    }
 
 @Composable
 fun PlayerScreen(
@@ -289,6 +306,7 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(visuals.background)
+                .blockBackgroundTouches()
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Nada en reproducción", style = MaterialTheme.typography.titleLarge, color = visuals.foreground)
@@ -389,6 +407,7 @@ fun PlayerScreen(
                     }
                 )
             )
+            .blockBackgroundTouches()
     ) {
         // Full-bleed blurred cover layer diffusing artwork seamlessly from top to bottom
         if (activeCoverBitmap != null && tinted) {

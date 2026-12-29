@@ -111,7 +111,12 @@ data class ReplayPlay(
     val lastAt: Long = 0L,
     val genreId: String? = null,
     val year: Int = 0,
-    val albumName: String? = null
+    val albumName: String? = null,
+    val firstAt: Long = 0L,
+    val playTimestamps: List<Long> = emptyList(),
+    val totalListeningSec: Long = 0L,
+    val durationSec: Int = 0,
+    val completedCount: Int = 0
 )
 
 enum class RepeatMode { OFF, ALL, ONE }

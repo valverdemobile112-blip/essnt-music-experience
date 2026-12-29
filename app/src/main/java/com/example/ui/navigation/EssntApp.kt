@@ -977,7 +977,8 @@ fun EssntApp(
         AnimatedVisibility(
             visible = showPlayer,
             enter = slideInVertically(tween(340, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(220)),
-            exit = fadeOut(tween(140))
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.zIndex(2f)
         ) {
             PlayerScreen(
                 state = state,

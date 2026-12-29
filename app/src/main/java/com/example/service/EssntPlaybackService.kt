@@ -40,6 +40,7 @@ object PlaybackServiceBridge {
     var onNext: (() -> Unit)? = null
     var onPrevious: (() -> Unit)? = null
     var onStop: (() -> Unit)? = null
+    var onBackgroundTick: (() -> Unit)? = null
 }
 
 /**
@@ -54,6 +55,29 @@ class EssntPlaybackService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val artExecutor = Executors.newSingleThreadExecutor()
+    private var heartbeatActive = false
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            if (!heartbeatActive || !isPlaying) {
+                heartbeatActive = false
+                return
+            }
+            PlaybackServiceBridge.onBackgroundTick?.invoke()
+            mainHandler.postDelayed(this, 250L)
+        }
+    }
+
+    private fun startHeartbeat() {
+        if (heartbeatActive) return
+        heartbeatActive = true
+        mainHandler.removeCallbacks(heartbeatRunnable)
+        mainHandler.postDelayed(heartbeatRunnable, 250L)
+    }
+
+    private fun stopHeartbeat() {
+        heartbeatActive = false
+        mainHandler.removeCallbacks(heartbeatRunnable)
+    }
 
     private var currentTitle: String = "VIBEATS"
     private var currentArtist: String = ""
@@ -76,6 +100,7 @@ class EssntPlaybackService : Service() {
             ACTION_NEXT -> mainHandler.post { PlaybackServiceBridge.onNext?.invoke() }
             ACTION_PREV -> mainHandler.post { PlaybackServiceBridge.onPrevious?.invoke() }
             ACTION_STOP -> {
+                stopHeartbeat()
                 PlaybackServiceBridge.onStop?.invoke()
                 releaseLocks()
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -112,7 +137,13 @@ class EssntPlaybackService : Service() {
                 }
 
                 updateMediaSessionState()
-                if (isPlaying) acquireLocks() else releaseLocks()
+                if (isPlaying) {
+                    acquireLocks()
+                    startHeartbeat()
+                } else {
+                    stopHeartbeat()
+                    releaseLocks()
+                }
                 postNotification(asForeground = true)
             }
         }
@@ -272,6 +303,7 @@ class EssntPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopHeartbeat()
         releaseLocks()
         artExecutor.shutdownNow()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
