@@ -1,5 +1,16 @@
 # Changelog — VIBEATS
 
+## [13.2.0] — 2026-12-30 (versionCode 1320)
+### Amplificación digital real y controlada exclusivamente para canciones online
+- **Nuevo motor DSP exclusivo para audio online (`OnlineAudioBooster.kt`, `Store.kt`):**
+  - Causa raíz resuelta: el amplificador WebAudio dentro de `PersistentYouTubeHost.kt` quedaba bloqueado por política cross-origin en el iframe de YouTube (`frame.contentDocument == null`), dejando las canciones online sin ganancia real adicional (`0 dB`), mientras que `ExtremeAudioEngine` solo se aplicaba al `audioSessionId` del `MediaPlayer` local.
+  - Se implementó `OnlineAudioBooster` sobre la mezcla de salida de Android (sesión `0`) usando **`DynamicsProcessing`** (API 28+: ganancia de entrada dividida + compresor multibanda de 3 bandas con *soft knee* + limitador estricto anti-clipping en `-0.6 dBFS`) con respaldo automático a **`LoudnessEnhancer(0)`** cuando el dispositivo no admite `DynamicsProcessing` en la mezcla global.
+  - La amplificación escala de forma progresiva con el volumen, se mantiene viva sin chasquidos al cambiar de canción, pausar, reanudar o buscar dentro de la pista, y **se desactiva y libera de inmediato** cuando la reproducción pasa a canciones locales, dejando las pistas locales 100 % intactas.
+- **Pruebas unitarias agregadas (`OnlineAudioBoosterTest.kt`):**
+  - Validación de escalado progresivo por volumen, apagado en silencio/desactivado, monotonía de niveles y techo estricto anti-clipping (`-0.6 dBFS`).
+- **Restricciones absolutas respetadas:**
+  - Sin ningún cambio en interfaz, controles, botones, animaciones, barra de navegación, barra de progreso, letras, fundido cruzado, transiciones, APIs ni audio local.
+
 ## [13.0.1] — 2026-12-30 (versionCode 1301)
 ### Actualización menor de mantenimiento
 - **Limpieza de compilación en la intro animada (`VibeatsIntroOverlay.kt`):**

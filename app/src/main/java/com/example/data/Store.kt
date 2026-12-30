@@ -273,6 +273,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var mediaPlayer: MediaPlayer? = null
     private var outgoingPlayer: MediaPlayer? = null
     private val extremeAudioEngine = com.example.audio.ExtremeAudioEngine()
+    private val onlineAudioBooster = com.example.audio.OnlineAudioBooster()
     private var equalizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var bassBoost: BassBoost? = null
@@ -587,6 +588,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (!s.playing) return
         if (isFullSecond && s.sleepAt != null && nowMs >= s.sleepAt) {
             pauseMediaPlayer()
+            onlineAudioBooster.disableAndRelease()
             _state.update { it.copy(playing = false, sleepAt = null) }
             showToast("Temporizador finalizado")
             return
@@ -795,7 +797,24 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(extremePowerDb = profile.estimatedGainDb) }
     }
 
+    private fun syncOnlineAudioBoost() {
+        val s = _state.value
+        if (s.activeYouTubeTrack == null || !s.playing) {
+            onlineAudioBooster.disableAndRelease()
+            return
+        }
+        onlineAudioBooster.apply(
+            volume = s.volume * s.ytCrossfadeFactor.coerceIn(0f, 1f),
+            boostLevelKey = s.getSettingString("calidad", "refuerzoVolumen"),
+            normalize = s.getSettingBool("calidad", "normalizar"),
+            ultraDsp = s.isUltraAudioActive,
+            extremeEnabled = s.isExtremeModeActive,
+            extremeIntensity = s.extremeIntensity
+        )
+    }
+
     private fun syncPlaybackService() {
+        syncOnlineAudioBoost()
         val s = _state.value
         val allowBg = s.getSettingBool("reproduccion", "segundoPlano")
         if (!allowBg) {
@@ -1781,6 +1800,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     s.extremeIntensity
                 )
             }
+            syncOnlineAudioBoost()
         }
         persistLater()
     }
@@ -1916,6 +1936,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     if (auto && s.repeat == RepeatMode.OFF && !s.autoplay) {
                         explicitUserPaused = true
                         _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
+                        syncOnlineAudioBoost()
                         return
                     }
                     0
@@ -3761,6 +3782,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     s.isExtremeModeActive,
                     s.extremeIntensity
                 )
+                syncOnlineAudioBoost()
             }
         } else if (section == "idioma" && (key == "appIdioma" || key == "traduccionInteligente")) {
             val s = _state.value
@@ -4424,6 +4446,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         PlaybackServiceBridge.onStop = null
         PlaybackServiceBridge.onBackgroundTick = null
         EssntPlaybackService.stop(getApplication())
+        onlineAudioBooster.disableAndRelease()
         releaseMediaPlayer()
     }
 }
