@@ -172,6 +172,13 @@ object YouTubeDeckController {
         runJs(deck, "window.essntSetPlaying && window.essntSetPlaying(${if (shouldPlay) "true" else "false"});")
     }
 
+    /** Record provider feedback without issuing another command. */
+    fun observePlaying(deck: Int, isPlaying: Boolean) {
+        if (deck in 0..1) {
+            desiredStates[deck] = desiredStates[deck]?.copy(shouldPlay = isPlaying)
+        }
+    }
+
     fun setVolume(
         deck: Int,
         volPct: Int,
@@ -283,6 +290,7 @@ fun describeYouTubePlaybackError(code: Int): String = when (code) {
 fun PersistentYouTubePlayerCard(
     video: YouTubeTrack,
     playing: Boolean,
+    playRequested: Boolean = playing,
     volume: Float,
     volumeBoostFactor: Float,
     playbackSpeed: Float,
@@ -298,6 +306,7 @@ fun PersistentYouTubePlayerCard(
     externalReloadSignal: Int,
     interactive: Boolean,
     onPlayingSynced: (Boolean) -> Unit,
+    onStateForVideo: (String, Int) -> Unit = { _, st -> if (st == 1 || st == 2) onPlayingSynced(st == 1) },
     onProgress: (Int, Int) -> Unit,
     onProgressFloat: (Float, Float) -> Unit = { c, d -> onProgress(c.toInt(), d.toInt()) },
     onProgressFloatForVideo: (String, Float, Float) -> Unit = { _, c, d -> onProgressFloat(c, d) },
@@ -326,7 +335,8 @@ fun PersistentYouTubePlayerCard(
     val latestOnEnded by rememberUpdatedState(onEnded)
     val latestOnEndedForVideo by rememberUpdatedState(onEndedForVideo)
     val latestOnOpenExternal by rememberUpdatedState(onOpenExternal)
-    val latestPlaying by rememberUpdatedState(playing)
+    val latestPlaying by rememberUpdatedState(playRequested)
+    val latestOnStateForVideo by rememberUpdatedState(onStateForVideo)
     val latestVolume by rememberUpdatedState(volume)
     val latestBoost by rememberUpdatedState(volumeBoostFactor)
     val latestSpeed by rememberUpdatedState(playbackSpeed)
@@ -355,11 +365,8 @@ fun PersistentYouTubePlayerCard(
         }
     }
 
-    LaunchedEffect(playing, isIdleCueDeck, webViewRef) {
-        if (isIdleCueDeck) return@LaunchedEffect
-        val wv = webViewRef ?: return@LaunchedEffect
-        runCatching { wv.evaluateJavascript("window.essntSetPlaying(${if (playing) "true" else "false"});", null) }
-    }
+    // Transport commands originate in YouTubeDeckController, not from observed UI state.
+    // onReady replays the retained intent if a command arrived before the iframe was ready.
 
     LaunchedEffect(volume, volumeBoostFactor, ultraAudioMode, extremeMode, extremeIntensity, isIdleCueDeck, webViewRef) {
         if (isIdleCueDeck) return@LaunchedEffect
@@ -511,21 +518,22 @@ fun PersistentYouTubePlayerCard(
 
                             @JavascriptInterface
                             fun onStateChange(ytState: Int) {
+                                // Legacy fallback: completion is handled by the ID-bearing bridge.
+                            }
+
+                            @JavascriptInterface
+                            fun onStateChangeFor(videoId: String, ytState: Int) {
                                 mainHandler.post {
-                                    if (latestIsOutgoing || latestIsIdleCue) return@post
-                                    when (ytState) {
-                                        1 -> {
-                                            playerErrorCode = 0
-                                            latestOnPlaybackError(null)
-                                            latestOnPlayingSynced(true)
-                                        }
-                                        2 -> {
-                                            if (!latestPlaying) {
-                                                latestOnPlayingSynced(false)
-                                            }
-                                        }
-                                        0 -> latestOnEnded()
+                                    if (latestIsOutgoing || latestIsIdleCue ||
+                                        videoId != YouTubeDeckController.currentVideoId(deckIndex)) return@post
+                                    if (ytState == 1 || ytState == 2) {
+                                        YouTubeDeckController.observePlaying(deckIndex, ytState == 1)
                                     }
+                                    if (ytState == 1) {
+                                        playerErrorCode = 0
+                                        latestOnPlaybackError(null)
+                                    }
+                                    latestOnStateForVideo(videoId, ytState)
                                 }
                             }
 
@@ -612,9 +620,9 @@ fun PersistentYouTubePlayerCard(
                         val safeId = video.videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
                         if (isIdleCueDeck) {
                             webView.evaluateJavascript("window.essntCueVideo && window.essntCueVideo('$safeId');", null)
-                        } else {
+                        } else if (prevVideoId != video.videoId) {
                             webView.evaluateJavascript(
-                                "window.essntLoadVideo && window.essntLoadVideo('$safeId', ${if (playing) "true" else "false"}, $pct, $playbackSpeed, $volumeBoostFactor, ${if (ultraAudioMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, $extremeIntensity);",
+                                "window.essntLoadVideo && window.essntLoadVideo('$safeId', ${if (playRequested) "true" else "false"}, $pct, $playbackSpeed, $volumeBoostFactor, ${if (ultraAudioMode) "true" else "false"}, ${if (extremeMode) "true" else "false"}, $extremeIntensity);",
                                 null
                             )
                         }
@@ -698,7 +706,7 @@ fun PersistentYouTubePlayerCard(
                                 embedAttempt = 0
                                 reloadNonce++
                                 latestOnPlaybackError(null)
-                                latestOnPlayingSynced(true)
+                                YouTubeDeckController.setPlaying(deckIndex, true)
                             }
                             .padding(horizontal = 12.dp)
                     ) {
@@ -778,7 +786,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
 
               function isMatchingVideo() {
                 var activeId = currentLoadedVideoId();
-                if (!activeId || !expectedVideoId) return true;
+                if (!activeId || !expectedVideoId) return false;
                 return activeId === expectedVideoId;
               }
 
@@ -791,8 +799,6 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                 if (window.EssntYtBridge) {
                   if (window.EssntYtBridge.onEndedFor) {
                     window.EssntYtBridge.onEndedFor(vid);
-                  } else {
-                    window.EssntYtBridge.onStateChange(0);
                   }
                 }
               }
@@ -934,19 +940,36 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   applyBoostBestEffort(desiredBoost, desiredUltra, desiredExtreme, desiredExtremeIntensity);
                   if (desiredPlaying) {
                     if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
-                      try { ytPlayer.playVideo(); } catch (_) {}
+                      ytPlayer.playVideo();
+                    } else {
+                      sendCmd('playVideo', []);
                     }
-                    sendCmd('playVideo', []);
                   } else {
                     if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
-                      try { ytPlayer.pauseVideo(); } catch (_) {}
+                      ytPlayer.pauseVideo();
+                    } else {
+                      sendCmd('pauseVideo', []);
                     }
-                    sendCmd('pauseVideo', []);
                   }
                 } catch (_) {}
               }
 
-              var playWatchdogAt = 0;
+              var lastReportedState = null;
+              function reportPlayerState(st) {
+                if (!isMatchingVideo()) return;
+                if (st === 0) { emitEndedOnce(); return; }
+                if (st === 1) {
+                  currentVideoStarted = true;
+                  desiredPlaying = true;
+                } else if (st === 2) {
+                  desiredPlaying = false;
+                }
+                if (lastReportedState === st) return;
+                lastReportedState = st;
+                if (window.EssntYtBridge && window.EssntYtBridge.onStateChangeFor) {
+                  window.EssntYtBridge.onStateChangeFor(expectedVideoId, st);
+                }
+              }
 
               var tag = document.createElement('script');
               tag.src = "https://www.youtube.com/iframe_api";
@@ -968,28 +991,10 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                         }
                       }
                       applyDesiredState();
-                      setTimeout(applyDesiredState, 150);
-                      setTimeout(applyDesiredState, 500);
+
                     },
                     onStateChange: function(e) {
-                      if (e.data === 1 && isMatchingVideo()) {
-                        currentVideoStarted = true;
-                        endedFired = false;
-                        if (window.EssntYtBridge) window.EssntYtBridge.onStateChange(1);
-                      }
-                      if (e.data === 0) {
-                        emitEndedOnce();
-                      } else if (e.data === 2) {
-                        if (desiredPlaying) {
-                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
-                        } else if (currentVideoStarted && window.EssntYtBridge) {
-                          window.EssntYtBridge.onStateChange(2);
-                        }
-                      } else if (e.data === 5 || e.data === -1) {
-                        if (desiredPlaying) {
-                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
-                        }
-                      }
+                      reportPlayerState(e.data);
                     },
                     onError: function(e) {
                       if (window.EssntYtBridge) window.EssntYtBridge.onPlayerError(e.data || 150);
@@ -997,63 +1002,6 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                   }
                 });
               }
-
-              window.addEventListener('message', function(event) {
-                if (!window.EssntYtBridge || !event || typeof event.data !== 'string') return;
-                if (event.origin && event.origin.indexOf('youtube') === -1) return;
-                try {
-                  var msg = JSON.parse(event.data);
-                  if (msg.event === 'onError' && typeof msg.info === 'number') {
-                    window.EssntYtBridge.onPlayerError(msg.info);
-                  } else if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
-                    var st = msg.info;
-                    if (st === 1 && isMatchingVideo()) {
-                      currentVideoStarted = true;
-                      endedFired = false;
-                      window.EssntYtBridge.onStateChange(1);
-                    } else if (st === 0) {
-                      emitEndedOnce();
-                    } else if (st === 2) {
-                      if (desiredPlaying) {
-                        try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
-                      } else if (currentVideoStarted) {
-                        window.EssntYtBridge.onStateChange(2);
-                      }
-                    } else if (st === 5 || st === -1) {
-                      if (desiredPlaying) {
-                        try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
-                      }
-                    }
-                  } else if (msg.event === 'infoDelivery' && msg.info) {
-                    if (typeof msg.info.playerState === 'number') {
-                      var ps = msg.info.playerState;
-                      if (ps === 1 && isMatchingVideo()) {
-                        currentVideoStarted = true;
-                        endedFired = false;
-                        window.EssntYtBridge.onStateChange(1);
-                      } else if (ps === 0) {
-                        emitEndedOnce();
-                      } else if (ps === 2) {
-                        if (desiredPlaying) {
-                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
-                        } else if (currentVideoStarted) {
-                          window.EssntYtBridge.onStateChange(2);
-                        }
-                      } else if (ps === 5 || ps === -1) {
-                        if (desiredPlaying) {
-                          try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
-                        }
-                      }
-                    }
-                    if (typeof msg.info.currentTime === 'number' && typeof msg.info.duration === 'number' && msg.info.duration > 0) {
-                      emitProgress(msg.info.currentTime, msg.info.duration);
-                      if (currentVideoStarted && msg.info.duration > 3 && msg.info.currentTime >= msg.info.duration - 0.30) {
-                        emitEndedOnce();
-                      }
-                    }
-                  }
-                } catch (_) {}
-              });
 
               window.essntInitState = function(shouldPlay, volPct, speed, boost, ultraMode, extremeMode, extremeIntensity) {
                 desiredPlaying = shouldPlay;
@@ -1069,6 +1017,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
 
               window.essntCueVideo = function(videoId) {
                 expectedVideoId = videoId;
+                lastReportedState = null;
                 currentVideoStarted = false;
                 desiredPlaying = false;
                 desiredVolume = 0;
@@ -1085,6 +1034,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
 
               window.essntLoadVideo = function(videoId, shouldPlay, volPct, speed, boost, ultraMode, extremeMode, extremeIntensity) {
                 expectedVideoId = videoId;
+                lastReportedState = null;
                 currentVideoStarted = false;
                 desiredPlaying = shouldPlay;
                 desiredVolume = volPct;
@@ -1094,7 +1044,7 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                 if (typeof extremeMode === 'boolean') desiredExtreme = extremeMode;
                 if (typeof extremeIntensity === 'number') desiredExtremeIntensity = extremeIntensity;
                 endedFired = false;
-                playWatchdogAt = Date.now();
+
                 try {
                   if (ytPlayer && ytReady && typeof ytPlayer.loadVideoById === 'function') {
                     var curData = typeof ytPlayer.getVideoData === 'function' ? ytPlayer.getVideoData() : null;
@@ -1102,15 +1052,13 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     // Reuse only when the exact requested video is playing/paused/buffering or cued cleanly
                     if (curData && curData.video_id === videoId && (st === 1 || st === 2 || st === 3 || st === 5)) {
                       applyDesiredState();
-                      setTimeout(applyDesiredState, 180);
+
                       return;
                     }
                     ytPlayer.setVolume(desiredVolume);
                     if (desiredVolume > 0) ytPlayer.unMute(); else ytPlayer.mute();
                     ytPlayer.loadVideoById({ videoId: videoId, startSeconds: 0 });
-                    setTimeout(applyDesiredState, 120);
-                    setTimeout(applyDesiredState, 400);
-                    setTimeout(applyDesiredState, 1100);
+                    applyDesiredState();
                     return;
                   }
                 } catch (_) {}
@@ -1124,10 +1072,8 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                     if (shouldPlay) {
                       if (desiredVolume > 0 && typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
                       if (typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
-                      sendCmd('playVideo', []);
                     } else {
                       if (typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
-                      sendCmd('pauseVideo', []);
                     }
                   } else {
                     sendCmd(shouldPlay ? 'playVideo' : 'pauseVideo', []);
@@ -1183,58 +1129,21 @@ private fun buildYouTubePlayerHtml(videoId: String, useNoCookie: Boolean, startM
                 }
               };
 
-              var lastInfoDeliveryAt = 0;
-              var listenTick = 0;
-              function pingListening() {
-                var frame = document.getElementById('yt-frame');
-                if (!frame || !frame.contentWindow) return;
+              // Progress is sampled from the provider; never infer ENDED from a timer or seek.
+              var progressTimer = setInterval(function() {
+                if (!ytReady || !ytPlayer || !window.EssntYtBridge) return;
                 try {
-                  frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
-                } catch (_) {}
-              }
-
-              setInterval(function() {
-                if (!window.EssntYtBridge) return;
-                listenTick++;
-                var now = Date.now();
-                if (!ytReady || now - lastInfoDeliveryAt > 2000) {
-                  if (listenTick % 5 === 0) pingListening();
-                }
-                if (!ytPlayer) return;
-                try {
-                  var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
-                  if (st === 0) {
-                    emitEndedOnce();
-                    return;
-                  }
                   if (!isMatchingVideo()) return;
-                  if (desiredPlaying && (st === 2 || st === 5 || st === -1) && (now - playWatchdogAt > 400)) {
-                    playWatchdogAt = now;
-                    try { ytPlayer.playVideo(); } catch (_) { sendCmd('playVideo', []); }
-                    if (desiredVolume > 0) {
-                      try { ytPlayer.unMute(); } catch (_) { sendCmd('unMute', []); }
-                    }
-                  }
-                  if (desiredPlaying && st !== 1 && st !== 3 && (now - playWatchdogAt > 750) && (listenTick % 2 === 0)) {
-                    applyDesiredState();
-                  }
-                  if (desiredPlaying && !ytReady && (now - playWatchdogAt > 500) && (listenTick % 3 === 0)) {
-                    sendCmd('playVideo', []);
-                    if (desiredVolume > 0) sendCmd('unMute', []);
-                  }
+                  var st = ytPlayer.getPlayerState();
+                  if (st === 0) { emitEndedOnce(); return; }
                   if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
-                    var c = ytPlayer.getCurrentTime() || 0;
-                    var d = ytPlayer.getDuration() || 0;
-                    if (d > 0) {
-                      lastInfoDeliveryAt = now;
-                      emitProgress(c, d);
-                      if (currentVideoStarted && d > 3 && c >= d - 0.30 && (st === 1 || st === 2)) {
-                        emitEndedOnce();
-                      }
-                    }
+                    var c = ytPlayer.getCurrentTime();
+                    var d = ytPlayer.getDuration();
+                    if (Number.isFinite(c) && Number.isFinite(d) && d > 0) emitProgress(c, d);
                   }
-                } catch (_) {}
+                } catch (err) { console.warn('VIBEATS: progress unavailable', String(err)); }
               }, 100);
+              window.addEventListener('pagehide', function() { clearInterval(progressTimer); });
             </script>
           </body>
         </html>
