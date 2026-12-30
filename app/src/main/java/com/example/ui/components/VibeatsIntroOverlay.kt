@@ -51,7 +51,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private data class RibbonSpec(
-    @DrawableRes val resId: Int,
+    @param:DrawableRes val resId: Int,
     val fromX: Float,
     val fromY: Float,
     val fromRotation: Float,

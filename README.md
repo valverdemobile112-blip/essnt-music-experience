@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v13.0.0
+  # VIBEATS · v13.0.1
 
   **Reproductor y plataforma musical nativa para Android con intro animada neón, diseño *Liquid Glass*, descargas offline por playlist, motor de audio *EXTREME MODE*, fundido cruzado real de doble pista, letras sincronizadas con traducción inteligente y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v13.0.0%20(build%201300)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v13.0.1%20(build%201301)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,7 +21,7 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v13.0.0)
+## Características destacadas (v13.0.1)
 
 ### Intro de marca, audio de alto impacto y estabilidad
 - **Intro animada épica de VIBEATS:** al iniciar la app, las 6 cintas neón reales del logo se ensamblan con física de resorte, onda de choque y partículas, y luego se escribe `VIBEATS` al costado con cursor de luz y barrido metálico antes de entrar suavemente a la app.
@@ -68,10 +68,10 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK:** `lanzamientos/VIBEATS-v13.0.0.apk`
-- **Versión:** `13.0.0` (`versionCode = 1300`)
+- **Archivo APK:** `lanzamientos/VIBEATS-v13.0.1.apk`
+- **Versión:** `13.0.1` (`versionCode = 1301`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
-- **Verificación SHA-256:** `lanzamientos/VIBEATS-v13.0.0.apk.sha256`
+- **Verificación SHA-256:** `lanzamientos/VIBEATS-v13.0.1.apk.sha256`
 
 ### Compilar desde código fuente
 ```sh

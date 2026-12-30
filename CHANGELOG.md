@@ -1,5 +1,12 @@
 # Changelog — VIBEATS
 
+## [13.0.1] — 2026-12-30 (versionCode 1301)
+### Actualización menor de mantenimiento
+- **Limpieza de compilación en la intro animada (`VibeatsIntroOverlay.kt`):**
+  - Se aplicó el objetivo explícito `@param:DrawableRes` en `RibbonSpec.resId` para eliminar el aviso de Kotlin (`KT-73255`) en compilaciones release.
+- **Sin cambios funcionales ni regresiones:**
+  - Mantiene intactos la intro animada de `v13.0.0`, el reproductor vertical rediseñado, la barra de progreso mejorada, toda la estabilidad de reproducción, el 100 % de las animaciones y las APIs existentes.
+
 ## [13.0.0] — 2026-12-30 (versionCode 1300)
 ### Lanzamiento mayor: nueva intro animada épica de VIBEATS
 - **Intro cinematográfica de apertura (`VibeatsIntroOverlay.kt`, `MainActivity.kt`):**
