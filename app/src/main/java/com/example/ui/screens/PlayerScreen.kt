@@ -985,9 +985,9 @@ fun PlayerScreen(
                                         },
                                         activeColor = OnArt.fg,
                                         trackColor = OnArt.fill,
-                                        restingHeight = 6.dp,
-                                        activeHeight = 11.dp,
-                                        touchHeight = 36.dp
+                                        restingHeight = 7.dp,
+                                        activeHeight = 13.dp,
+                                        touchHeight = 48.dp
                                     )
                                     Row(
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1590,12 +1590,20 @@ fun PlayerScreen(
                                                 onClick = { onToggleYtLike(activeYt) },
                                                 modifier = Modifier.testTag("favorite_toggle_button")
                                             ) {
-                                                Icon(
-                                                    imageVector = if (isYtLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                    contentDescription = if (isYtLiked) "Quitar de favoritas" else "Guardar en favoritas",
-                                                    tint = OnArt.fg,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(CircleShape)
+                                                        .background(OnArt.fg.copy(alpha = 0.18f))
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isYtLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                        contentDescription = if (isYtLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                        tint = OnArt.fg,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                         IconButton(
@@ -1605,12 +1613,20 @@ fun PlayerScreen(
                                             },
                                             modifier = Modifier.testTag("player_yt_more_menu_button")
                                         ) {
-                                            Icon(
-                                                Icons.Rounded.MoreHoriz,
-                                                contentDescription = "Más opciones",
-                                                tint = OnArt.fg,
-                                                modifier = Modifier.size(24.dp)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(OnArt.fg.copy(alpha = 0.18f))
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.MoreHoriz,
+                                                    contentDescription = "Más opciones",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 } else if (track != null) {
@@ -1660,23 +1676,39 @@ fun PlayerScreen(
                                             onClick = { onToggleLike(track.id) },
                                             modifier = Modifier.testTag("favorite_toggle_button")
                                         ) {
-                                            Icon(
-                                                imageVector = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                contentDescription = if (isLiked) "Quitar de favoritas" else "Guardar en favoritas",
-                                                tint = OnArt.fg,
-                                                modifier = Modifier.size(24.dp)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(OnArt.fg.copy(alpha = 0.18f))
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = if (isLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = { onOpenMenu(track.id) },
                                             modifier = Modifier.testTag("player_local_more_button")
                                         ) {
-                                            Icon(
-                                                Icons.Rounded.MoreHoriz,
-                                                contentDescription = "Más opciones",
-                                                tint = OnArt.fg,
-                                                modifier = Modifier.size(24.dp)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .background(OnArt.fg.copy(alpha = 0.18f))
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.MoreHoriz,
+                                                    contentDescription = "Más opciones",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1700,20 +1732,20 @@ fun PlayerScreen(
                                             if (!isPureYt && track != null) onLoadLyrics(track)
                                             else if (activeYt != null) onLoadYouTubeTrackLyrics(activeYt, false)
                                         }
-                                        .padding(vertical = 8.dp)
+                                        .padding(top = 12.dp, bottom = 10.dp)
                                         .testTag("player_yt_lyrics_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MusicNote,
                                         contentDescription = null,
                                         tint = OnArt.fg.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = previewLine ?: "Letra",
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
-                                            fontSize = 14.sp
+                                            fontSize = 15.sp
                                         ),
                                         color = OnArt.fg.copy(alpha = 0.88f),
                                         maxLines = 1,
@@ -1724,7 +1756,7 @@ fun PlayerScreen(
                                         imageVector = Icons.Rounded.ChevronRight,
                                         contentDescription = "Abrir letra",
                                         tint = OnArt.fg.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -2018,7 +2050,7 @@ fun PlayerScreen(
                         onValueChange = { frac ->
                             isScrubbing = true
                             scrubFrac = frac.coerceIn(0f, 1f)
-                            onSeek((scrubFrac * effectiveDurF).toInt())
+                            if (!isYtPlayback) onSeek((scrubFrac * effectiveDurF).toInt())
                         },
                         onValueChangeFinished = {
                             val targetSec = (scrubFrac * effectiveDurF).toInt()
@@ -2027,9 +2059,9 @@ fun PlayerScreen(
                         },
                         activeColor = OnArt.fg.copy(alpha = 0.94f),
                         trackColor = OnArt.fg.copy(alpha = 0.22f),
-                        restingHeight = 4.dp,
-                        activeHeight = 10.dp,
-                        touchHeight = 36.dp,
+                        restingHeight = 7.dp,
+                        activeHeight = 13.dp,
+                        touchHeight = 48.dp,
                         modifier = Modifier.testTag("player_scrubber")
                     )
                     Row(
@@ -2045,47 +2077,47 @@ fun PlayerScreen(
                         )
                     }
 
-                    // Main Transport Controls — bold, airy, matching reference proportions
+                    // Main Transport Controls — larger, bolder, and lifted higher to match reference
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp)
+                            .padding(top = 18.dp, bottom = 22.dp)
                     ) {
-                        IconButton(onClick = onPrevious, modifier = Modifier.size(62.dp).testTag("player_prev_button")) {
-                            Icon(Icons.Rounded.FastRewind, contentDescription = "Anterior", tint = OnArt.fg, modifier = Modifier.size(44.dp))
+                        IconButton(onClick = onPrevious, modifier = Modifier.size(72.dp).testTag("player_prev_button")) {
+                            Icon(Icons.Rounded.FastRewind, contentDescription = "Anterior", tint = OnArt.fg, modifier = Modifier.size(54.dp))
                         }
-                        IconButton(onClick = onTogglePlay, modifier = Modifier.size(78.dp).testTag("player_play_pause_button")) {
+                        IconButton(onClick = onTogglePlay, modifier = Modifier.size(86.dp).testTag("player_play_pause_button")) {
                             Icon(
                                 imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (state.playing) "Pausar" else "Reproducir",
                                 tint = OnArt.fg,
-                                modifier = Modifier.size(60.dp)
+                                modifier = Modifier.size(70.dp)
                             )
                         }
-                        IconButton(onClick = onNext, modifier = Modifier.size(62.dp).testTag("player_next_button")) {
-                            Icon(Icons.Rounded.FastForward, contentDescription = "Siguiente", tint = OnArt.fg, modifier = Modifier.size(44.dp))
+                        IconButton(onClick = onNext, modifier = Modifier.size(72.dp).testTag("player_next_button")) {
+                            Icon(Icons.Rounded.FastForward, contentDescription = "Siguiente", tint = OnArt.fg, modifier = Modifier.size(54.dp))
                         }
                     }
 
                     // Volume Bar
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(20.dp))
                         FluidBar(
                             value = state.volume,
                             onValueChange = onVolumeChange,
-                            activeColor = OnArt.fg.copy(alpha = 0.88f),
+                            activeColor = OnArt.fg.copy(alpha = 0.90f),
                             trackColor = OnArt.fg.copy(alpha = 0.22f),
-                            restingHeight = 4.dp,
-                            activeHeight = 9.dp,
-                            touchHeight = 34.dp,
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp).testTag("player_volume_bar")
+                            restingHeight = 5.dp,
+                            activeHeight = 10.dp,
+                            touchHeight = 40.dp,
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp).testTag("player_volume_bar")
                         )
-                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(20.dp))
                     }
 
                     // Bottom 3-Icon Actions Row (Lyrics | Audio Output | Queue) matching reference
@@ -2094,33 +2126,37 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 2.dp, bottom = 2.dp)
+                            .padding(top = 4.dp, bottom = 8.dp)
                     ) {
                         IconButton(
                             onClick = { mode = if (mode == PlayerMode.LYRICS) PlayerMode.COVER else PlayerMode.LYRICS },
                             modifier = Modifier
+                                .size(52.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (mode == PlayerMode.LYRICS) OnArt.fg.copy(alpha = 0.22f) else Color.Transparent)
                                 .testTag("player_lyrics_toggle")
                         ) {
-                            Icon(Icons.Rounded.FormatQuote, contentDescription = "Letras", tint = if (mode == PlayerMode.LYRICS) OnArt.fg else OnArt.fg.copy(alpha = 0.82f), modifier = Modifier.size(24.dp))
+                            Icon(Icons.Rounded.FormatQuote, contentDescription = "Letras", tint = if (mode == PlayerMode.LYRICS) OnArt.fg else OnArt.fg.copy(alpha = 0.85f), modifier = Modifier.size(28.dp))
                         }
 
                         IconButton(
                             onClick = { showOutputSheet = true },
-                            modifier = Modifier.testTag("player_audio_output_button")
+                            modifier = Modifier
+                                .size(52.dp)
+                                .testTag("player_audio_output_button")
                         ) {
-                            Icon(Icons.Rounded.Headphones, contentDescription = "Dispositivos de audio y velocidad", tint = OnArt.fg.copy(alpha = 0.82f), modifier = Modifier.size(24.dp))
+                            Icon(Icons.Rounded.Headphones, contentDescription = "Dispositivos de audio y velocidad", tint = OnArt.fg.copy(alpha = 0.85f), modifier = Modifier.size(28.dp))
                         }
 
                         IconButton(
                             onClick = { mode = if (mode == PlayerMode.QUEUE) PlayerMode.COVER else PlayerMode.QUEUE },
                             modifier = Modifier
+                                .size(52.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (mode == PlayerMode.QUEUE) OnArt.fg.copy(alpha = 0.22f) else Color.Transparent)
                                 .testTag("player_queue_toggle")
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Cola", tint = if (mode == PlayerMode.QUEUE) OnArt.fg else OnArt.fg.copy(alpha = 0.82f), modifier = Modifier.size(24.dp))
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Cola", tint = if (mode == PlayerMode.QUEUE) OnArt.fg else OnArt.fg.copy(alpha = 0.85f), modifier = Modifier.size(28.dp))
                         }
                     }
 
@@ -2129,18 +2165,20 @@ fun PlayerScreen(
                         Text(
                             text = activeOutputLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = OnArt.fg.copy(alpha = 0.56f),
+                            color = OnArt.fg.copy(alpha = 0.60f),
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showOutputSheet = true }
-                                .padding(top = 2.dp, bottom = 2.dp)
+                                .padding(top = 4.dp, bottom = 14.dp)
                         )
+                    } else {
+                        Spacer(modifier = Modifier.height(14.dp))
                     }
                 }
             }

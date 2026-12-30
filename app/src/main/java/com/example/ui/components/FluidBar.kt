@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,23 +40,27 @@ fun FluidBar(
     onValueChangeFinished: (() -> Unit)? = null,
     activeColor: Color = Color(0xFFF4F2EE),
     trackColor: Color = Color(0x38F4F2EE),
-    restingHeight: Dp = 6.dp,
-    activeHeight: Dp = 12.dp,
+    restingHeight: Dp = 7.dp,
+    activeHeight: Dp = 13.dp,
     touchHeight: Dp = 48.dp
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
     var widthPx by remember { mutableFloatStateOf(1f) }
 
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+
     val targetFraction = if (dragging) dragFraction else value.coerceIn(0f, 1f)
-    val smoothFraction by animateFloatAsState(
+    val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = if (dragging) spring(stiffness = Spring.StiffnessHigh) else spring(
+        animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "fluidBarFraction"
     )
+    val shownFraction = if (dragging) dragFraction else animatedFraction
     val barHeight by animateDpAsState(
         targetValue = if (dragging) activeHeight else restingHeight,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
@@ -72,8 +77,8 @@ fun FluidBar(
                 detectTapGestures { offset ->
                     val frac = (offset.x / widthPx).coerceIn(0f, 1f)
                     dragFraction = frac
-                    onValueChange(frac)
-                    onValueChangeFinished?.invoke()
+                    latestOnValueChange(frac)
+                    latestOnValueChangeFinished?.invoke()
                 }
             }
             .pointerInput(Unit) {
@@ -82,21 +87,22 @@ fun FluidBar(
                         dragging = true
                         val frac = (offset.x / widthPx).coerceIn(0f, 1f)
                         dragFraction = frac
-                        onValueChange(frac)
+                        latestOnValueChange(frac)
                     },
                     onDragEnd = {
+                        latestOnValueChange(dragFraction)
                         dragging = false
-                        onValueChangeFinished?.invoke()
+                        latestOnValueChangeFinished?.invoke()
                     },
                     onDragCancel = {
                         dragging = false
-                        onValueChangeFinished?.invoke()
+                        latestOnValueChangeFinished?.invoke()
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
                         val frac = (change.position.x / widthPx).coerceIn(0f, 1f)
                         dragFraction = frac
-                        onValueChange(frac)
+                        latestOnValueChange(frac)
                     }
                 )
             }
@@ -110,7 +116,7 @@ fun FluidBar(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(smoothFraction.coerceIn(0f, 1f))
+                    .fillMaxWidth(shownFraction.coerceIn(0f, 1f))
                     .fillMaxHeight()
                     .clip(CircleShape)
                     .background(if (dragging) activeColor.copy(alpha = 1f) else activeColor.copy(alpha = 0.9f))

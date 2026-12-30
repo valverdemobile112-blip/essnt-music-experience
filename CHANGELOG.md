@@ -1,5 +1,25 @@
 # Changelog — VIBEATS
 
+## [13.0.0] — 2026-12-30 (versionCode 1300)
+### Lanzamiento mayor: nueva intro animada épica de VIBEATS
+- **Intro cinematográfica de apertura (`VibeatsIntroOverlay.kt`, `MainActivity.kt`):**
+  - Se extrajeron las **6 cintas neón reales** del logo oficial (`vibeats_ribbon_l1..l3`, `r1..r3`) y la **tipografía blanca exacta** `VIBEATS` (`vibeats_wordmark.png`) en recursos transparentes de alta nitidez.
+  - Coreografía completa en 4 fases sobre fondo negro absoluto: pulso de ignición de plasma con aura violeta/magenta/cian → ensamblaje escalonado con física de resorte de las 6 cintas → onda de choque con chispas radiales y destello neón → deslizamiento horizontal del emblema y escritura izquierda-a-derecha de **`VIBEATS`** con cursor de luz neón y barrido metálico `SrcAtop`, seguido de disolución suave hacia la app.
+  - Incluye omisión por toque, soporte responsivo vertical/horizontal, respeto automático a *Reducir animaciones* e iconos de barras del sistema claros durante la intro.
+- **Preservación total:**
+  - Intactas toda la estabilidad de reproducción, el reproductor rediseñado, la barra de progreso mejorada de v12.5.0, el 100 % de las animaciones y todas las APIs existentes.
+
+## [12.5.0] — 2026-12-30 (versionCode 1250)
+### Versión intermedia: barra de progreso mejorada y controles más amplios y elevados
+- **Barra de progreso más gruesa y precisa (`FluidBar.kt`, `PlayerScreen.kt`):**
+  - Incrementado el grosor a `7 dp` en reposo / `13 dp` al deslizar con zona táctil accesible de `48 dp`.
+  - Corregida la captura de callbacks en `pointerInput` mediante `rememberUpdatedState`, permitiendo tocar o deslizar a cualquier punto exacto de la canción con vista previa fluida en YouTube y salto inmediato al soltar.
+- **Controles del reproductor vertical agrandados y elevados (`PlayerScreen.kt`):**
+  - Botones de transporte más grandes y con mayor presencia (`FastRewind` / `FastForward` `54 dp`, `Play/Pause` `70 dp`), mayor separación horizontal y más altura vertical sobre la barra de volumen.
+  - Barra inferior de 3 iconos (`Letra`, `Salida de audio`, `Cola`) ampliada a `28 dp`, botones circulares translúcidos para favorito y opciones (`•••`), fila de vista previa de letra más cómoda y mayor elevación sobre el indicador del dispositivo de salida.
+- **Estabilidad preservada al 100 %:**
+  - Sin cambios en la lógica de reproducción ya estabilizada ni en las animaciones o APIs existentes.
+
 ## [12.0.1] — 2026-12-30 (versionCode 1201)
 ### Cortacircuitos contra saltos automáticos en cascada (emulador / errores de YouTube)
 - **Eliminado el bucle de saltos automáticos en cascada (`EssntApp.kt`):**

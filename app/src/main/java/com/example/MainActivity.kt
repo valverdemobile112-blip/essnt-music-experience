@@ -8,12 +8,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.EssntStore
+import com.example.ui.components.VibeatsIntroOverlay
 import com.example.ui.navigation.EssntApp
 import com.example.ui.theme.EssntTheme
 
@@ -44,14 +50,18 @@ class MainActivity : ComponentActivity() {
                 else -> isSystemInDarkTheme()
             }
 
-            LaunchedEffect(isDark) {
+            val reduceMotion = state.getSettingBool("accesibilidad", "reducirAnimaciones")
+            var showIntro by rememberSaveable { mutableStateOf(true) }
+            val useDarkBars = isDark || showIntro
+
+            LaunchedEffect(useDarkBars) {
                 enableEdgeToEdge(
-                    statusBarStyle = if (isDark) {
+                    statusBarStyle = if (useDarkBars) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                     },
-                    navigationBarStyle = if (isDark) {
+                    navigationBarStyle = if (useDarkBars) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -65,11 +75,19 @@ class MainActivity : ComponentActivity() {
                 glassLevel = state.getSettingString("apariencia", "glass"),
                 blurLevel = state.getSettingString("apariencia", "blur"),
                 cardStyle = state.getSettingString("apariencia", "tarjetas"),
-                reduceMotion = state.getSettingBool("accesibilidad", "reducirAnimaciones"),
+                reduceMotion = reduceMotion,
                 highContrastPlayer = state.getSettingBool("accesibilidad", "contraste"),
                 largeText = state.getSettingBool("accesibilidad", "letraGrande")
             ) {
-                EssntApp(state = state, store = store)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    EssntApp(state = state, store = store)
+                    if (showIntro) {
+                        VibeatsIntroOverlay(
+                            reduceMotion = reduceMotion,
+                            onFinished = { showIntro = false }
+                        )
+                    }
+                }
             }
         }
     }
