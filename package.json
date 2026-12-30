@@ -1,4 +1,9 @@
 {
+  "scripts": {
+    "dev": "bun scripts/android-preview.ts",
+    "build:dev": "bun scripts/android-preview.ts --build",
+    "build": "bun scripts/android-preview.ts --build"
+  },
   "dependencies": {
     "@supabase/supabase-js": "^2"
   },
