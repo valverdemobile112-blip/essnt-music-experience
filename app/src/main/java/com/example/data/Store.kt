@@ -308,55 +308,33 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         val cur = _state.value
+        // Chromium WebView manages its own Android AudioFocus for YouTube embeds.
+        // Acting on focus callbacks here during YouTube playback caused Store and Chromium
+        // to steal focus from each other and fire AUDIOFOCUS_LOSS ~0.5-1s after Play/skip.
+        if (!shouldStoreManageAudioFocus(cur.activeYouTubeTrack != null)) {
+            return@OnAudioFocusChangeListener
+        }
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 explicitUserPaused = true
                 pausedByTransientFocusLoss = false
                 pauseMediaPlayer()
-                if (cur.activeYouTubeTrack != null) {
-                    YouTubeDeckController.setPlaying(cur.activeYtDeck, false)
-                    YouTubeDeckController.setPlaying(cur.outgoingYtDeck, false)
-                }
                 _state.update { it.copy(playing = false) }
                 syncPlaybackService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 pausedByTransientFocusLoss = cur.playing
                 pauseMediaPlayer()
-                if (cur.activeYouTubeTrack != null) {
-                    YouTubeDeckController.setPlaying(cur.activeYtDeck, false)
-                    YouTubeDeckController.setPlaying(cur.outgoingYtDeck, false)
-                }
                 _state.update { it.copy(playing = false) }
                 syncPlaybackService()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 val duck = (cur.volume * 0.35f).coerceIn(0f, 1f)
                 runCatching { mediaPlayer?.setVolume(duck, duck) }
-                if (cur.activeYouTubeTrack != null) {
-                    YouTubeDeckController.setVolume(
-                        cur.activeYtDeck,
-                        (duck * cur.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100),
-                        computeYtBoostFactor(),
-                        cur.isUltraAudioActive,
-                        cur.isExtremeModeActive,
-                        cur.extremeIntensity
-                    )
-                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 val vol = cur.volume
                 runCatching { mediaPlayer?.setVolume(vol, vol) }
-                if (cur.activeYouTubeTrack != null) {
-                    YouTubeDeckController.setVolume(
-                        cur.activeYtDeck,
-                        (vol * cur.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100),
-                        computeYtBoostFactor(),
-                        cur.isUltraAudioActive,
-                        cur.isExtremeModeActive,
-                        cur.extremeIntensity
-                    )
-                }
                 if (pausedByTransientFocusLoss && !explicitUserPaused && !cur.playing) {
                     pausedByTransientFocusLoss = false
                     togglePlay()
@@ -366,6 +344,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        PlaybackServiceBridge.onPlay = { setPlaybackPlaying(true) }
+        PlaybackServiceBridge.onPause = { setPlaybackPlaying(false) }
         PlaybackServiceBridge.onTogglePlay = { togglePlay() }
         PlaybackServiceBridge.onNext = { next() }
         PlaybackServiceBridge.onPrevious = { previous() }
@@ -1207,7 +1187,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val nextUpcoming = peekNextYouTubeTrack(distinct, startIndex, before)
         explicitUserPaused = false
         pausedByTransientFocusLoss = false
-        requestAudioFocus()
+        // Let Chromium WebView own Android AudioFocus for YouTube playback.
+        // pauseMediaPlayer() above already abandoned any local MediaPlayer focus request.
         flushListeningTime(previousActive?.videoId)
         activeListeningVideoId = target.videoId
         completedCurrentYtVideoId = null
@@ -1470,7 +1451,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             lastAutoEndedVideoId = null
             lastAutoAdvanceAtMs = 0L
             if (!s.playing) {
-                requestAudioFocus()
                 _state.update { it.copy(playing = true) }
                 syncPlaybackService()
             }
@@ -1521,6 +1501,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     fun onYouTubeTrackEnded(videoId: String) {
         val activeId = _state.value.activeYouTubeTrack?.videoId ?: return
         if (videoId.isNotBlank() && videoId != activeId) return
+        if (!ytActiveVideoHasStarted && _state.value.ytPositionSec < 1f) return
         next(auto = true, fromVideoId = activeId)
     }
 
@@ -1551,7 +1532,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (!ytActiveVideoHasStarted && cleanDur > 3f && (cleanDur - cleanCur) < 2.0f && (nowMs - ytTrackStartedAtMs < 2500L)) {
             return
         }
-        if (cleanCur >= 0.4f && cleanDur > 0f && (!justSought || cleanCur < cleanDur - 1.5f)) {
+        if (before.playing && cleanCur >= 0.4f && cleanDur > 0f && (!justSought || cleanCur < cleanDur - 1.5f)) {
             ytActiveVideoHasStarted = true
         }
         val cleanCurInt = cleanCur.toInt()
@@ -1604,7 +1585,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
 
         // End-of-track auto-advance watchdog when crossfade is off or track couldn't crossfade earlier
-        if (cleanDur > 3f &&
+        if (canAutoSkipNow &&
+            cleanDur > 3f &&
             (remaining <= 0.30f || cleanCur >= cleanDur - 0.20f) &&
             ytCrossfadeTriggeredVideoId != activeYt.videoId
         ) {
@@ -1639,6 +1621,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         ytFadeOutJob?.cancel()
         ytFadeInJob?.cancel()
         ytActiveVideoHasStarted = false
+        YouTubeDeckController.setPlaying(0, false)
+        YouTubeDeckController.setPlaying(1, false)
         _state.update {
             it.copy(
                 queue = ids,
@@ -1676,6 +1660,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         playTracks(listOf(trackId) + others, 0, "Radio de ${seed.title}")
     }
 
+    fun setPlaybackPlaying(shouldPlay: Boolean) {
+        val s = _state.value
+        if (shouldPlay && !s.playing) {
+            togglePlay()
+        } else if (!shouldPlay && s.playing) {
+            togglePlay()
+        }
+    }
+
     fun togglePlay() {
         val s = _state.value
         if (s.activeYouTubeTrack != null) {
@@ -1687,7 +1680,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 ytFadeOutJob?.cancel()
                 YouTubeDeckController.setPlaying(s.outgoingYtDeck, false)
             } else {
-                requestAudioFocus()
+                // Ensure any stale local MediaPlayer focus is released before Chromium plays.
+                abandonAudioFocus()
                 if (s.ytCrossfadeFactor < 0.99f && unifiedCrossfadeJob?.isActive != true) {
                     // Restore full volume when resuming after a pause mid-crossfade
                     YouTubeDeckController.setVolume(
@@ -1834,6 +1828,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val s = _state.value
         val trackId = s.queue.getOrNull(targetIndex) ?: return
         val track = Catalog.getTrack(trackId, s.localTracks) ?: return
+        YouTubeDeckController.setPlaying(0, false)
+        YouTubeDeckController.setPlaying(1, false)
         _state.update {
             it.copy(
                 index = targetIndex,
@@ -1872,8 +1868,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (s.isPureYouTubeSession) {
             val activeId = s.activeYouTubeTrack?.videoId
             if (auto && s.repeat == RepeatMode.ONE && activeId != null) {
+                explicitUserPaused = false
+                pausedByTransientFocusLoss = false
+                ytTrackStartedAtMs = System.currentTimeMillis()
+                lastYtProgressAtMs = ytTrackStartedAtMs
+                lastAutoEndedVideoId = null
                 seek(0)
-                _state.update { it.copy(playing = true) }
+                YouTubeDeckController.setPlaying(s.activeYtDeck, true)
+                _state.update { it.copy(playing = true, ytCrossfadeFactor = 1f) }
+                syncPlaybackService()
                 return
             }
             val max = s.ytQueue.size
@@ -1889,11 +1892,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (s.repeat == RepeatMode.ALL && s.ytQueue.isNotEmpty()) {
+                    explicitUserPaused = false
+                    pausedByTransientFocusLoss = false
+                    ytTrackStartedAtMs = System.currentTimeMillis()
+                    lastYtProgressAtMs = ytTrackStartedAtMs
+                    lastAutoEndedVideoId = null
                     seek(0)
-                    _state.update { it.copy(playing = true) }
+                    YouTubeDeckController.setPlaying(s.activeYtDeck, true)
+                    _state.update { it.copy(playing = true, ytCrossfadeFactor = 1f) }
+                    syncPlaybackService()
                 } else if (auto) {
                     explicitUserPaused = true
                     _state.update { it.copy(playing = false, ytCrossfadeFactor = 1f) }
+                    syncPlaybackService()
                 }
                 return
             }
@@ -2125,6 +2136,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 onComplete(false)
                 return@launch
             }
+            val current = _state.value
+            if (current.activeYouTubeTrack?.videoId != failedTrack.videoId) {
+                onComplete(false)
+                return@launch
+            }
+            ytTrackStartedAtMs = System.currentTimeMillis()
+            ytActiveVideoHasStarted = false
+            lastAutoEndedVideoId = null
+            ytCrossfadeTriggeredVideoId = null
+            lastYtProgressAtMs = 0L
+            explicitUserPaused = false
+            pausedByTransientFocusLoss = false
             _state.update { s ->
                 if (s.activeYouTubeTrack?.videoId != failedTrack.videoId) return@update s
                 val updatedQueue = s.ytQueue.map { if (it.videoId == failedTrack.videoId) alt else it }
@@ -2132,11 +2155,26 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     activeYouTubeTrack = alt,
                     ytQueue = updatedQueue,
                     ytPosition = 0,
+                    ytPositionSec = 0f,
                     ytDuration = 0,
+                    ytDurationSec = 0f,
                     activeYtError = null,
                     playing = true
                 )
             }
+            val latest = _state.value
+            YouTubeDeckController.loadVideo(
+                deck = latest.activeYtDeck,
+                videoId = alt.videoId,
+                shouldPlay = true,
+                volPct = (latest.volume * 100f).toInt().coerceIn(0, 100),
+                speed = latest.playbackSpeed,
+                boost = computeYtBoostFactor(),
+                ultraMode = latest.isUltraAudioActive,
+                extremeMode = latest.isExtremeModeActive,
+                extremeIntensity = latest.extremeIntensity
+            )
+            syncPlaybackService()
             onComplete(true)
         }
     }
@@ -4378,6 +4416,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         ytFadeInJob?.cancel()
         artistProfileJob?.cancel()
         flushListeningTime(activeListeningVideoId)
+        PlaybackServiceBridge.onPlay = null
+        PlaybackServiceBridge.onPause = null
         PlaybackServiceBridge.onTogglePlay = null
         PlaybackServiceBridge.onNext = null
         PlaybackServiceBridge.onPrevious = null
@@ -4387,3 +4427,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         releaseMediaPlayer()
     }
 }
+
+/**
+ * Only local MediaPlayer playback should acquire/react to app-level Android AudioFocus.
+ * YouTube embeds run inside Chromium WebView, which manages its own AudioFocusDelegate;
+ * holding competing AUDIOFOCUS_GAIN in Store causes self-induced AUDIOFOCUS_LOSS pauses.
+ */
+internal fun shouldStoreManageAudioFocus(hasActiveYouTubeTrack: Boolean): Boolean = !hasActiveYouTubeTrack

@@ -245,7 +245,8 @@ fun EssntApp(
     val activeYt = state.activeYouTubeTrack
     var ytPlaybackError by remember(activeYt?.videoId) { mutableStateOf<String?>(null) }
     var ytReloadSignal by remember(activeYt?.videoId) { mutableIntStateOf(0) }
-    var triedYtIds by remember(state.currentTrack?.id ?: state.source) { mutableStateOf<Set<String>>(emptySet()) }
+    var triedYtIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var consecutiveYtErrorSkips by remember { mutableIntStateOf(0) }
     var searchingAltYt by remember(activeYt?.videoId) { mutableStateOf(false) }
     var videoSlotBounds by remember { mutableStateOf<Rect?>(null) }
 
@@ -407,7 +408,14 @@ fun EssntApp(
                         seekTargetSec = if (isActiveDeck) state.ytSeekTargetSec else 0,
                         externalReloadSignal = if (isActiveDeck) ytReloadSignal else 0,
                         interactive = showOverlayVideo,
-                        onPlayingSynced = { if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.syncYouTubePlaying(it) },
+                        onPlayingSynced = { syncedPlaying ->
+                            if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) {
+                                if (syncedPlaying) {
+                                    consecutiveYtErrorSkips = 0
+                                }
+                                store.syncYouTubePlaying(syncedPlaying)
+                            }
+                        },
                         onPlayingSyncedFromPlayer = { if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.syncYouTubePlaying(it, fromPlayerControl = true) },
                         onProgress = { cur, dur -> if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.updateYouTubeProgress(cur, dur) },
                         onProgressFloat = { cur, dur -> if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.updateYouTubeProgressFloat(cur, dur) },
@@ -415,14 +423,33 @@ fun EssntApp(
                         onPlaybackError = { errMsg ->
                             if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) {
                                 val alreadyTried = deckTrack.videoId in triedYtIds
-                                if (errMsg != null && !alreadyTried && !searchingAltYt) {
-                                    triedYtIds = triedYtIds + deckTrack.videoId
+                                if (errMsg == null) {
+                                    ytPlaybackError = null
+                                } else if (consecutiveYtErrorSkips >= 1 || alreadyTried) {
+                                    // Circuit breaker: stop cascading skips when YouTube blocks embeds
+                                    // across the emulator, network, or alternate version.
+                                    if (!searchingAltYt) {
+                                        ytPlaybackError = errMsg
+                                        store.syncYouTubePlaying(false, fromPlayerControl = true)
+                                    }
+                                } else if (!searchingAltYt) {
+                                    triedYtIds = (triedYtIds + deckTrack.videoId).toList().takeLast(40).toSet()
                                     searchingAltYt = true
                                     store.switchToAlternateYouTubeVersion(deckTrack, triedYtIds) { found ->
                                         searchingAltYt = false
+                                        val live = store.state.value
                                         if (found) {
+                                            live.activeYouTubeTrack?.videoId?.let { altId ->
+                                                triedYtIds = (triedYtIds + altId).toList().takeLast(40).toSet()
+                                            }
                                             ytPlaybackError = null
-                                        } else if (state.playing && state.ytQueue.size > 1) {
+                                        } else if (
+                                            consecutiveYtErrorSkips < 1 &&
+                                            live.playing &&
+                                            live.activeYouTubeTrack?.videoId == deckTrack.videoId &&
+                                            live.ytQueue.size > 1
+                                        ) {
+                                            consecutiveYtErrorSkips += 1
                                             ytPlaybackError = null
                                             store.next(auto = true, fromVideoId = deckTrack.videoId)
                                         } else {
@@ -430,19 +457,15 @@ fun EssntApp(
                                             store.syncYouTubePlaying(false, fromPlayerControl = true)
                                         }
                                     }
-                                } else if (errMsg == null) {
-                                    ytPlaybackError = null
-                                } else if (!searchingAltYt) {
-                                    ytPlaybackError = errMsg
-                                    store.syncYouTubePlaying(false, fromPlayerControl = true)
                                 }
                             }
                         },
                         searchingAlt = searchingAltYt,
                         onFindAlternate = {
                             if (isActiveDeck && !searchingAltYt) {
+                                consecutiveYtErrorSkips = 0
                                 searchingAltYt = true
-                                val excluded = triedYtIds + deckTrack.videoId
+                                val excluded = (triedYtIds + deckTrack.videoId).toList().takeLast(40).toSet()
                                 store.switchToAlternateYouTubeVersion(deckTrack, excluded) { found ->
                                     searchingAltYt = false
                                     if (found) ytPlaybackError = null

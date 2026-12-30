@@ -838,6 +838,8 @@ private fun buildYouTubePlayerHtml(
               var lastCommandPlayAt = 0;
               var lastRecoveryAttemptAt = 0;
               var startupRetryCount = 0;
+              var lastObservedPlayerState = -1;
+              var lastPlayingAt = 0;
               var crossOriginBlocked = false;
               var embedHost = '$host';
               var embedOrigin = '$YT_EMBED_ORIGIN';
@@ -869,8 +871,7 @@ private fun buildYouTubePlayerHtml(
 
               function emitEndedOnce(explicitVideoId) {
                 if (endedFired) return;
-                var now = Date.now();
-                if (!currentVideoStarted && (now - loadStartedAt < 3000)) return;
+                if (!currentVideoStarted) return;
                 var vid = explicitVideoId || expectedVideoId;
                 if (!isMatchingVideo()) return;
                 endedFired = true;
@@ -883,12 +884,13 @@ private fun buildYouTubePlayerHtml(
                 }
               }
 
-              function emitProgress(cur, dur) {
+              function emitProgress(cur, dur, playerState) {
                 if (!window.EssntYtBridge) return;
                 if (!isMatchingVideo()) return;
                 var activeId = currentLoadedVideoId() || expectedVideoId;
-                if (cur >= 0.4 && isMatchingVideo()) {
+                if (playerState === 1 && cur >= 0.4 && isMatchingVideo()) {
                   currentVideoStarted = true;
+                  lastPlayingAt = Date.now();
                 }
                 if (window.EssntYtBridge.onTimeUpdateFloatFor) {
                   window.EssntYtBridge.onTimeUpdateFloatFor(activeId, cur, dur);
@@ -952,8 +954,11 @@ private fun buildYouTubePlayerHtml(
 
               function handlePlayerState(st) {
                 var now = Date.now();
+                var prevSt = lastObservedPlayerState;
                 if (st === 1) {
                   if (!isMatchingVideo()) return;
+                  lastObservedPlayerState = 1;
+                  lastPlayingAt = now;
                   currentVideoStarted = true;
                   endedFired = false;
                   desiredPlaying = true;
@@ -967,8 +972,11 @@ private fun buildYouTubePlayerHtml(
                   } catch (_) {}
                   notifyState(1, false);
                 } else if (st === 0) {
+                  lastObservedPlayerState = 0;
                   emitEndedOnce();
                 } else if (st === 2) {
+                  var wasActuallyPlaying = (prevSt === 1) || (lastPlayingAt > 0 && now - lastPlayingAt < 2500);
+                  lastObservedPlayerState = 2;
                   // Ignore transient PAUSED events fired while YouTube initializes a new video
                   if (!currentVideoStarted && (now - loadStartedAt < 2000)) {
                     return;
@@ -977,24 +985,28 @@ private fun buildYouTubePlayerHtml(
                     if (currentVideoStarted) notifyState(2, false);
                     return;
                   }
-                  // If the video card is visible in the foreground and the user tapped YouTube's
-                  // own pause button, sync VIBEATS to paused immediately (bidirectional control!).
-                  if (isInteractive && !document.hidden && currentVideoStarted &&
-                      (now - loadStartedAt > 1800) && (now - lastCommandPlayAt > 1200)) {
+                  // If the video was genuinely playing and paused in the foreground (user tap on
+                  // YouTube's control or external AudioFocus loss), sync VIBEATS immediately.
+                  if (isInteractive && !document.hidden && currentVideoStarted && wasActuallyPlaying &&
+                      (now - loadStartedAt > 1500) && (now - lastCommandPlayAt > 1200)) {
                     desiredPlaying = false;
                     notifyState(2, true);
                     return;
                   }
-                  // Otherwise (background/relayout transient pause): allow a calm recovery nudge
-                  if (now - lastRecoveryAttemptAt > 1500 && startupRetryCount < 4) {
+                  // Otherwise allow calm recovery retries for transient relayout/startup stalls.
+                  if (now - lastRecoveryAttemptAt > 1200 && startupRetryCount < 3) {
                     lastRecoveryAttemptAt = now;
                     startupRetryCount++;
                     try {
                       if (ytPlayer && ytReady && typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
                     } catch (_) {}
+                  } else if (isInteractive && !document.hidden && startupRetryCount >= 3) {
+                    desiredPlaying = false;
+                    notifyState(2, true);
                   }
                 } else if (st === 5 || st === -1) {
-                  if (!isCueOnly && desiredPlaying && (now - lastRecoveryAttemptAt > 1200) && startupRetryCount < 4) {
+                  lastObservedPlayerState = st;
+                  if (!isCueOnly && desiredPlaying && (now - lastRecoveryAttemptAt > 1200) && startupRetryCount < 3) {
                     lastRecoveryAttemptAt = now;
                     startupRetryCount++;
                     try {
@@ -1056,6 +1068,7 @@ private fun buildYouTubePlayerHtml(
                       if (e && typeof e.data === 'number') handlePlayerState(e.data);
                     },
                     onError: function(e) {
+                      if (isCueOnly || !isMatchingVideo()) return;
                       if (window.EssntYtBridge) window.EssntYtBridge.onPlayerError((e && e.data) ? e.data : 150);
                     }
                   }
@@ -1094,6 +1107,8 @@ private fun buildYouTubePlayerHtml(
 
                 if (idChanged) {
                   currentVideoStarted = false;
+                  lastObservedPlayerState = -1;
+                  lastPlayingAt = 0;
                   endedFired = false;
                   startupRetryCount = 0;
                   loadStartedAt = Date.now();
@@ -1125,6 +1140,8 @@ private fun buildYouTubePlayerHtml(
                 expectedVideoId = videoId;
                 isCueOnly = true;
                 currentVideoStarted = false;
+                lastObservedPlayerState = -1;
+                lastPlayingAt = 0;
                 desiredPlaying = false;
                 desiredVolume = 0;
                 endedFired = false;
@@ -1157,6 +1174,8 @@ private fun buildYouTubePlayerHtml(
                 loadStartedAt = Date.now();
                 if (!sameVideo) {
                   currentVideoStarted = false;
+                  lastObservedPlayerState = -1;
+                  lastPlayingAt = 0;
                   pendingSeekSec = null;
                 }
                 if (!ytPlayer || !ytReady) return;
@@ -1164,7 +1183,8 @@ private fun buildYouTubePlayerHtml(
                   applyAudioSettings();
                   var loadedId = currentLoadedVideoId();
                   var st = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
-                  if (loadedId === videoId && (st === 1 || st === 2 || st === 3 || st === 5)) {
+                  var curTime = typeof ytPlayer.getCurrentTime === 'function' ? (ytPlayer.getCurrentTime() || 0) : 0;
+                  if (loadedId === videoId && ((sameVideo && (st === 1 || st === 2 || st === 3)) || (st === 5 && curTime < 1.0))) {
                     if (desiredPlaying && st !== 1) ytPlayer.playVideo();
                     else if (!desiredPlaying && st === 1) ytPlayer.pauseVideo();
                     return;
@@ -1179,12 +1199,16 @@ private fun buildYouTubePlayerHtml(
 
               window.essntSetPlaying = function(shouldPlay) {
                 desiredPlaying = !!shouldPlay;
+                if (shouldPlay) isCueOnly = false;
                 startupRetryCount = 0;
                 if (shouldPlay) lastCommandPlayAt = Date.now();
                 if (!ytPlayer || !ytReady) return;
                 try {
                   if (shouldPlay) {
-                    if (desiredVolume > 0 && typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                    if (desiredVolume > 0) {
+                      if (typeof ytPlayer.setVolume === 'function') ytPlayer.setVolume(desiredVolume);
+                      if (typeof ytPlayer.unMute === 'function') ytPlayer.unMute();
+                    }
                     if (typeof ytPlayer.playVideo === 'function') ytPlayer.playVideo();
                   } else {
                     if (typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
@@ -1219,7 +1243,8 @@ private fun buildYouTubePlayerHtml(
                 try {
                   if (typeof ytPlayer.seekTo === 'function') ytPlayer.seekTo(sec, true);
                   var d = (typeof ytPlayer.getDuration === 'function') ? (ytPlayer.getDuration() || 0) : 0;
-                  if (d > 0) emitProgress(sec, d);
+                  var curSt = (typeof ytPlayer.getPlayerState === 'function') ? ytPlayer.getPlayerState() : -1;
+                  if (d > 0) emitProgress(sec, d, curSt);
                 } catch (_) {}
               };
 
@@ -1247,17 +1272,22 @@ private fun buildYouTubePlayerHtml(
                   }
                   if (!isMatchingVideo()) return;
                   if (!isCueOnly && desiredPlaying && (st === 5 || st === -1) &&
-                      (now - lastRecoveryAttemptAt > 1500) && startupRetryCount < 4) {
-                    lastRecoveryAttemptAt = now;
-                    startupRetryCount++;
-                    try { ytPlayer.playVideo(); } catch (_) {}
+                      (now - lastRecoveryAttemptAt > 1500)) {
+                    if (startupRetryCount < 3) {
+                      lastRecoveryAttemptAt = now;
+                      startupRetryCount++;
+                      try { ytPlayer.playVideo(); } catch (_) {}
+                    } else if (isInteractive && !document.hidden) {
+                      desiredPlaying = false;
+                      notifyState(2, true);
+                    }
                   }
                   if (typeof ytPlayer.getCurrentTime === 'function' && typeof ytPlayer.getDuration === 'function') {
                     var c = ytPlayer.getCurrentTime() || 0;
                     var d = ytPlayer.getDuration() || 0;
                     if (d > 0) {
-                      emitProgress(c, d);
-                      if (currentVideoStarted && d > 3 && c >= d - 0.35 && (st === 1 || st === 2)) {
+                      emitProgress(c, d, st);
+                      if (currentVideoStarted && desiredPlaying && st === 1 && d > 3 && c >= d - 0.25) {
                         emitEndedOnce();
                       }
                     }

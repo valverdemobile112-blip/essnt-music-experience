@@ -84,7 +84,10 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -128,6 +131,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -290,6 +294,39 @@ fun PlayerScreen(
     var editingQueue by remember { mutableStateOf(false) }
     var immersiveLyrics by remember { mutableStateOf(false) }
     var lyricsInteractionTick by remember { mutableIntStateOf(0) }
+    var activeOutputLabel by remember {
+        mutableStateOf(
+            runCatching {
+                val outputs = AudioOutputManager.getActiveAudioOutputs(context)
+                outputs.firstOrNull { it.isActiveOutput && it.kind != AudioDeviceKind.PHONE_SPEAKER }?.name
+                    ?: outputs.firstOrNull { it.isActiveOutput }?.name
+                    ?: outputs.firstOrNull()?.name
+            }.getOrNull().orEmpty()
+        )
+    }
+    DisposableEffect(context) {
+        val am = context.getSystemService(AudioManager::class.java)
+        val refreshOutput = {
+            activeOutputLabel = runCatching {
+                val outputs = AudioOutputManager.getActiveAudioOutputs(context)
+                outputs.firstOrNull { it.isActiveOutput && it.kind != AudioDeviceKind.PHONE_SPEAKER }?.name
+                    ?: outputs.firstOrNull { it.isActiveOutput }?.name
+                    ?: outputs.firstOrNull()?.name
+            }.getOrNull().orEmpty()
+        }
+        val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && am != null) {
+            object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refreshOutput()
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refreshOutput()
+            }.also { am.registerAudioDeviceCallback(it, Handler(Looper.getMainLooper())) }
+        } else null
+        refreshOutput()
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && am != null && callback != null) {
+                runCatching { am.unregisterAudioDeviceCallback(callback) }
+            }
+        }
+    }
 
     LaunchedEffect(mode, state.playing, immersiveLyrics, lyricsInteractionTick, track?.id, activeYt?.videoId) {
         if (mode != PlayerMode.LYRICS || !state.playing) {
@@ -568,7 +605,7 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.68f)
+                    .fillMaxHeight(0.60f)
                     .align(Alignment.TopCenter)
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
@@ -576,9 +613,9 @@ fun PlayerScreen(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0f to Color.Black,
-                                0.54f to Color.Black,
-                                0.78f to Color.Black.copy(alpha = 0.45f),
-                                0.94f to Color.Black.copy(alpha = 0.08f),
+                                0.50f to Color.Black,
+                                0.72f to Color.Black.copy(alpha = 0.55f),
+                                0.90f to Color.Black.copy(alpha = 0.12f),
                                 1f to Color.Transparent
                             ),
                             blendMode = BlendMode.DstIn
@@ -1174,21 +1211,24 @@ fun PlayerScreen(
                             }
                         }
                         .statusBarsPadding()
-                        .padding(top = 12.dp, bottom = 16.dp)
+                        .padding(top = 8.dp, bottom = 10.dp)
                         .testTag("player_close_handle")
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(lerp(42.dp, 54.dp, collapseProgress.coerceIn(0f, 1f)))
-                            .height(5.dp)
+                            .width(lerp(36.dp, 48.dp, collapseProgress.coerceIn(0f, 1f)))
+                            .height(4.dp)
                             .clip(CircleShape)
-                            .background(OnArt.fg.copy(alpha = 0.68f))
+                            .background(OnArt.fg.copy(alpha = 0.65f))
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Reproduciendo desde ${state.source}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = OnArt.fg.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = OnArt.fg.copy(alpha = 0.80f),
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1226,7 +1266,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .zIndex(0f)
                             .align(Alignment.Center)
-                            .padding(bottom = 110.dp)
+                            .padding(bottom = 136.dp)
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
                             .graphicsLayer {
@@ -1255,7 +1295,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .zIndex(1f)
                             .align(Alignment.Center)
-                            .padding(bottom = 110.dp)
+                            .padding(bottom = 136.dp)
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
                             .onGloballyPositioned { coords ->
@@ -1487,39 +1527,44 @@ fun PlayerScreen(
                                     }
                                 }
 
-                                // Double Liquid Glass capsule: Portada | Video
+                                // Compact Liquid Glass capsule: Portada | Video (replaces "Best Part" pill at same sleek size)
                                 MediaViewDoubleCapsule(
                                     selected = mediaView,
                                     onSelect = { mediaView = it },
                                     modifier = Modifier.padding(bottom = 12.dp)
                                 )
 
-                                // Unified track title row — ALWAYS displays active track in BOTH Portada & Video!
+                                // Clean Title + Artist row with Star & More (matches reference proportions)
                                 if (activeYt != null && (isPureYt || mediaView == MediaView.VIDEO || track == null)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = 6.dp)
+                                            .padding(bottom = 4.dp)
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = if (!isPureYt && track != null) track.title else activeYt.title,
                                                 style = MaterialTheme.typography.headlineMedium.copy(
                                                     fontWeight = FontWeight.Bold,
-                                                    fontSize = 23.sp
+                                                    fontSize = 22.sp,
+                                                    lineHeight = 26.sp
                                                 ),
                                                 color = OnArt.fg,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            Spacer(modifier = Modifier.height(2.dp))
                                             Text(
                                                 text = if (!isPureYt && track != null) {
-                                                    "${Catalog.artistNames(track)} · YouTube Oficial"
+                                                    Catalog.artistNames(track)
                                                 } else {
                                                     activeYt.channelTitle
                                                 },
-                                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Normal
+                                                ),
                                                 color = OnArt.dim,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -1532,79 +1577,40 @@ fun PlayerScreen(
                                                     .testTag("player_artist_link")
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        // Unified single Liquid Glass capsule holding all title action buttons
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(Color.Black.copy(alpha = 0.30f))
-                                                .border(0.8.dp, OnArt.fg.copy(alpha = 0.24f), CircleShape)
-                                                .padding(horizontal = 2.dp)
-                                                .testTag("player_actions_capsule")
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        if (!isPureYt && track != null) {
+                                            StarBounceButton(
+                                                liked = track.id in state.liked,
+                                                onClick = { onToggleLike(track.id) },
+                                                onArt = true
+                                            )
+                                        } else {
+                                            val isYtLiked = state.ytLiked.any { it.videoId == activeYt.videoId }
+                                            IconButton(
+                                                onClick = { onToggleYtLike(activeYt) },
+                                                modifier = Modifier.testTag("favorite_toggle_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isYtLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = if (isYtLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                    tint = OnArt.fg,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (track != null && !isPureYt) onOpenMenu(track.id)
+                                                else onOpenYouTubeTrackMenu(activeYt)
+                                            },
+                                            modifier = Modifier.testTag("player_yt_more_menu_button")
                                         ) {
-                                            if (!isPureYt && track != null) {
-                                                StarBounceButton(
-                                                    liked = track.id in state.liked,
-                                                    onClick = { onToggleLike(track.id) },
-                                                    onArt = false
-                                                )
-                                            } else if (isPureYt) {
-                                                val isYtLiked = state.ytLiked.any { it.videoId == activeYt.videoId }
-                                                IconButton(
-                                                    onClick = { onToggleYtLike(activeYt) },
-                                                    modifier = Modifier.testTag("favorite_toggle_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isYtLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                        contentDescription = if (isYtLiked) "Quitar de favoritas" else "Guardar en favoritas",
-                                                        tint = if (isYtLiked) OnArt.fg else OnArt.fg.copy(alpha = 0.88f),
-                                                        modifier = Modifier.size(21.dp)
-                                                    )
-                                                }
-                                                CapsuleHairlineDivider()
-                                                IconButton(
-                                                    onClick = { onAddYouTubeToPlaylist(activeYt) },
-                                                    modifier = Modifier.testTag("player_yt_add_playlist_button")
-                                                ) {
-                                                    Icon(
-                                                        Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                                        contentDescription = "Añadir a una lista o playlist",
-                                                        tint = OnArt.fg,
-                                                        modifier = Modifier.size(21.dp)
-                                                    )
-                                                }
-                                            }
-                                            CapsuleHairlineDivider()
-                                            IconButton(
-                                                onClick = {
-                                                    mode = PlayerMode.LYRICS
-                                                    onLoadYouTubeTrackLyrics(activeYt, false)
-                                                },
-                                                modifier = Modifier.testTag("player_yt_lyrics_button")
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Lyrics,
-                                                    contentDescription = "Ver letra en vivo",
-                                                    tint = OnArt.fg,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            CapsuleHairlineDivider()
-                                            IconButton(
-                                                onClick = {
-                                                    if (track != null && !isPureYt) onOpenMenu(track.id)
-                                                    else onOpenYouTubeTrackMenu(activeYt)
-                                                },
-                                                modifier = Modifier.testTag("player_yt_more_menu_button")
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.MoreHoriz,
-                                                    contentDescription = "Más opciones",
-                                                    tint = OnArt.fg,
-                                                    modifier = Modifier.size(21.dp)
-                                                )
-                                            }
+                                            Icon(
+                                                Icons.Rounded.MoreHoriz,
+                                                contentDescription = "Más opciones",
+                                                tint = OnArt.fg,
+                                                modifier = Modifier.size(24.dp)
+                                            )
                                         }
                                     }
                                 } else if (track != null) {
@@ -1612,7 +1618,7 @@ fun PlayerScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = 10.dp)
+                                            .padding(bottom = 4.dp)
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Row(
@@ -1624,7 +1630,8 @@ fun PlayerScreen(
                                                     text = track.title,
                                                     style = MaterialTheme.typography.headlineMedium.copy(
                                                         fontWeight = FontWeight.Bold,
-                                                        fontSize = 25.sp
+                                                        fontSize = 22.sp,
+                                                        lineHeight = 26.sp
                                                     ),
                                                     color = OnArt.fg,
                                                     maxLines = 1,
@@ -1632,9 +1639,13 @@ fun PlayerScreen(
                                                     modifier = Modifier.clickable { onOpenAlbum(track.albumId) }
                                                 )
                                             }
+                                            Spacer(modifier = Modifier.height(2.dp))
                                             Text(
                                                 text = Catalog.artistNames(track),
-                                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Normal
+                                                ),
                                                 color = OnArt.dim,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -1643,42 +1654,78 @@ fun PlayerScreen(
                                                 }
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(Color.Black.copy(alpha = 0.30f))
-                                                .border(0.8.dp, OnArt.fg.copy(alpha = 0.24f), CircleShape)
-                                                .padding(horizontal = 2.dp)
-                                                .testTag("player_local_actions_capsule")
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        val isLiked = track.id in state.liked
+                                        IconButton(
+                                            onClick = { onToggleLike(track.id) },
+                                            modifier = Modifier.testTag("favorite_toggle_button")
                                         ) {
-                                            val isLiked = track.id in state.liked
-                                            IconButton(
-                                                onClick = { onToggleLike(track.id) },
-                                                modifier = Modifier.testTag("favorite_toggle_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                    contentDescription = if (isLiked) "Quitar de favoritas" else "Guardar en favoritas",
-                                                    tint = OnArt.fg,
-                                                    modifier = Modifier.size(21.dp)
-                                                )
-                                            }
-                                            CapsuleHairlineDivider()
-                                            IconButton(
-                                                onClick = { onOpenMenu(track.id) },
-                                                modifier = Modifier.testTag("player_local_more_button")
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.MoreHoriz,
-                                                    contentDescription = "Más opciones",
-                                                    tint = OnArt.fg,
-                                                    modifier = Modifier.size(21.dp)
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                contentDescription = if (isLiked) "Quitar de favoritas" else "Guardar en favoritas",
+                                                tint = OnArt.fg,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onOpenMenu(track.id) },
+                                            modifier = Modifier.testTag("player_local_more_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.MoreHoriz,
+                                                contentDescription = "Más opciones",
+                                                tint = OnArt.fg,
+                                                modifier = Modifier.size(24.dp)
+                                            )
                                         }
                                     }
+                                }
+
+                                // Compact interactive Lyrics row above scrubber (matches "♫ Lyrics >" in reference)
+                                val lyricsKeyPreview = if (!isPureYt && track != null) track.id else activeYt?.let { "yt:${it.videoId}" }
+                                val previewLine = lyricsKeyPreview?.let { key ->
+                                    val entry = state.lyricsMap[key]
+                                    val curSec = if (!isPureYt && track != null) state.positionMs / 1000f else state.ytPositionSec
+                                    entry?.synced?.lastOrNull { it.at <= curSec }?.text?.takeIf { it.isNotBlank() }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            mode = PlayerMode.LYRICS
+                                            if (!isPureYt && track != null) onLoadLyrics(track)
+                                            else if (activeYt != null) onLoadYouTubeTrackLyrics(activeYt, false)
+                                        }
+                                        .padding(vertical = 8.dp)
+                                        .testTag("player_yt_lyrics_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = OnArt.fg.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = previewLine ?: "Letra",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp
+                                        ),
+                                        color = OnArt.fg.copy(alpha = 0.88f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = "Abrir letra",
+                                        tint = OnArt.fg.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -1764,12 +1811,61 @@ fun PlayerScreen(
                                         onOpenMore = { onOpenYouTubeTrackMenu(activeYt) }
                                     )
                                 }
+                                // Shuffle / Repeat / Autoplay pill bar matching reference Queue screen
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp, bottom = 10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(CircleShape)
+                                            .background(if (state.shuffle) OnArt.fg.copy(alpha = 0.28f) else OnArt.fg.copy(alpha = 0.14f))
+                                            .clickable(onClick = onToggleShuffle)
+                                    ) {
+                                        Icon(Icons.Rounded.Shuffle, contentDescription = "Aleatorio", tint = OnArt.fg, modifier = Modifier.size(20.dp))
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(CircleShape)
+                                            .background(if (state.repeat != RepeatMode.OFF) OnArt.fg.copy(alpha = 0.28f) else OnArt.fg.copy(alpha = 0.14f))
+                                            .clickable(onClick = onCycleRepeat)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                            contentDescription = "Repetir",
+                                            tint = OnArt.fg,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(CircleShape)
+                                            .background(if (state.autoplay) OnArt.fg.copy(alpha = 0.28f) else OnArt.fg.copy(alpha = 0.14f))
+                                            .clickable(onClick = onToggleAutoplay)
+                                    ) {
+                                        Icon(Icons.Rounded.AllInclusive, contentDescription = "Continua", tint = OnArt.fg, modifier = Modifier.size(20.dp))
+                                    }
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                                 ) {
-                                    Text("Cola · ${state.source}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = OnArt.fg)
+                                    Text("Seguir reproduciendo", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = OnArt.fg)
                                     if (!isPureYt) {
                                         Text(
                                             text = if (editingQueue) "Listo" else "Editar",
@@ -1929,11 +2025,11 @@ fun PlayerScreen(
                             onSeek(targetSec)
                             isScrubbing = false
                         },
-                        activeColor = OnArt.fg,
-                        trackColor = OnArt.fill,
-                        restingHeight = 6.dp,
-                        activeHeight = 12.dp,
-                        touchHeight = 40.dp,
+                        activeColor = OnArt.fg.copy(alpha = 0.94f),
+                        trackColor = OnArt.fg.copy(alpha = 0.22f),
+                        restingHeight = 4.dp,
+                        activeHeight = 10.dp,
+                        touchHeight = 36.dp,
                         modifier = Modifier.testTag("player_scrubber")
                     )
                     Row(
@@ -1941,116 +2037,110 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(Catalog.formatTime(shownPos), style = MaterialTheme.typography.labelSmall, color = OnArt.dim)
+                        Text(Catalog.formatTime(shownPos), style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp), color = OnArt.dim)
                         Text(
                             text = if (activeDur > 0) "-${Catalog.formatTime((activeDur - shownPos).coerceAtLeast(0))}" else if (isScrubbing) Catalog.formatTime(shownPos) else "--:--",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                             color = OnArt.dim
                         )
                     }
 
-                    // Main Transport Controls — ALWAYS rendered whether Cover or Video!
+                    // Main Transport Controls — bold, airy, matching reference proportions
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp)
+                            .padding(vertical = 12.dp)
                     ) {
-                        IconButton(onClick = onPrevious, modifier = Modifier.size(64.dp).testTag("player_prev_button")) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", tint = OnArt.fg, modifier = Modifier.size(46.dp))
+                        IconButton(onClick = onPrevious, modifier = Modifier.size(62.dp).testTag("player_prev_button")) {
+                            Icon(Icons.Rounded.FastRewind, contentDescription = "Anterior", tint = OnArt.fg, modifier = Modifier.size(44.dp))
                         }
-                        IconButton(onClick = onTogglePlay, modifier = Modifier.size(80.dp).testTag("player_play_pause_button")) {
+                        IconButton(onClick = onTogglePlay, modifier = Modifier.size(78.dp).testTag("player_play_pause_button")) {
                             Icon(
                                 imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (state.playing) "Pausar" else "Reproducir",
                                 tint = OnArt.fg,
-                                modifier = Modifier.size(62.dp)
+                                modifier = Modifier.size(60.dp)
                             )
                         }
-                        IconButton(onClick = onNext, modifier = Modifier.size(64.dp).testTag("player_next_button")) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", tint = OnArt.fg, modifier = Modifier.size(46.dp))
+                        IconButton(onClick = onNext, modifier = Modifier.size(62.dp).testTag("player_next_button")) {
+                            Icon(Icons.Rounded.FastForward, contentDescription = "Siguiente", tint = OnArt.fg, modifier = Modifier.size(44.dp))
                         }
                     }
 
                     // Volume Bar
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(18.dp))
                         FluidBar(
                             value = state.volume,
                             onValueChange = onVolumeChange,
-                            activeColor = OnArt.fg.copy(alpha = 0.85f),
-                            trackColor = OnArt.fill,
-                            restingHeight = 6.dp,
-                            activeHeight = 11.dp,
-                            touchHeight = 36.dp,
+                            activeColor = OnArt.fg.copy(alpha = 0.88f),
+                            trackColor = OnArt.fg.copy(alpha = 0.22f),
+                            restingHeight = 4.dp,
+                            activeHeight = 9.dp,
+                            touchHeight = 34.dp,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp).testTag("player_volume_bar")
                         )
                         Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = OnArt.dim, modifier = Modifier.size(18.dp))
                     }
 
-                    // Bottom Actions Row: Lyrics, Output/Speed/Timer pill, Queue
+                    // Bottom 3-Icon Actions Row (Lyrics | Audio Output | Queue) matching reference
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 2.dp)
+                            .padding(top = 2.dp, bottom = 2.dp)
                     ) {
                         IconButton(
                             onClick = { mode = if (mode == PlayerMode.LYRICS) PlayerMode.COVER else PlayerMode.LYRICS },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (mode == PlayerMode.LYRICS) OnArt.faint else Color.Transparent)
+                                .background(if (mode == PlayerMode.LYRICS) OnArt.fg.copy(alpha = 0.22f) else Color.Transparent)
                                 .testTag("player_lyrics_toggle")
                         ) {
-                            Icon(Icons.Rounded.FormatQuote, contentDescription = "Letras", tint = OnArt.fg, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Rounded.FormatQuote, contentDescription = "Letras", tint = if (mode == PlayerMode.LYRICS) OnArt.fg else OnArt.fg.copy(alpha = 0.82f), modifier = Modifier.size(24.dp))
                         }
 
-                        if (mode == PlayerMode.QUEUE) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(OnArt.fill)
-                            ) {
-                                IconButton(onClick = onToggleShuffle, modifier = Modifier.background(if (state.shuffle) OnArt.faint else Color.Transparent)) {
-                                    Icon(Icons.Rounded.Shuffle, contentDescription = "Aleatorio", tint = OnArt.fg, modifier = Modifier.size(20.dp))
-                                }
-                                IconButton(onClick = onCycleRepeat, modifier = Modifier.background(if (state.repeat != RepeatMode.OFF) OnArt.faint else Color.Transparent)) {
-                                    Icon(
-                                        imageVector = if (state.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                        contentDescription = "Repetir",
-                                        tint = OnArt.fg,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                IconButton(onClick = onToggleAutoplay, modifier = Modifier.background(if (state.autoplay) OnArt.faint else Color.Transparent)) {
-                                    Icon(Icons.Rounded.AllInclusive, contentDescription = "Continua", tint = OnArt.fg, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                        } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                IconButton(onClick = { showSpeedSheet = true }) {
-                                    Icon(Icons.Rounded.Speed, contentDescription = "Velocidad y temporizador", tint = OnArt.dim, modifier = Modifier.size(22.dp))
-                                }
-                                IconButton(onClick = { showOutputSheet = true }) {
-                                    Icon(Icons.Rounded.Headphones, contentDescription = "Dispositivos conectados", tint = OnArt.dim, modifier = Modifier.size(22.dp))
-                                }
-                            }
+                        IconButton(
+                            onClick = { showOutputSheet = true },
+                            modifier = Modifier.testTag("player_audio_output_button")
+                        ) {
+                            Icon(Icons.Rounded.Headphones, contentDescription = "Dispositivos de audio y velocidad", tint = OnArt.fg.copy(alpha = 0.82f), modifier = Modifier.size(24.dp))
                         }
 
                         IconButton(
                             onClick = { mode = if (mode == PlayerMode.QUEUE) PlayerMode.COVER else PlayerMode.QUEUE },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (mode == PlayerMode.QUEUE) OnArt.faint else Color.Transparent)
+                                .background(if (mode == PlayerMode.QUEUE) OnArt.fg.copy(alpha = 0.22f) else Color.Transparent)
                                 .testTag("player_queue_toggle")
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Cola", tint = OnArt.fg, modifier = Modifier.size(24.dp))
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Cola", tint = if (mode == PlayerMode.QUEUE) OnArt.fg else OnArt.fg.copy(alpha = 0.82f), modifier = Modifier.size(24.dp))
                         }
+                    }
+
+                    // Active output device label underneath bottom icons (e.g., Bluetooth headset name)
+                    if (activeOutputLabel.isNotBlank()) {
+                        Text(
+                            text = activeOutputLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = OnArt.fg.copy(alpha = 0.56f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showOutputSheet = true }
+                                .padding(top = 2.dp, bottom = 2.dp)
+                        )
                     }
                 }
             }
@@ -2472,6 +2562,24 @@ fun PlayerScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Audio", style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
                     }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(visuals.surfaceElevated)
+                        .clickable {
+                            showOutputSheet = false
+                            showSpeedSheet = true
+                        }
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Velocidad (${state.playbackSpeed}×) y temporizador", style = MaterialTheme.typography.labelLarge, color = visuals.foreground)
                 }
             }
         }
@@ -3282,12 +3390,12 @@ private fun MediaViewDoubleCapsule(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.28f))
-            .border(0.8.dp, OnArt.fg.copy(alpha = 0.24f), CircleShape)
-            .padding(4.dp)
+            .background(Color.Black.copy(alpha = 0.24f))
+            .border(0.7.dp, OnArt.fg.copy(alpha = 0.22f), CircleShape)
+            .padding(horizontal = 3.dp, vertical = 2.dp)
             .testTag("player_media_capsule")
     ) {
         val options = listOf(
@@ -3308,19 +3416,21 @@ private fun MediaViewDoubleCapsule(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
-                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .height(30.dp)
                     .clip(CircleShape)
                     .background(pillBg)
                     .clickable { onSelect(view) }
-                    .padding(horizontal = 18.dp)
+                    .padding(horizontal = 12.dp)
                     .testTag("player_capsule_${view.name.lowercase()}")
             ) {
-                Icon(imageVector = icon, contentDescription = null, tint = contentTint, modifier = Modifier.size(16.dp))
+                Icon(imageVector = icon, contentDescription = null, tint = contentTint, modifier = Modifier.size(13.dp))
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge.copy(
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                     ),
                     color = contentTint

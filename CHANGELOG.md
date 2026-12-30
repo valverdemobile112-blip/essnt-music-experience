@@ -1,5 +1,42 @@
 # Changelog — VIBEATS
 
+## [12.0.1] — 2026-12-30 (versionCode 1201)
+### Cortacircuitos contra saltos automáticos en cascada (emulador / errores de YouTube)
+- **Eliminado el bucle de saltos automáticos en cascada (`EssntApp.kt`):**
+  - Causa raíz detectada: cuando YouTube bloquea la reproducción integrada en el emulador o en una red restringida (códigos `101`, `150`, `153`, `5`), `onPlaybackError` intentaba una versión alternativa y saltaba automáticamente a la siguiente canción con `store.next(auto = true)` sin límite de fallos consecutivos (además de leer `state.playing` obsoleto dentro del callback asíncrono y reiniciar `triedYtIds` si cambiaba `source`).
+  - Se agregó un cortacircuitos (`consecutiveYtErrorSkips`) y una lista `triedYtIds` acotada a 40 IDs: tras un solo fallo consecutivo (o si la alternativa también falla), se detiene inmediatamente, pausa de forma honesta y muestra el mensaje de error sin seguir saltando la cola.
+- **Blindaje contra eventos `ended` y `error` espurios (`PersistentYouTubeHost.kt`, `Store.kt`):**
+  - `emitEndedOnce` en JS y `onYouTubeTrackEnded` en `Store.kt` ya no disparan fin de pista ni saltan de canción si el video nunca empezó a reproducirse realmente.
+  - `onError` en JS ignora videos en `cue` o que no coinciden con el ID activo; `essntSetPlaying(true)` limpia `isCueOnly` y restaura volumen antes de `unMute()`, `essntLoadVideo` evita reutilizar pistas obsoletas y el límite de reintentos de arranque se unificó en 3.
+  - `switchToAlternateYouTubeVersion` ahora reinicia los contadores de inicio y llama explícitamente a `YouTubeDeckController.loadVideo(...)` sobre el deck activo.
+
+## [12.0.0] — 2026-12-30 (versionCode 1200)
+### Salto de generación: rediseño del reproductor y estabilidad total de reproducción
+- **Rediseño del reproductor vertical (`PlayerScreen.kt`):**
+  - Proporciones y jerarquía visual renovadas inspiradas en la referencia enviada: portada a sangre superior (`0.60f`) con fundido vertical `DstIn` suave hacia el color dominante, tirador superior compacto (`36×4 dp`) y cápsula compacta **`Portada | Video`** (`30 dp` visuales dentro de objetivo táctil mínimo de `48 dp`).
+  - Fila limpia de título (`22 sp` Bold), artista (`16 sp`), favorito y menú (`•••`), junto a acceso interactivo **`♫ Letra >`** con vista previa del verso sincronizado encima de la barra de progreso.
+  - Controles inferiores rediseñados: barra de progreso más fina (`4 dp` / `10 dp`), controles centrados y amplios **`FastRewind` / `Play-Pause` / `FastForward`**, barra de volumen, barra inferior de 3 iconos (**Letra**, **Salida de audio**, **Cola**) y etiqueta activa del dispositivo de salida en tiempo real (`AudioDeviceCallback`).
+  - En la vista **Cola**, nueva fila horizontal de píldoras rápidas para **Aleatorio**, **Repetir** y **Autoplay** sobre *Seguir reproduciendo*, más acceso rápido a **Velocidad / temporizador** dentro del panel de salida de audio.
+- **Estabilidad integral de reproducción y cambio de canción para todas las pistas (`PersistentYouTubeHost.kt`, `Store.kt`, `EssntPlaybackService.kt`):**
+  - Consolidación de la corrección raíz de `AudioFocus` (exclusivo de `MediaPlayer`, sin competir con Chromium WebView), comandos explícitos `onPlay` / `onPause` en `MediaSession` y detección real de `PLAYING` (`lastObservedPlayerState`, `lastPlayingAt`).
+  - `essntSetPlaying(true)` limpia `isCueOnly`, restaura volumen antes de `unMute()` y evita colisiones de carga; `essntLoadVideo` solo reutiliza un video si coincide el ID o está en `CUED` recién cargado (`< 1.0 s`).
+  - Límite de 3 reintentos de arranque con sincronización honesta si no inicia, watchdog de fin de pista endurecido (`st === 1 && desiredPlaying`) y prevención de llamadas `essntSetPlaying` duplicadas desde Compose.
+- **Preservación total de animaciones y APIs:**
+  - Se conservan el 100 % de las animaciones de interfaz (salvo las portadas Canvas ya retiradas en v11.4.0) y todas las APIs existentes intactas.
+
+## [11.4.1] — 2026-12-30 (versionCode 1141)
+### Corrección raíz definitiva del rebote Play → Pausa (~1 s) y cambio de canción
+- **Eliminado el conflicto de `AudioFocus` entre VIBEATS y Chromium WebView (`Store.kt`):**
+  - Causa raíz confirmada en grabación real: desde v10.0.0, `Store` pedía `AUDIOFOCUS_GAIN` al reproducir o cambiar de canción en YouTube (`playYouTubeQueue`, `togglePlay`, `syncYouTubePlaying`). Al arrancar el audio dentro del WebView, Chromium solicitaba su propio foco en Android, provocando `AUDIOFOCUS_LOSS` en `Store.audioFocusListener`, que inmediatamente pausaba el deck activo (`setPlaying(false)`), marcaba `explicitUserPaused = true` y devolvía el botón a `▶` en ~1 s (también afectaba la selección de nuevas canciones y el cambio automático).
+  - Ahora `Store` solo gestiona `AudioFocus` para audio local (`MediaPlayer`), mientras Chromium WebView gestiona directamente el foco del sistema para streaming de YouTube (llamadas, otras apps, alarmas), igual que en la rama v7/v8.
+- **Sincronización real `PLAYING -> PAUSED` y fin de pista (`PersistentYouTubeHost.kt`, `Store.kt`):**
+  - `currentVideoStarted` / `ytActiveVideoHasStarted` solo se activan cuando el reproductor está realmente en estado `1` (`PLAYING`), evitando que un video pausado en `0:02` se marque como iniciado.
+  - Los eventos `PAUSED (2)` en primer plano solo envían `fromPlayerControl = true` tras una reproducción real confirmada (o si agota los reintentos de arranque para no mentir con el icono).
+  - El watchdog de fin de pista en `Store.updateYouTubeProgressFloat` ahora exige `canAutoSkipNow`, y en JS solo actúa con `st === 1 && desiredPlaying`.
+- **Reanudación real en `RepeatMode.ONE` / `RepeatMode.ALL` y comandos explícitos de `MediaSession` (`Store.kt`, `EssntPlaybackService.kt`):**
+  - `RepeatMode.ONE` y `RepeatMode.ALL` de una sola canción ahora envían `YouTubeDeckController.setPlaying(deck, true)` después de `seek(0)`.
+  - `PlaybackServiceBridge` incorpora `onPlay` / `onPause` explícitos para evitar que `MediaSession` / Bluetooth inviertan el estado al enviar `PLAY` o `PAUSE`.
+
 ## [11.4.0] — 2026-12-30 (versionCode 1140)
 ### Auditoría profunda, motor YouTube sin carrera, sincronización bidireccional y limpieza Canvas
 - **Reconstrucción limpia del arranque de `YT.Player` (`PersistentYouTubeHost.kt`):**

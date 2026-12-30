@@ -36,6 +36,8 @@ import java.util.concurrent.Executors
  * Callbacks registered by EssntStore so notification / lock-screen actions control the real player.
  */
 object PlaybackServiceBridge {
+    var onPlay: (() -> Unit)? = null
+    var onPause: (() -> Unit)? = null
     var onTogglePlay: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
     var onPrevious: (() -> Unit)? = null
@@ -330,11 +332,11 @@ class EssntPlaybackService : Service() {
                 setMediaButtonReceiver(pendingIntent)
                 setCallback(object : MediaSession.Callback() {
                     override fun onPlay() {
-                        mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
+                        mainHandler.post { (PlaybackServiceBridge.onPlay ?: PlaybackServiceBridge.onTogglePlay)?.invoke() }
                     }
 
                     override fun onPause() {
-                        mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
+                        mainHandler.post { (PlaybackServiceBridge.onPause ?: PlaybackServiceBridge.onTogglePlay)?.invoke() }
                     }
 
                     override fun onSkipToNext() {
@@ -371,9 +373,12 @@ class EssntPlaybackService : Service() {
                                     mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
                                     return true
                                 }
-                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+                                android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                                    mainHandler.post { (PlaybackServiceBridge.onPlay ?: PlaybackServiceBridge.onTogglePlay)?.invoke() }
+                                    return true
+                                }
                                 android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                                    mainHandler.post { PlaybackServiceBridge.onTogglePlay?.invoke() }
+                                    mainHandler.post { (PlaybackServiceBridge.onPause ?: PlaybackServiceBridge.onTogglePlay)?.invoke() }
                                     return true
                                 }
                             }

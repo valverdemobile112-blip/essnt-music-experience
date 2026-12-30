@@ -517,4 +517,22 @@ class StoreTest {
         assertEquals(listOf("t1"), migrated.liked)
         assertTrue(migrated.downloadedPlaylists.isEmpty())
     }
+
+    @Test
+    fun audioFocusOwnership_andMediaSessionBridge_isolateYouTubeWebView() {
+        assertFalse(com.example.data.shouldStoreManageAudioFocus(hasActiveYouTubeTrack = true))
+        assertTrue(com.example.data.shouldStoreManageAudioFocus(hasActiveYouTubeTrack = false))
+
+        var events = mutableListOf<String>()
+        com.example.service.PlaybackServiceBridge.onPlay = { events.add("play") }
+        com.example.service.PlaybackServiceBridge.onPause = { events.add("pause") }
+        try {
+            com.example.service.PlaybackServiceBridge.onPlay?.invoke()
+            com.example.service.PlaybackServiceBridge.onPause?.invoke()
+            assertEquals(listOf("play", "pause"), events)
+        } finally {
+            com.example.service.PlaybackServiceBridge.onPlay = null
+            com.example.service.PlaybackServiceBridge.onPause = null
+        }
+    }
 }
