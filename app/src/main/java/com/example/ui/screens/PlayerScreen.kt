@@ -385,7 +385,6 @@ fun PlayerScreen(
     }
 
     val tinted = state.getSettingBool("apariencia", "fondo")
-    val breathes = state.getSettingBool("apariencia", "portadaAnimada")
     val targetTint = when {
         !tinted -> Color(0xFF28282D)
         activeYt != null && mediaView == MediaView.VIDEO -> Color(0xFF7B1C1C)
@@ -398,61 +397,6 @@ fun PlayerScreen(
         animationSpec = tween(durationMillis = 650),
         label = "playerTint"
     )
-    val canvasBlend by animateFloatAsState(
-        targetValue = if (breathes && !visuals.reduceMotion && state.playing) 1f else 0f,
-        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
-        label = "canvasBlend"
-    )
-    val canvasTransition = rememberInfiniteTransition(label = "coverCanvas")
-    val rawCanvasScale by canvasTransition.animateFloat(
-        initialValue = 1.04f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7600, easing = FastOutSlowInEasing),
-            repeatMode = AnimRepeatMode.Reverse
-        ),
-        label = "canvasScale"
-    )
-    val rawCanvasShiftX by canvasTransition.animateFloat(
-        initialValue = -14f,
-        targetValue = 14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9400, easing = FastOutSlowInEasing),
-            repeatMode = AnimRepeatMode.Reverse
-        ),
-        label = "canvasShiftX"
-    )
-    val rawCanvasShiftY by canvasTransition.animateFloat(
-        initialValue = -10f,
-        targetValue = 10f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6600, easing = FastOutSlowInEasing),
-            repeatMode = AnimRepeatMode.Reverse
-        ),
-        label = "canvasShiftY"
-    )
-    val rawCanvasRot by canvasTransition.animateFloat(
-        initialValue = -1.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11200, easing = FastOutSlowInEasing),
-            repeatMode = AnimRepeatMode.Reverse
-        ),
-        label = "canvasRot"
-    )
-    val rawCanvasSheen by canvasTransition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6800, easing = LinearEasing),
-            repeatMode = AnimRepeatMode.Restart
-        ),
-        label = "canvasSheen"
-    )
-    val canvasScale = 1f + (rawCanvasScale - 1f) * canvasBlend
-    val canvasShiftX = rawCanvasShiftX * canvasBlend
-    val canvasShiftY = rawCanvasShiftY * canvasBlend
-    val canvasRot = rawCanvasRot * canvasBlend
 
     val bgBrush = Brush.verticalGradient(
         colors = if (visuals.highContrastPlayer) {
@@ -685,22 +629,13 @@ fun PlayerScreen(
                         }
                     }
             ) {
-                val canvasMotionModifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = canvasScale
-                        scaleY = canvasScale
-                        translationX = canvasShiftX
-                        translationY = canvasShiftY
-                        rotationZ = canvasRot
-                    }
                 if (activeYt != null && (isPureYt || track == null)) {
                     if (ytCoverBitmap != null) {
                         Image(
                             bitmap = ytCoverBitmap.asImageBitmap(),
                             contentDescription = activeYt.title,
                             contentScale = ContentScale.Crop,
-                            modifier = canvasMotionModifier
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
                         Box(
@@ -734,32 +669,9 @@ fun PlayerScreen(
                             painter = painterResource(id = Catalog.coverResOf(activeTrack)),
                             contentDescription = activeTrack.title,
                             contentScale = ContentScale.Crop,
-                            modifier = canvasMotionModifier
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-                }
-
-                if (canvasBlend > 0.02f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawWithContent {
-                                drawContent()
-                                val centerX = size.width * rawCanvasSheen
-                                val centerY = size.height * (0.4f + (rawCanvasSheen * 0.2f))
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color.White.copy(alpha = 0.07f * canvasBlend),
-                                            Color.Transparent
-                                        ),
-                                        start = Offset(centerX - size.width * 0.35f, centerY - size.height * 0.35f),
-                                        end = Offset(centerX + size.width * 0.35f, centerY + size.height * 0.35f)
-                                    )
-                                )
-                            }
-                    )
                 }
 
                 Box(
@@ -855,22 +767,13 @@ fun PlayerScreen(
                             )
                     ) {
                         if (!(showVideoCard && activeYt != null)) {
-                            val landCanvasModifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = canvasScale
-                                    scaleY = canvasScale
-                                    translationX = canvasShiftX * 0.7f
-                                    translationY = canvasShiftY * 0.7f
-                                    rotationZ = canvasRot * 0.8f
-                                }
                             if (activeYt != null && (isPureYt || track == null)) {
                                 if (ytCoverBitmap != null) {
                                     Image(
                                         bitmap = ytCoverBitmap.asImageBitmap(),
                                         contentDescription = activeYt.title,
                                         contentScale = ContentScale.Crop,
-                                        modifier = landCanvasModifier
+                                        modifier = Modifier.fillMaxSize()
                                     )
                                 } else {
                                     Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = OnArt.fg.copy(alpha = 0.3f), modifier = Modifier.size(64.dp))
@@ -880,29 +783,7 @@ fun PlayerScreen(
                                     painter = painterResource(id = Catalog.coverResOf(track)),
                                     contentDescription = track.title,
                                     contentScale = ContentScale.Crop,
-                                    modifier = landCanvasModifier
-                                )
-                            }
-                            if (canvasBlend > 0.02f) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .drawWithContent {
-                                            drawContent()
-                                            val centerX = size.width * rawCanvasSheen
-                                            val centerY = size.height * (0.4f + (rawCanvasSheen * 0.2f))
-                                            drawRect(
-                                                brush = Brush.linearGradient(
-                                                    colors = listOf(
-                                                        Color.Transparent,
-                                                        Color.White.copy(alpha = 0.07f * canvasBlend),
-                                                        Color.Transparent
-                                                    ),
-                                                    start = Offset(centerX - size.width * 0.35f, centerY - size.height * 0.35f),
-                                                    end = Offset(centerX + size.width * 0.35f, centerY + size.height * 0.35f)
-                                                )
-                                            )
-                                        }
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                         }
@@ -3059,9 +2940,20 @@ private fun LyricsView(
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val exitThresholdPx = remember(density) { with(density) { 104.dp.toPx() } }
-    var lastManualScrollAtMs by remember(lyricsKey) { mutableLongStateOf(0L) }
+    val scrollClock = remember(lyricsKey) {
+        object {
+            var lastManualAtMs: Long = 0L
+            var lastRevealAtMs: Long = 0L
+        }
+    }
     val latestRevealControls by rememberUpdatedState(onRevealControls)
     val latestExitLyrics by rememberUpdatedState(onExitLyrics)
+    fun maybeRevealControls(nowMs: Long) {
+        if (nowMs - scrollClock.lastRevealAtMs >= 280L) {
+            scrollClock.lastRevealAtMs = nowMs
+            latestRevealControls()
+        }
+    }
     val revealScrollConnection = remember(lyricsKey, exitThresholdPx) {
         object : NestedScrollConnection {
             private var overscrollUpPx = 0f
@@ -3069,9 +2961,10 @@ private fun LyricsView(
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && abs(available.y) > 4f) {
-                    lastManualScrollAtMs = SystemClock.elapsedRealtime()
+                    val now = SystemClock.elapsedRealtime()
+                    scrollClock.lastManualAtMs = now
                     if (abs(available.y) > 10f) {
-                        latestRevealControls()
+                        maybeRevealControls(now)
                     }
                     if ((available.y > 0f && overscrollUpPx < 0f) || (available.y < 0f && overscrollDownPx > 0f)) {
                         overscrollUpPx = 0f
@@ -3085,10 +2978,11 @@ private fun LyricsView(
                 if (source == NestedScrollSource.UserInput) {
                     if (abs(consumed.y) > 0.5f) {
                         // Normal scrolling inside the lyrics list: never exit while reading/scrolling
-                        lastManualScrollAtMs = SystemClock.elapsedRealtime()
+                        val now = SystemClock.elapsedRealtime()
+                        scrollClock.lastManualAtMs = now
                         overscrollUpPx = 0f
                         overscrollDownPx = 0f
-                        latestRevealControls()
+                        maybeRevealControls(now)
                     } else if (available.y < -2f && !listState.canScrollForward) {
                         // Pulling UP cleanly past the bottom edge exits lyrics view
                         overscrollUpPx += available.y
@@ -3128,7 +3022,7 @@ private fun LyricsView(
                 val change = event.changes.firstOrNull() ?: break
                 if (!change.pressed) {
                     if (!revealedThisGesture && abs(totalDy) > 12f && abs(totalDy) > abs(totalDx)) {
-                        latestRevealControls()
+                        maybeRevealControls(SystemClock.elapsedRealtime())
                     }
                     break
                 }
@@ -3136,10 +3030,11 @@ private fun LyricsView(
                 totalDx += delta.x
                 totalDy += delta.y
                 if (abs(totalDy) > 12f && abs(totalDy) > abs(totalDx)) {
-                    lastManualScrollAtMs = SystemClock.elapsedRealtime()
+                    val now = SystemClock.elapsedRealtime()
+                    scrollClock.lastManualAtMs = now
                     if (!revealedThisGesture) {
                         revealedThisGesture = true
-                        latestRevealControls()
+                        maybeRevealControls(now)
                     }
                 }
                 val isShortOrStatic = !listState.canScrollForward && !listState.canScrollBackward
@@ -3166,19 +3061,23 @@ private fun LyricsView(
         // Slight lookahead (+0.18s) keeps each verse synced right as the vocalist enters,
         // while yielding cleanly whenever the user manually scrolls through the lyrics.
         val activeIdx = synced.indexOfLast { it.at <= positionSecFloat + 0.18f }
-        LaunchedEffect(lyricsKey, activeIdx, lastManualScrollAtMs) {
+        LaunchedEffect(lyricsKey, activeIdx) {
             if (activeIdx >= 0) {
-                val elapsedSinceManual = SystemClock.elapsedRealtime() - lastManualScrollAtMs
-                if (lastManualScrollAtMs > 0L && elapsedSinceManual < 4500L) {
-                    delay((4500L - elapsedSinceManual).coerceAtLeast(150L))
-                }
-                while (listState.isScrollInProgress) {
-                    delay(180L)
-                }
-                if (lastManualScrollAtMs == 0L || (SystemClock.elapsedRealtime() - lastManualScrollAtMs) >= 4500L) {
-                    runCatching {
-                        listState.animateScrollToItem(index = (activeIdx - 2).coerceAtLeast(0))
+                while (true) {
+                    val lastManual = scrollClock.lastManualAtMs
+                    val elapsedSinceManual = SystemClock.elapsedRealtime() - lastManual
+                    if (lastManual > 0L && elapsedSinceManual < 4500L) {
+                        delay((4500L - elapsedSinceManual).coerceAtLeast(150L))
+                        continue
                     }
+                    if (listState.isScrollInProgress) {
+                        delay(180L)
+                        continue
+                    }
+                    break
+                }
+                runCatching {
+                    listState.animateScrollToItem(index = (activeIdx - 2).coerceAtLeast(0))
                 }
             }
         }

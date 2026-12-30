@@ -498,19 +498,17 @@ class StoreTest {
     }
 
     @Test
-    fun v10Features_storageFormattingAndCanvasCoverSettingAndPersistedMigrationWork() {
+    fun v10Features_storageFormattingAndPersistedMigrationWork() {
         assertEquals("0 MB", com.example.data.formatStorageBytes(0L))
         assertEquals("512 B", com.example.data.formatStorageBytes(512L))
         assertEquals("2 KB", com.example.data.formatStorageBytes(1536L))
         assertEquals("2.5 MB", com.example.data.formatStorageBytes(2_621_440L))
 
         val defaults = EssntUiState()
-        assertTrue(defaults.getSettingBool("apariencia", "portadaAnimada"))
+        assertNull(com.example.data.SettingsSchema.getItem("apariencia", "portadaAnimada"))
+        assertTrue(defaults.getSettingBool("apariencia", "fondo"))
         assertTrue(defaults.downloadedPlaylists.isEmpty())
         assertEquals(0L, defaults.storageStats.totalBytes)
-
-        val disabledCanvas = EssntUiState(settings = mapOf("apariencia.portadaAnimada" to "false"))
-        assertFalse(disabledCanvas.getSettingBool("apariencia", "portadaAnimada"))
 
         val legacyPersistedJson = """{"onboardingCompleted":true,"liked":["t1"]}"""
         val jsonCodec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }

@@ -74,7 +74,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -384,7 +383,6 @@ fun EssntApp(
                         Modifier
                             .zIndex(-10f)
                             .align(Alignment.TopStart)
-                            .alpha(0.005f)
                             .size(240.dp, 160.dp)
                     }
                     val deckVolume = when {
@@ -410,6 +408,7 @@ fun EssntApp(
                         externalReloadSignal = if (isActiveDeck) ytReloadSignal else 0,
                         interactive = showOverlayVideo,
                         onPlayingSynced = { if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.syncYouTubePlaying(it) },
+                        onPlayingSyncedFromPlayer = { if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.syncYouTubePlaying(it, fromPlayerControl = true) },
                         onProgress = { cur, dur -> if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.updateYouTubeProgress(cur, dur) },
                         onProgressFloat = { cur, dur -> if (isActiveDeck && deckTrack.videoId == activeYt?.videoId) store.updateYouTubeProgressFloat(cur, dur) },
                         onProgressFloatForVideo = { vid, cur, dur -> if (isActiveDeck) store.updateYouTubeProgressForVideo(vid, cur, dur) },
@@ -428,14 +427,14 @@ fun EssntApp(
                                             store.next(auto = true, fromVideoId = deckTrack.videoId)
                                         } else {
                                             ytPlaybackError = errMsg
-                                            store.syncYouTubePlaying(false)
+                                            store.syncYouTubePlaying(false, fromPlayerControl = true)
                                         }
                                     }
                                 } else if (errMsg == null) {
                                     ytPlaybackError = null
                                 } else if (!searchingAltYt) {
                                     ytPlaybackError = errMsg
-                                    store.syncYouTubePlaying(false)
+                                    store.syncYouTubePlaying(false, fromPlayerControl = true)
                                 }
                             }
                         },
@@ -473,7 +472,9 @@ fun EssntApp(
             },
             label = "routeTransition",
             modifier = Modifier
+                .zIndex(0f)
                 .fillMaxSize()
+                .background(visuals.background)
                 .padding(start = if (useSideRail) 88.dp else 0.dp)
                 .nestedScroll(chromeScrollConnection)
         ) { r ->

@@ -623,8 +623,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 (nowMs - lastAutoAdvanceAtMs >= 2200L)
 
             // Only advance ticker once the active video has actually started playing
-            // (prevents unbuffered songs from counting forward and auto-skipping early).
+            // AND we recently received real progress from the WebView (prevents phantom progress
+            // or premature auto-skips when buffering or paused inside YouTube).
             if (!ytActiveVideoHasStarted) {
+                return
+            }
+            if (lastYtProgressAtMs > 0L && (nowMs - lastYtProgressAtMs) > 1800L) {
                 return
             }
 
@@ -1367,7 +1371,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             var retriedPlayCount = 0
             while (SystemClock.elapsedRealtime() - waitStart < 2800L) {
                 val cur = _state.value
-                if (!cur.playing || cur.activeYtDeck != incomingDeck) return@launch
+                if (!cur.playing || cur.activeYtDeck != incomingDeck) {
+                    _state.update {
+                        if (it.activeYtDeck == incomingDeck) {
+                            it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f)
+                        } else it
+                    }
+                    return@launch
+                }
                 if (ytActiveVideoHasStarted || cur.ytPositionSec > 0.25f) break
                 val waited = SystemClock.elapsedRealtime() - waitStart
                 if ((retriedPlayCount == 0 && waited >= 900L) || (retriedPlayCount == 1 && waited >= 1800L)) {
@@ -1379,7 +1390,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val fadeStart = SystemClock.elapsedRealtime()
             while (isActive) {
                 val s = _state.value
-                if (!s.playing || s.activeYouTubeTrack == null || s.activeYtDeck != incomingDeck) return@launch
+                if (!s.playing || s.activeYouTubeTrack == null || s.activeYtDeck != incomingDeck) {
+                    _state.update {
+                        if (it.activeYtDeck == incomingDeck) {
+                            it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f)
+                        } else it
+                    }
+                    return@launch
+                }
                 val elapsed = SystemClock.elapsedRealtime() - fadeStart
                 val t = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 val outGain = cos(t * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
@@ -1441,10 +1459,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         playYouTubeQueue(listOf(yt), 0, source)
     }
 
-    fun syncYouTubePlaying(isPlaying: Boolean) {
+    fun syncYouTubePlaying(isPlaying: Boolean, fromPlayerControl: Boolean = false) {
         val nowMs = System.currentTimeMillis()
         val s = _state.value
-        val activeYt = s.activeYouTubeTrack ?: return
+        if (s.activeYouTubeTrack == null) return
         if (isPlaying) {
             ytActiveVideoHasStarted = true
             explicitUserPaused = false
@@ -1452,7 +1470,27 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             lastAutoEndedVideoId = null
             lastAutoAdvanceAtMs = 0L
             if (!s.playing) {
+                requestAudioFocus()
                 _state.update { it.copy(playing = true) }
+                syncPlaybackService()
+            }
+            return
+        }
+        // When the user explicitly paused using YouTube's own controls inside the visible player,
+        // honor it immediately so both controls stay bidirectionally synchronized.
+        if (fromPlayerControl) {
+            explicitUserPaused = true
+            unifiedCrossfadeJob?.cancel()
+            ytFadeOutJob?.cancel()
+            if (s.playing) {
+                _state.update {
+                    it.copy(
+                        playing = false,
+                        outgoingYouTubeTrack = null,
+                        outgoingYtVolumeFactor = 0f,
+                        ytCrossfadeFactor = 1f
+                    )
+                }
                 syncPlaybackService()
             }
             return
@@ -1460,7 +1498,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         // Protect against unsolicited Chromium WebView pause(2) events caused by View relayout,
         // screen lock, or buffer hiccups when the user never paused playback!
         if (!explicitUserPaused && !pausedByTransientFocusLoss && s.playing) {
-            if (nowMs - transientPauseNudgeAtMs >= 950L) {
+            if (nowMs - transientPauseNudgeAtMs >= 1400L) {
                 transientPauseNudgeAtMs = nowMs
                 YouTubeDeckController.setPlaying(s.activeYtDeck, true)
                 YouTubeDeckController.setVolume(
@@ -1873,8 +1911,6 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 } else raw
             }
             playYouTubeQueue(s.ytQueue, nextIdx, s.source, crossfadeFromCurrent = auto)
-            _state.update { it.copy(playing = true) }
-            YouTubeDeckController.setPlaying(_state.value.activeYtDeck, true)
             return
         }
         if (s.queue.isEmpty()) return

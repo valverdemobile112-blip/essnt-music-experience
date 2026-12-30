@@ -336,12 +336,6 @@ object SettingsSchema {
                     title = "Reproductor e Inicio",
                     items = listOf(
                         SettingItem.Toggle("fondo", "Fondo dinámico con la portada", null, true),
-                        SettingItem.Toggle(
-                            "portadaAnimada",
-                            "Portada animada (estilo Canvas)",
-                            "Movimiento continuo y orgánico en la portada (sin video)",
-                            true
-                        ),
                         SettingItem.Toggle("mostrarReplay", "Mostrar acceso VibeMint en Inicio", null, true)
                     )
                 )

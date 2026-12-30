@@ -1,5 +1,22 @@
 # Changelog — VIBEATS
 
+## [11.4.0] — 2026-12-30 (versionCode 1140)
+### Auditoría profunda, motor YouTube sin carrera, sincronización bidireccional y limpieza Canvas
+- **Reconstrucción limpia del arranque de `YT.Player` (`PersistentYouTubeHost.kt`):**
+  - Se eliminó la condición de carrera del `<iframe src>` estático reemplazándolo por creación oficial directa `new YT.Player('yt-player', ...)` con cola de estado única antes de `onReady`.
+  - Se suprimieron los comandos duplicados simultáneos (`onReady -> essntLoadVideo`, `LaunchedEffect` al montar y `setInterval` a 100 ms), bajando el polling a 250 ms (4 Hz) y añadiendo reintento único si `iframe_api` tarda en responder.
+  - Se evitó la lluvia de excepciones cross-origin en `applyBoostBestEffort` durante crossfades.
+- **Sincronización bidireccional Play/Pause y manejo seguro de errores (`PersistentYouTubeHost.kt`, `EssntApp.kt`, `Store.kt`):**
+  - `essntSetInteractive` + `onStateChangeEx(ytState, fromPlayerControl)` sincronizan inmediatamente pausas realizadas desde los controles visibles de YouTube.
+  - Los errores irrecuperables ahora pausan correctamente (`fromPlayerControl = true`) en lugar de reintentar indefinidamente sobre pistas rotas, y el botón **Reintentar** reactiva `desiredPlaying = true` antes de recargar el WebView.
+  - `processPlaybackTick` deja de avanzar progreso fantasma si no hay reportes recientes del WebView, y `runUnifiedYouTubeCrossfade` restaura `ytCrossfadeFactor = 1f` al cancelarse.
+- **Rendimiento y máscara opaca del WebView oculto (`EssntApp.kt`):**
+  - Se eliminó `.alpha(0.005f)` (y su `SaveLayer` de hardware), manteniendo los decks ocultos en `zIndex(-10f)` detrás del `AnimatedContent` raíz con fondo opaco (`zIndex(0f).background(visuals.background)`) y usando `acceptTouches` real en `BackgroundFriendlyWebView`.
+- **Scroll fluido en letras (`PlayerScreen.kt`):**
+  - Se eliminó el estado observable por píxel en `LyricsView` (`scrollClock`) que recomponía y reiniciaba `LaunchedEffect`, y se limitó `maybeRevealControls` a una llamada cada 280 ms.
+- **Eliminación exclusiva de portadas animadas Canvas (`SettingsSchema.kt`, `PlayerScreen.kt`, `StoreTest.kt`):**
+  - Se retiraron `portadaAnimada`, `coverCanvas`, `canvasMotionModifier`, `landCanvasModifier` y sus brillos asociados. Se conservan las portadas estáticas y el **100 % de las demás animaciones** de VIBEATS.
+
 ## [11.3.0] — 2026-12-29 (versionCode 1130)
 ### Saneamiento profundo y erradicación definitiva de errores de cambio y arranque de canciones
 - **Mantenimiento persistente de decks duales sin desmonte (`EssntApp.kt`):**
