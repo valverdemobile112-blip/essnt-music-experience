@@ -170,18 +170,45 @@ class OfflineDownloadManager(private val context: Context) {
     }
 
     suspend fun measureStorageStats(): AppStorageStats = withContext(Dispatchers.IO) {
+        val breakdown = measureStorageBreakdown()
+        AppStorageStats(
+            downloadsBytes = breakdown.downloadsBytes,
+            cacheBytes = breakdown.lyricsCacheBytes + breakdown.imageCacheBytes + breakdown.tempFilesBytes,
+            appDataBytes = breakdown.appDataBytes,
+            totalBytes = breakdown.totalBytes
+        )
+    }
+
+    suspend fun measureStorageBreakdown(
+        inMemoryLyricsCount: Int = 0
+    ): AppStorageBreakdown = withContext(Dispatchers.IO) {
         val downloadsBytes = directoryBytes(downloadsRoot)
-        val cacheBytes = directoryBytes(context.cacheDir) + directoryBytes(context.codeCacheDir)
+        val imageDir = File(context.cacheDir, "image_cache")
+        val coilDir = File(context.cacheDir, "coil3_disk_cache")
+        val imageCacheBytes = directoryBytes(imageDir) + directoryBytes(coilDir)
+        val tempFilesBytes = (directoryBytes(context.cacheDir) - imageCacheBytes).coerceAtLeast(0L) +
+            directoryBytes(context.codeCacheDir)
+
+        var lyricsBytes = 0L
+        downloadsRoot.walkBottomUp().filter { it.isFile && it.parentFile?.name == "lyrics" }.forEach {
+            lyricsBytes += it.length()
+        }
+        val memLyricsApprox = inMemoryLyricsCount.coerceAtLeast(0) * 2048L
+        val lyricsCacheBytes = lyricsBytes + memLyricsApprox
+
         val prefsDir = context.filesDir.parentFile?.let { File(it, "shared_prefs") }
         val prefsBytes = directoryBytes(prefsDir)
         val totalFilesBytes = directoryBytes(context.filesDir)
         val otherFilesBytes = (totalFilesBytes - downloadsBytes).coerceAtLeast(0L)
         val appDataBytes = prefsBytes + otherFilesBytes
-        AppStorageStats(
+        val total = downloadsBytes + imageCacheBytes + tempFilesBytes + appDataBytes
+        AppStorageBreakdown(
             downloadsBytes = downloadsBytes,
-            cacheBytes = cacheBytes,
+            lyricsCacheBytes = lyricsCacheBytes,
+            imageCacheBytes = imageCacheBytes,
+            tempFilesBytes = tempFilesBytes,
             appDataBytes = appDataBytes,
-            totalBytes = downloadsBytes + cacheBytes + appDataBytes
+            totalBytes = total
         )
     }
 
@@ -195,7 +222,30 @@ class OfflineDownloadManager(private val context: Context) {
                 }
             }
         }
+        runCatching {
+            context.codeCacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        }
         measureStorageStats()
+    }
+
+    suspend fun clearTempFilesOnly(): AppStorageBreakdown = withContext(Dispatchers.IO) {
+        runCatching {
+            context.cacheDir.listFiles()?.forEach { child ->
+                if (child.name != "vibeats_downloads" && child.name != "image_cache" && child.name != "coil3_disk_cache") {
+                    child.deleteRecursively()
+                }
+            }
+            context.codeCacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        measureStorageBreakdown()
+    }
+
+    suspend fun clearImageCacheOnly(): AppStorageBreakdown = withContext(Dispatchers.IO) {
+        runCatching {
+            File(context.cacheDir, "image_cache").deleteRecursively()
+            File(context.cacheDir, "coil3_disk_cache").deleteRecursively()
+        }
+        measureStorageBreakdown()
     }
 
     private fun copyUriToFile(uri: Uri, target: File): Boolean {

@@ -1,5 +1,24 @@
 # Changelog — VIBEATS
 
+## [13.5.0] — 2026-12-30 (versionCode 1350)
+### VIBEATS 13.5.0 · Ultimate Settings System (Reconstrucción integral por Burbujas)
+- **Nueva arquitectura jerárquica por 8 Burbujas Principales (`SettingsArchitecture.kt`, `SettingsHomeScreen.kt`, `SettingsBubbleScreen.kt`):**
+  - Reorganización completa de Configuración en 8 burbujas independientes y adaptables (2/3/4 columnas): **01 Cuenta y Dispositivos**, **02 Experiencia Musical**, **03 Biblioteca y Contenido**, **04 Personalización**, **05 Privacidad y Seguridad**, **06 Notificaciones y Accesibilidad**, **07 Sistema y Almacenamiento**, **08 Herramientas y Administración**.
+  - Cada burbuja abre su pantalla dedicada con descripción editorial, agrupaciones lógicas, insignias en vivo y restablecimiento por categoría con confirmación.
+- **Buscador global de ajustes con salto directo:**
+  - Búsqueda instantánea insensible a tildes sobre burbujas, subsecciones, ajustes, presets y acciones clave con ruta de navegación (*breadcrumb*).
+- **Ecualizador Pro real de 7 bandas + Presets (`EqualizerAndAudioScreen.kt`, `ExtremeAudioEngine.kt`, `OnlineAudioBooster.kt`):**
+  - Bandas reales **`60 Hz, 150 Hz, 400 Hz, 1 kHz, 2.4 kHz, 6 kHz, 15 kHz`** conectadas al motor DSP tanto local (`DynamicsProcessing` / `Equalizer`) como online (`OnlineAudioBooster` Pre-EQ preservando intacto el refuerzo `v13.2.0` cuando la curva está plana).
+  - Curva interactiva en tiempo real, **15 presets integrados**, CRUD completo de presets personalizados, macros Graves/Medios/Agudos, Preamp (`±12 dB`), Balance estéreo (`Izq/Der`), Anti-clipping y Normalización.
+- **Administración real de dispositivos y hardware de audio (`DeviceManagementScreens.kt`, `PlaybackHardwareController.kt`):**
+  - Identificación real del equipo actual (`android.os.Build`), renombrado persistente, detalles por dispositivo, monitor `HardwareAudioRouteMonitor` (*pausa automática al desconectar auriculares* / *reanudar al conectar*), lectura Bluetooth/TWS existente sin dispositivos inventados y estados transparentes para integraciones pendientes (Cast / Android Auto).
+- **Gestor independiente de gestos + Laboratorio en vivo (`GestureManagerScreen.kt`, `SwipeTrackRow.kt`):**
+  - Configuración independiente para los 5 gestos principales con interruptor maestro, acción asignable, sensibilidad, distancia mínima en `dp`, feedback visual/háptico, ámbitos y un panel interactivo **Probar gestos en vivo**.
+- **Almacenamiento granular, Diagnóstico, Privacidad, Notificaciones y Personalización (`StorageDiagnosticsNotificationsScreens.kt`, `PersonalizationAndHubsScreens.kt`):**
+  - Medición real de bytes en disco (descargas offline, caché de imágenes/portadas, temporales, datos locales), limpiezas selectivas seguras, reporte técnico exportable/compartible, inspector real de permisos Android, Estudio en vivo de Apariencia/Liquid Glass/Velocidad de animaciones/Intro animada y Hub de Soporte, FAQ y Licencias.
+- **Pruebas unitarias agregadas (`SettingsSystemTest.kt`):**
+  - Cobertura de las 8 burbujas, buscador global, 7 bandas y 15 presets, clamping y serialización EQ/Gestos/Dispositivos, claves de reinicio por sección y preservación del booster online `v13.2.0`.
+
 ## [13.2.0] — 2026-12-30 (versionCode 1320)
 ### Amplificación digital real y controlada exclusivamente para canciones online
 - **Nuevo motor DSP exclusivo para audio online (`OnlineAudioBooster.kt`, `Store.kt`):**

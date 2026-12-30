@@ -6,18 +6,16 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.os.Build
+import com.example.data.EqPresetsCatalog
+import kotlin.math.abs
 
 /**
- * Real platform DSP engine for VIBEATS EXTREME MODE.
+ * Real platform DSP engine for VIBEATS local audio & EXTREME MODE.
  *
- * Uses Android's DynamicsProcessing (API 28+) when supported to run:
- * - Pre-EQ (sub-rumble control + warm punch + vocal clarity + airy highs)
- * - Multi-Band Compressor (intelligent dynamics for intense, consistent loudness)
- * - Post-EQ (tonal polish & presence)
- * - Limiter (anti-clipping distortion control with safety ceiling)
- *
- * Falls back cleanly to Equalizer + BassBoost + LoudnessEnhancer + Virtualizer on API 24–27
- * or when a device HAL rejects DynamicsProcessing.
+ * Upgraded in v13.5.0 to support full 7-band parametric graphic equalization
+ * (`60 Hz, 150 Hz, 400 Hz, 1 kHz, 2.4 kHz, 6 kHz, 15 kHz`), preamp staging,
+ * and configurable anti-clipping limiter while remaining 100% compatible with
+ * EXTREME MODE and older Android API 24-27 Equalizer fallback.
  */
 class ExtremeAudioEngine {
     private var dynamicsProcessing: DynamicsProcessing? = null
@@ -55,7 +53,6 @@ class ExtremeAudioEngine {
             else -> 0f
         }
         val extremeDb = if (extremeEnabled) {
-            // Safe logarithmic-feeling loudness curve capped at +24 dB equivalent perceived gain
             4f + (norm * 16f) + (if (ultraDsp) 2f else 0f) + (if (normalize) 1f else 0f)
         } else {
             baseDb + (if (ultraDsp) 2f else 0f)
@@ -79,7 +76,11 @@ class ExtremeAudioEngine {
         normalize: Boolean,
         ultraDsp: Boolean,
         extremeEnabled: Boolean,
-        extremeIntensity: Int
+        extremeIntensity: Int,
+        eqEnabled: Boolean = true,
+        eqBandsDb: List<Float>? = null,
+        preampDb: Float = 0f,
+        antiClipping: Boolean = true
     ): PowerProfile {
         release()
         attachedSessionId = sessionId
@@ -88,11 +89,12 @@ class ExtremeAudioEngine {
 
         val intensityNorm = profile.intensity / 100f
         var dpAttached = false
+        val resolvedEq7 = resolve7BandGains(eqPreset, eqEnabled, eqBandsDb)
+        val safePreamp = if (eqEnabled) preampDb.coerceIn(-12f, 12f) else 0f
 
-        // API 28+: Real DynamicsProcessing (Pre-EQ + Multi-Band Compressor + Post-EQ + Safety Limiter)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dpAttached = runCatching {
-                val bandCount = 5
+                val bandCount = CENTER_FREQS_7_HZ.size
                 val config = DynamicsProcessing.Config.Builder(
                     DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                     2,
@@ -103,71 +105,69 @@ class ExtremeAudioEngine {
                 ).build()
                 val dp = DynamicsProcessing(0, sessionId, config)
 
-                val centerFreqs = floatArrayOf(60f, 230f, 910f, 3600f, 12000f)
-                val eqShape = eqShapeFor(eqPreset)
                 val extremeShape = if (extremeEnabled) {
                     floatArrayOf(
-                        4.0f + intensityNorm * 4.5f,  // Deep sub-bass punch
-                        1.2f + intensityNorm * 2.0f,  // Warm body
-                        1.0f + intensityNorm * 1.6f,  // Presence
-                        2.5f + intensityNorm * 2.8f,  // Vocal clarity
-                        2.2f + intensityNorm * 2.6f   // Air & sparkle
+                        4.0f + intensityNorm * 4.5f,  // 60 Hz
+                        2.2f + intensityNorm * 2.8f,  // 150 Hz
+                        1.0f + intensityNorm * 1.4f,  // 400 Hz
+                        0.8f + intensityNorm * 1.4f,  // 1 kHz
+                        2.2f + intensityNorm * 2.6f,  // 2.4 kHz
+                        2.5f + intensityNorm * 2.8f,  // 6 kHz
+                        2.0f + intensityNorm * 2.4f   // 15 kHz
                     )
                 } else {
-                    floatArrayOf(0f, 0f, 0f, 0f, 0f)
+                    FloatArray(bandCount) { 0f }
                 }
 
-                // Configure Pre-EQ & Post-EQ bands with anti-distortion headroom
                 for (i in 0 until bandCount) {
-                    val preGain = (eqShape[i] + extremeShape[i] * 0.65f).coerceIn(-8f, 12f)
+                    val preGain = (resolvedEq7[i] + extremeShape[i] * 0.65f).coerceIn(-12f, 12f)
                     val postGain = (extremeShape[i] * 0.45f).coerceIn(-4f, 6f)
                     dp.setPreEqBandAllChannelsTo(
                         i,
-                        DynamicsProcessing.EqBand(true, centerFreqs[i], preGain)
+                        DynamicsProcessing.EqBand(true, CENTER_FREQS_7_HZ[i], preGain)
                     )
                     dp.setPostEqBandAllChannelsTo(
                         i,
-                        DynamicsProcessing.EqBand(true, centerFreqs[i], postGain)
+                        DynamicsProcessing.EqBand(true, CENTER_FREQS_7_HZ[i], postGain)
                     )
                 }
 
-                // Intelligent Multi-Band Compressor for thick, energetic, controlled loudness
                 val mbcThreshold = if (extremeEnabled) (-16f - intensityNorm * 10f) else if (ultraDsp) -14f else -8f
                 val mbcRatio = if (extremeEnabled) (2.8f + intensityNorm * 2.2f) else 1.8f
                 val mbcPostGain = if (extremeEnabled) (2.5f + intensityNorm * 4.5f) else if (normalize) 1.5f else 0f
                 for (i in 0 until bandCount) {
                     val mbcBand = DynamicsProcessing.MbcBand(
                         extremeEnabled || ultraDsp || normalize,
-                        centerFreqs[i],
-                        4f,   // attackTime ms
-                        120f, // releaseTime ms
+                        CENTER_FREQS_7_HZ[i],
+                        4f,
+                        120f,
                         mbcRatio,
                         mbcThreshold,
-                        6f,   // kneeWidth dB
-                        -70f, // noiseGateThreshold
-                        1.0f, // expanderRatio
-                        0f,   // preGain dB
+                        6f,
+                        -70f,
+                        1.0f,
+                        0f,
                         mbcPostGain.coerceIn(0f, 8f)
                     )
                     dp.setMbcBandAllChannelsTo(i, mbcBand)
                 }
 
-                // Anti-clipping Limiter with strict safety ceiling (-0.3 dBFS)
+                val limiterActive = antiClipping || profile.limiterActive
                 val limiter = DynamicsProcessing.Limiter(
                     true,
-                    profile.limiterActive,
+                    limiterActive,
                     0,
-                    2f,      // attackTime ms
-                    60f,     // releaseTime ms
-                    10f,     // ratio
-                    -0.8f,   // threshold dB (safety ceiling)
+                    2f,
+                    60f,
+                    10f,
+                    -0.8f,
                     if (extremeEnabled) (1.0f + intensityNorm * 2.0f) else 0f
                 )
                 dp.setLimiterAllChannelsTo(limiter)
 
-                // Safe input gain staging (caps physical digital gain to protect ears & speakers)
-                val safeInputGainDb = if (extremeEnabled) (intensityNorm * 6.5f) else 0f
-                dp.setInputGainAllChannelsTo(safeInputGainDb)
+                val baseInputGain = if (extremeEnabled) (intensityNorm * 6.5f) else 0f
+                val totalInputGain = (baseInputGain + safePreamp).coerceIn(-12f, 12f)
+                dp.setInputGainAllChannelsTo(totalInputGain)
 
                 dp.enabled = true
                 dynamicsProcessing = dp
@@ -175,18 +175,17 @@ class ExtremeAudioEngine {
             }.getOrDefault(false)
         }
 
-        // Legacy/supplementary Equalizer when DynamicsProcessing isn't active
         if (!dpAttached) {
             runCatching {
                 val eq = Equalizer(0, sessionId)
                 val range = eq.bandLevelRange
                 val minLv = range.getOrNull(0)?.toInt() ?: -1500
                 val maxLv = range.getOrNull(1)?.toInt() ?: 1500
-                val shape = eqShapeFor(eqPreset)
                 val bands = eq.numberOfBands.toInt()
                 for (b in 0 until bands) {
-                    val shapeIdx = ((b.toFloat() / (bands - 1).coerceAtLeast(1)) * 4f).toInt().coerceIn(0, 4)
-                    val presetMb = (shape[shapeIdx] * 100f).toInt()
+                    val centerHz = runCatching { eq.getCenterFreq(b.toShort()) / 1000f }.getOrDefault(1000f)
+                    val nearestGainDb = nearest7BandGain(centerHz, resolvedEq7) + safePreamp * 0.6f
+                    val presetMb = (nearestGainDb * 100f).toInt()
                     val extMb = if (extremeEnabled) ((200 + intensityNorm * 500f).toInt()) else 0
                     val lv = (presetMb + extMb).coerceIn(minLv, maxLv)
                     eq.setBandLevel(b.toShort(), lv.toShort())
@@ -196,7 +195,6 @@ class ExtremeAudioEngine {
             }
         }
 
-        // LoudnessEnhancer (safe real-world millibel target to avoid clipping/ear harm)
         runCatching {
             val enhancer = LoudnessEnhancer(sessionId)
             val gainMb = if (extremeEnabled) {
@@ -204,6 +202,7 @@ class ExtremeAudioEngine {
             } else {
                 val normBonus = if (normalize) 250 else 0
                 val ultraBonus = if (ultraDsp) 200 else 0
+                val preampBonus = if (!dpAttached && safePreamp > 0f) (safePreamp * 65f).toInt() else 0
                 val baseMb = when (boostLevelKey) {
                     "destroza_timpanos" -> 2200
                     "rompe_oido" -> 1800
@@ -213,26 +212,27 @@ class ExtremeAudioEngine {
                     "bajo" -> 200
                     else -> 0
                 }
-                (baseMb + normBonus + ultraBonus).coerceIn(0, 2400)
+                (baseMb + normBonus + ultraBonus + preampBonus).coerceIn(0, 2400)
             }
             enhancer.setTargetGain(gainMb)
             enhancer.enabled = gainMb > 0
             loudnessEnhancer = enhancer
         }
 
-        // BassBoost for physical punch
         runCatching {
             val bb = BassBoost(0, sessionId)
+            val extraSub = if (eqEnabled && resolvedEq7[0] >= 4f) ((resolvedEq7[0] - 3f) * 55f).toInt() else 0
             val strength = if (extremeEnabled) {
                 (450 + (intensityNorm * 550f).toInt()).coerceIn(0, 1000).toShort()
             } else if (ultraDsp) {
-                350.toShort()
+                (350 + extraSub).coerceIn(0, 1000).toShort()
             } else {
-                when (boostLevelKey) {
-                    "destroza_timpanos", "rompe_oido", "agresivo" -> 700.toShort()
-                    "alto" -> 400.toShort()
-                    else -> 0.toShort()
+                val base = when (boostLevelKey) {
+                    "destroza_timpanos", "rompe_oido", "agresivo" -> 700
+                    "alto" -> 400
+                    else -> 0
                 }
+                (base + extraSub).coerceIn(0, 1000).toShort()
             }
             if (bb.strengthSupported && strength > 0) {
                 bb.setStrength(strength)
@@ -243,7 +243,6 @@ class ExtremeAudioEngine {
             bassBoost = bb
         }
 
-        // Subtle Virtualizer stereo widening for Enhanced Dynamics in EXTREME MODE
         if (extremeEnabled && intensityNorm >= 0.2f) {
             runCatching {
                 val virt = Virtualizer(0, sessionId)
@@ -272,11 +271,37 @@ class ExtremeAudioEngine {
         attachedSessionId = -1
     }
 
-    private fun eqShapeFor(preset: String): FloatArray = when (preset) {
-        "bass" -> floatArrayOf(6f, 4f, 0f, 1f, 2f)
-        "vocal" -> floatArrayOf(-2f, 0f, 4f, 5f, 2f)
-        "acoustic" -> floatArrayOf(2f, 1f, 1f, 3f, 3f)
-        "club" -> floatArrayOf(5f, 3f, -1f, 3f, 4f)
-        else -> floatArrayOf(0f, 0f, 0f, 0f, 0f)
+    companion object {
+        val CENTER_FREQS_7_HZ = floatArrayOf(60f, 150f, 400f, 1000f, 2400f, 6000f, 15000f)
+
+        fun resolve7BandGains(
+            preset: String,
+            eqEnabled: Boolean,
+            explicitBandsDb: List<Float>?
+        ): FloatArray {
+            if (!eqEnabled) return FloatArray(7) { 0f }
+            if (explicitBandsDb != null && explicitBandsDb.size == 7) {
+                return FloatArray(7) { idx -> explicitBandsDb[idx].coerceIn(-12f, 12f) }
+            }
+            val found = EqPresetsCatalog.resolveBandsForPreset(preset, emptyList())
+            return if (found != null) {
+                FloatArray(7) { idx -> found.bandsDb.getOrElse(idx) { 0f }.coerceIn(-12f, 12f) }
+            } else {
+                FloatArray(7) { 0f }
+            }
+        }
+
+        fun nearest7BandGain(freqHz: Float, gains7: FloatArray): Float {
+            var bestIdx = 0
+            var bestDist = Float.MAX_VALUE
+            for (i in CENTER_FREQS_7_HZ.indices) {
+                val dist = abs(CENTER_FREQS_7_HZ[i] - freqHz)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestIdx = i
+                }
+            }
+            return gains7[bestIdx]
+        }
     }
 }

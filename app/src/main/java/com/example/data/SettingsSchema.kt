@@ -235,10 +235,20 @@ object SettingsSchema {
                             "Ecualizador",
                             default = "flat",
                             options = listOf(
-                                ChoiceOption("flat", "Plano (Referencia)"),
-                                ChoiceOption("bass", "Más graves"),
-                                ChoiceOption("vocal", "Voces"),
-                                ChoiceOption("acoustic", "Acústico"),
+                                ChoiceOption("flat", "Flat (Referencia)"),
+                                ChoiceOption("bass_boost", "Bass Boost"),
+                                ChoiceOption("deep_bass", "Deep Bass"),
+                                ChoiceOption("hip_hop", "Hip-Hop"),
+                                ChoiceOption("trap", "Trap"),
+                                ChoiceOption("reggaeton", "Reggaetón"),
+                                ChoiceOption("urbano", "Urbano"),
+                                ChoiceOption("pop", "Pop"),
+                                ChoiceOption("rock", "Rock"),
+                                ChoiceOption("electronic", "Electronic"),
+                                ChoiceOption("vocal", "Vocal"),
+                                ChoiceOption("acoustic", "Acoustic"),
+                                ChoiceOption("classical", "Classical"),
+                                ChoiceOption("treble_boost", "Treble Boost"),
                                 ChoiceOption("club", "Club")
                             )
                         ),
@@ -333,10 +343,21 @@ object SettingsSchema {
                     )
                 ),
                 SettingGroup(
-                    title = "Reproductor e Inicio",
+                    title = "Reproductor, Animaciones e Inicio",
                     items = listOf(
                         SettingItem.Toggle("fondo", "Fondo dinámico con la portada", null, true),
-                        SettingItem.Toggle("mostrarReplay", "Mostrar acceso VibeMint en Inicio", null, true)
+                        SettingItem.Toggle("mostrarReplay", "Mostrar acceso VibeMint en Inicio", null, true),
+                        SettingItem.Toggle("introAnimada", "Intro animada al abrir VIBEATS", "Muestra el ensamblaje neón de bienvenida", true),
+                        SettingItem.Choice(
+                            "animSpeed",
+                            "Velocidad de animaciones",
+                            default = "1.0",
+                            options = listOf(
+                                ChoiceOption("0.6", "Rápidas (0.6×)"),
+                                ChoiceOption("1.0", "Equilibradas (1.0×)"),
+                                ChoiceOption("1.4", "Suaves (1.4×)")
+                            )
+                        )
                     )
                 )
             )
@@ -349,14 +370,16 @@ object SettingsSchema {
             summary = "Lanzamientos, VibeMint, playlists y avisos",
             groups = listOf(
                 SettingGroup(
-                    footer = "Las notificaciones remotas se activarán cuando conectes el servicio push del backend.",
+                    footer = "Puedes abrir los canales oficiales del sistema Android desde Notificaciones y Accesibilidad.",
                     items = listOf(
                         SettingItem.Toggle("generales", "Notificaciones generales", null, true),
                         SettingItem.Toggle("lanzamientos", "Nuevos lanzamientos", "De artistas que sigues", true),
                         SettingItem.Toggle("albumes", "Nuevos álbumes", null, true),
                         SettingItem.Toggle("recomendaciones", "Recomendaciones personalizadas", null, false),
                         SettingItem.Toggle("playlists", "Actividad de playlists", null, false),
-                        SettingItem.Toggle("actualizaciones", "Avisos de VIBEATS Updater", null, true)
+                        SettingItem.Toggle("actualizaciones", "Avisos de VIBEATS Updater", null, true),
+                        SettingItem.Toggle("sonidoAvisos", "Sonidos en avisos de la app", null, true),
+                        SettingItem.Toggle("vibracionAvisos", "Vibración en avisos y alertas", null, true)
                     )
                 )
             )
@@ -612,8 +635,11 @@ object SettingsSchema {
                     )
                 ),
                 SettingGroup(
+                    title = "Comportamiento de auriculares y salidas",
                     items = listOf(
-                        SettingItem.Toggle("recordar", "Recordar último dispositivo", null, true)
+                        SettingItem.Toggle("recordar", "Recordar último dispositivo de salida", null, true),
+                        SettingItem.Toggle("pausarAlDesconectar", "Pausar al desconectar auriculares o Bluetooth", "Detiene el audio automáticamente al desenchufar", true),
+                        SettingItem.Toggle("reanudarAlConectar", "Reanudar al conectar auriculares Bluetooth", "Continúa la reproducción si había sesión pausada", false)
                     )
                 )
             )
@@ -681,4 +707,18 @@ object SettingsSchema {
     fun getItem(sectionId: String, key: String): SettingItem? =
         getSection(sectionId)?.groups?.flatMap { it.items }?.firstOrNull { it.key == key }
     fun settingKey(sectionId: String, key: String): String = "$sectionId.$key"
+
+    fun allResettableKeysInSection(sectionId: String): List<String> {
+        val base = getSection(sectionId)?.groups
+            ?.flatMap { it.items }
+            ?.filter { it is SettingItem.Toggle || it is SettingItem.Choice }
+            ?.map { settingKey(sectionId, it.key) }
+            .orEmpty()
+        val extra = when (sectionId) {
+            "calidad" -> listOf(EqPresetsCatalog.SETTINGS_KEY_EQ_CONFIG)
+            "gestos" -> listOf(GesturesDefaults.SETTINGS_KEY_GESTURES_CONFIG)
+            else -> emptyList()
+        }
+        return (base + extra).distinct()
+    }
 }

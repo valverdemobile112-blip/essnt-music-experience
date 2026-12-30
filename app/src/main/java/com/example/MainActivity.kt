@@ -51,7 +51,8 @@ class MainActivity : ComponentActivity() {
             }
 
             val reduceMotion = state.getSettingBool("accesibilidad", "reducirAnimaciones")
-            var showIntro by rememberSaveable { mutableStateOf(true) }
+            val introEnabledOnLaunch = state.getSettingBool("apariencia", "introAnimada")
+            var showIntro by rememberSaveable { mutableStateOf(introEnabledOnLaunch) }
             val useDarkBars = isDark || showIntro
 
             LaunchedEffect(useDarkBars) {

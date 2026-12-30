@@ -95,10 +95,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import com.example.data.BubbleSubSection
 import com.example.data.Catalog
 import com.example.data.EssntStore
 import com.example.data.EssntUiState
 import com.example.data.PlaylistMenuTarget
+import com.example.data.SettingsArchitecture
+import com.example.data.SettingsDestinationKind
 import com.example.data.YouTubePlaylist
 import com.example.ui.components.AvatarStudioEditor
 import com.example.ui.components.GlassBubbleDialog
@@ -130,13 +133,25 @@ import com.example.ui.screens.RadioScreen
 import com.example.ui.screens.ReplayScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsChoiceScreen
-import com.example.ui.screens.SettingsIndexScreen
 import com.example.ui.screens.SettingsSectionScreen
 import com.example.ui.screens.SmartLibraryScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.screens.UpdaterScreen
 import com.example.ui.screens.WelcomeOnboardingScreen
 import com.example.ui.screens.YouTubePlaylistScreen
+import com.example.ui.screens.settings.AccountProfileHubScreen
+import com.example.ui.screens.settings.AppearanceStudioScreen
+import com.example.ui.screens.settings.DeviceDetailScreen
+import com.example.ui.screens.settings.DeviceManagementHubScreen
+import com.example.ui.screens.settings.EqualizerAndAudioScreen
+import com.example.ui.screens.settings.GestureManagerScreen
+import com.example.ui.screens.settings.LibraryContentHubScreen
+import com.example.ui.screens.settings.NotificationsAccessibilityHubScreen
+import com.example.ui.screens.settings.PrivacyDataHubScreen
+import com.example.ui.screens.settings.SettingsBubbleScreen
+import com.example.ui.screens.settings.SettingsHomeScreen
+import com.example.ui.screens.settings.StorageDiagnosticsScreen
+import com.example.ui.screens.settings.SupportInfoHubScreen
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.extractAmbientCoverColors
 import com.example.ui.theme.parseHexColor
@@ -179,8 +194,20 @@ sealed class Route {
     data class YouTubePlaylist(val id: String) : Route()
     data class LibraryExperience(val section: String = "todo") : Route()
     data class PlaylistEdit(val id: String? = null, val addTrackId: String? = null) : Route()
+    data class SettingsBubble(val bubbleId: String) : Route()
     data class SettingsSection(val sectionId: String) : Route()
     data class SettingsChoice(val sectionId: String, val itemKey: String) : Route()
+    data object SettingsEqualizer : Route()
+    data object SettingsDevices : Route()
+    data class SettingsDeviceDetail(val deviceId: String) : Route()
+    data object SettingsGestures : Route()
+    data object SettingsStorageDiagnostics : Route()
+    data object SettingsNotificationsAccess : Route()
+    data object SettingsAppearanceStudio : Route()
+    data object SettingsSupport : Route()
+    data object SettingsPrivacyHub : Route()
+    data object SettingsLibraryHub : Route()
+    data object SettingsAccountHub : Route()
 }
 
 @Composable
@@ -282,19 +309,69 @@ fun EssntApp(
         }
     }
 
+    fun navigateToSubSection(sub: BubbleSubSection) {
+        when (sub.kind) {
+            SettingsDestinationKind.SCHEMA_SECTION -> push(Route.SettingsSection(sub.sectionId ?: "reproduccion"))
+            SettingsDestinationKind.SCHEMA_CHOICE -> push(Route.SettingsChoice(sub.sectionId ?: "reproduccion", sub.itemKey ?: "velocidad"))
+            SettingsDestinationKind.EQUALIZER_SCREEN -> push(Route.SettingsEqualizer)
+            SettingsDestinationKind.DEVICES_HUB -> push(Route.SettingsDevices)
+            SettingsDestinationKind.GESTURES_HUB -> push(Route.SettingsGestures)
+            SettingsDestinationKind.STORAGE_DIAGNOSTICS -> push(Route.SettingsStorageDiagnostics)
+            SettingsDestinationKind.NOTIFICATIONS_ACCESS -> push(Route.SettingsNotificationsAccess)
+            SettingsDestinationKind.APPEARANCE_STUDIO -> push(Route.SettingsAppearanceStudio)
+            SettingsDestinationKind.SUPPORT_HUB -> push(Route.SettingsSupport)
+            SettingsDestinationKind.PRIVACY_DATA_HUB -> push(Route.SettingsPrivacyHub)
+            SettingsDestinationKind.LIBRARY_CONTENT_HUB -> push(Route.SettingsLibraryHub)
+            SettingsDestinationKind.ACCOUNT_PROFILE_HUB -> push(Route.SettingsAccountHub)
+            SettingsDestinationKind.MODULES -> push(Route.Modules)
+            SettingsDestinationKind.BACKUP -> push(Route.Backup)
+            SettingsDestinationKind.UPDATER -> push(Route.Updater)
+            SettingsDestinationKind.DASHBOARD -> push(Route.MyDashboard)
+            SettingsDestinationKind.FLOW -> push(Route.Flow)
+            SettingsDestinationKind.STATS -> push(Route.Stats)
+            SettingsDestinationKind.SMART_LIBRARY -> push(Route.SmartLibrary)
+            SettingsDestinationKind.LOCAL_MUSIC -> push(Route.LocalMusic)
+            SettingsDestinationKind.DOWNLOADS -> push(Route.Downloads)
+            SettingsDestinationKind.HISTORY -> push(Route.History)
+            SettingsDestinationKind.LOGIN -> push(Route.Login)
+        }
+    }
+
+    val isSettingsOrAdminRoute = currentRoute is Route.SettingsIndex ||
+        currentRoute is Route.SettingsBubble ||
+        currentRoute is Route.SettingsSection ||
+        currentRoute is Route.SettingsChoice ||
+        currentRoute is Route.SettingsEqualizer ||
+        currentRoute is Route.SettingsDevices ||
+        currentRoute is Route.SettingsDeviceDetail ||
+        currentRoute is Route.SettingsGestures ||
+        currentRoute is Route.SettingsStorageDiagnostics ||
+        currentRoute is Route.SettingsNotificationsAccess ||
+        currentRoute is Route.SettingsAppearanceStudio ||
+        currentRoute is Route.SettingsSupport ||
+        currentRoute is Route.SettingsPrivacyHub ||
+        currentRoute is Route.SettingsLibraryHub ||
+        currentRoute is Route.SettingsAccountHub ||
+        currentRoute is Route.Updater ||
+        currentRoute is Route.Modules ||
+        currentRoute is Route.Backup ||
+        currentRoute is Route.MyDashboard
+
     val showBottomBar = currentRoute is Route.Tabs
     val canShowMiniPlayer = (state.currentTrack != null || state.activeYouTubeTrack != null) &&
-        currentRoute !is Route.Replay && currentRoute !is Route.Login &&
-        currentRoute !is Route.PlaylistEdit && currentRoute !is Route.SettingsIndex &&
-        currentRoute !is Route.SettingsSection && currentRoute !is Route.SettingsChoice &&
-        currentRoute !is Route.Updater && currentRoute !is Route.Modules &&
-        currentRoute !is Route.Backup && currentRoute !is Route.MyDashboard
+        currentRoute !is Route.Replay &&
+        currentRoute !is Route.Login &&
+        currentRoute !is Route.PlaylistEdit &&
+        !isSettingsOrAdminRoute
     val showMiniPlayer = canShowMiniPlayer && (!showPlayer || playerCollapseProgress > 0.18f)
 
     var navCollapsed by remember { mutableStateOf(false) }
     LaunchedEffect(currentRoute, currentTab) {
         navCollapsed = false
         if (currentRoute is Route.Downloads ||
+            currentRoute is Route.SettingsIndex ||
+            currentRoute is Route.SettingsStorageDiagnostics ||
+            (currentRoute is Route.SettingsBubble && currentRoute.bubbleId == SettingsArchitecture.BUBBLE_SYSTEM_STORAGE) ||
             (currentRoute is Route.SettingsSection && currentRoute.sectionId == "almacenamiento")
         ) {
             store.refreshStorageStats()
@@ -860,14 +937,19 @@ fun EssntApp(
                 onPlayTracks = { ids, i, src -> store.playTracks(ids, i, src) },
                 onOpenTrackMenu = { store.openTrackMenu(it) }
             )
-            is Route.SettingsIndex -> SettingsIndexScreen(
+            is Route.SettingsIndex -> SettingsHomeScreen(
                 state = state,
                 onBack = { pop() },
-                onOpenSection = { push(Route.SettingsSection(it)) },
-                onOpenUpdater = { push(Route.Updater) },
-                onOpenModules = { push(Route.Modules) },
-                onOpenBackup = { push(Route.Backup) },
-                onOpenDashboard = { push(Route.MyDashboard) }
+                onOpenBubble = { push(Route.SettingsBubble(it)) },
+                onOpenSubSection = { _, sub -> navigateToSubSection(sub) },
+                onOpenUpdater = { push(Route.Updater) }
+            )
+            is Route.SettingsBubble -> SettingsBubbleScreen(
+                bubbleId = r.bubbleId,
+                state = state,
+                onBack = { pop() },
+                onOpenSubSection = { navigateToSubSection(it) },
+                onResetBubble = { store.resetSettingsBubble(it) }
             )
             is Route.SettingsSection -> SettingsSectionScreen(
                 sectionId = r.sectionId,
@@ -883,6 +965,10 @@ fun EssntApp(
                         "avatar" -> showAvatarEditor = true
                         "onboarding" -> store.reopenOnboarding()
                         "dashboard" -> push(Route.MyDashboard)
+                        "devices" -> push(Route.SettingsDevices)
+                        "equalizer" -> push(Route.SettingsEqualizer)
+                        "gestures" -> push(Route.SettingsGestures)
+                        "storage_diag" -> push(Route.SettingsStorageDiagnostics)
                     }
                 },
                 onAction = { actionId ->
@@ -898,7 +984,9 @@ fun EssntApp(
                             store.clearSample()
                         }
                     }
-                }
+                },
+                onResetSection = { store.resetSettingsSection(it) },
+                onOpenEqualizer = { push(Route.SettingsEqualizer) }
             )
             is Route.SettingsChoice -> SettingsChoiceScreen(
                 sectionId = r.sectionId,
@@ -906,6 +994,96 @@ fun EssntApp(
                 state = state,
                 onBack = { pop() },
                 onSelect = { sec, key, v -> store.setSetting(sec, key, v) }
+            )
+            is Route.SettingsEqualizer -> EqualizerAndAudioScreen(
+                state = state,
+                onBack = { pop() },
+                onUpdateConfig = { transform -> store.updateEqualizerConfig(transform) },
+                onSelectPreset = { store.selectEqPreset(it) },
+                onCreateCustomPreset = { name, copyCurrent -> store.createCustomEqPreset(name, copyCurrent) },
+                onSaveToCustomPreset = { store.saveCurrentToCustomPreset(it) },
+                onRenameCustomPreset = { id, newName -> store.renameCustomEqPreset(id, newName) },
+                onDeleteCustomPreset = { store.deleteCustomEqPreset(it) },
+                onResetEq = { store.resetEqualizer() }
+            )
+            is Route.SettingsDevices -> DeviceManagementHubScreen(
+                state = state,
+                onBack = { pop() },
+                onOpenDeviceDetail = { push(Route.SettingsDeviceDetail(it)) },
+                onRenameCurrentDevice = { store.renameCurrentDevice(it) },
+                onToggleSetting = { sec, key, v -> store.setSetting(sec, key, v) }
+            )
+            is Route.SettingsDeviceDetail -> DeviceDetailScreen(
+                deviceId = r.deviceId,
+                state = state,
+                onBack = { pop() },
+                onRenameCurrentDevice = { store.renameCurrentDevice(it) },
+                onRemoveDevice = { store.removeRegisteredDevice(it) }
+            )
+            is Route.SettingsGestures -> GestureManagerScreen(
+                state = state,
+                onBack = { pop() },
+                onUpdateGestures = { transform -> store.updateGesturesConfig(transform) },
+                onResetGestureRule = { store.resetGestureRule(it) },
+                onResetAllGestures = { store.resetAllGestures() }
+            )
+            is Route.SettingsStorageDiagnostics -> StorageDiagnosticsScreen(
+                state = state,
+                onBack = { pop() },
+                onRefreshStorage = { store.refreshStorageStats() },
+                onClearAllCache = { store.clearCache() },
+                onClearTempFiles = { store.clearTempFilesOnly() },
+                onClearImageCache = { store.clearImageCacheOnly() },
+                onToast = { store.showToast(it) }
+            )
+            is Route.SettingsNotificationsAccess -> NotificationsAccessibilityHubScreen(
+                state = state,
+                onBack = { pop() },
+                onToggleSetting = { sec, key, v -> store.setSetting(sec, key, v) },
+                onOpenChoice = { sec, key -> push(Route.SettingsChoice(sec, key)) }
+            )
+            is Route.SettingsAppearanceStudio -> AppearanceStudioScreen(
+                state = state,
+                onBack = { pop() },
+                onSetSetting = { sec, key, v -> store.setSetting(sec, key, v) },
+                onSetBool = { sec, key, v -> store.setSetting(sec, key, v) },
+                onOpenGestures = { push(Route.SettingsGestures) },
+                onResetAppearance = { store.resetSettingsSection("apariencia") }
+            )
+            is Route.SettingsSupport -> SupportInfoHubScreen(
+                state = state,
+                onBack = { pop() },
+                onOpenDiagnostics = { push(Route.SettingsStorageDiagnostics) },
+                onOpenUpdater = { push(Route.Updater) },
+                onToast = { store.showToast(it) }
+            )
+            is Route.SettingsPrivacyHub -> PrivacyDataHubScreen(
+                state = state,
+                onBack = { pop() },
+                onToggleSetting = { sec, key, v -> store.setSetting(sec, key, v) },
+                onOpenChoice = { sec, key -> push(Route.SettingsChoice(sec, key)) },
+                onOpenDevices = { push(Route.SettingsDevices) },
+                onClearHistory = { store.clearHistory() },
+                onClearSearchHistory = { store.clearSearchHistory() },
+                onResetPrivacy = { store.resetSettingsSection("privacidad") }
+            )
+            is Route.SettingsLibraryHub -> LibraryContentHubScreen(
+                state = state,
+                onBack = { pop() },
+                onOpenOnboarding = { store.reopenOnboarding() },
+                onOpenLocalMusic = { push(Route.LocalMusic) },
+                onOpenDownloads = { push(Route.Downloads) },
+                onOpenSmartLibrary = { push(Route.SmartLibrary) },
+                onOpenSection = { push(Route.SettingsSection(it)) }
+            )
+            is Route.SettingsAccountHub -> AccountProfileHubScreen(
+                state = state,
+                onBack = { pop() },
+                onOpenLogin = { push(Route.Login) },
+                onOpenAvatarEditor = { showAvatarEditor = true },
+                onOpenOnboarding = { store.reopenOnboarding() },
+                onOpenDashboard = { push(Route.MyDashboard) },
+                onOpenDevices = { push(Route.SettingsDevices) }
             )
             is Route.Updater -> UpdaterScreen(
                 state = state,

@@ -55,6 +55,8 @@ import com.example.data.SettingsSchema
 import com.example.data.formatStorageBytes
 import com.example.ui.components.EssntLogo
 import com.example.ui.components.GlassIconButton
+import com.example.ui.screens.settings.ConfirmSettingsResetDialog
+import com.example.ui.screens.settings.ResetActionButton
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
 
@@ -330,12 +332,18 @@ fun SettingsSectionScreen(
     onToggle: (String, String, Boolean) -> Unit,
     onOpenChoice: (String, String) -> Unit,
     onOpenLink: (String) -> Unit,
-    onAction: (String) -> Unit
+    onAction: (String) -> Unit,
+    onResetSection: (String) -> Unit = {},
+    onOpenEqualizer: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     val visuals = LocalEssntVisuals.current
     val section = SettingsSchema.getSection(sectionId) ?: return
     var confirmDelete by remember { mutableStateOf(false) }
+    var showResetSectionDialog by remember { mutableStateOf(false) }
+    val hasResettableKeys = remember(section.id) {
+        SettingsSchema.allResettableKeysInSection(section.id).isNotEmpty()
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 42.dp),
@@ -354,9 +362,15 @@ fun SettingsSectionScreen(
             ) {
                 GlassIconButton(icon = Icons.AutoMirrored.Rounded.ArrowBack, label = "Atrás", onClick = onBack)
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(section.title, style = MaterialTheme.typography.headlineMedium, color = visuals.foreground)
                     Text("Bloque ${section.blockNumber}", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+                }
+                if (hasResettableKeys) {
+                    ResetActionButton(
+                        label = "Restablecer ${section.title}",
+                        onClick = { showResetSectionDialog = true }
+                    )
                 }
             }
         }
@@ -405,13 +419,24 @@ fun SettingsSectionScreen(
                                     }
                                 }
                                 is SettingItem.Choice -> {
+                                    val isEqChoice = section.id == "calidad" && item.key == "ecualizador"
                                     val currentVal = state.getSettingString(section.id, item.key)
-                                    val label = item.options.firstOrNull { it.value == currentVal }?.label ?: currentVal
+                                    val label = if (isEqChoice) {
+                                        val eqCfg = state.equalizerConfig
+                                        val presetName = com.example.data.EqPresetsCatalog
+                                            .resolveBandsForPreset(eqCfg.activePresetId, eqCfg.customPresets)?.name
+                                            ?: currentVal
+                                        if (eqCfg.enabled) "7 bandas · $presetName" else "Desactivado ($presetName)"
+                                    } else {
+                                        item.options.firstOrNull { it.value == currentVal }?.label ?: currentVal
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onOpenChoice(section.id, item.key) }
+                                            .clickable {
+                                                if (isEqChoice) onOpenEqualizer() else onOpenChoice(section.id, item.key)
+                                            }
                                             .padding(horizontal = 16.dp, vertical = 16.dp)
                                     ) {
                                         Text(item.label, style = MaterialTheme.typography.bodyLarge, color = visuals.foreground, modifier = Modifier.weight(1f))
@@ -502,6 +527,15 @@ fun SettingsSectionScreen(
                 }
             }
         }
+    }
+
+    if (showResetSectionDialog) {
+        ConfirmSettingsResetDialog(
+            title = "Restablecer ${section.title}",
+            message = "Las opciones de esta sección volverán a sus valores de fábrica sin afectar tus listas ni archivos.",
+            onConfirm = { onResetSection(section.id) },
+            onDismiss = { showResetSectionDialog = false }
+        )
     }
 }
 

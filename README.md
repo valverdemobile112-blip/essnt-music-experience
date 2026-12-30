@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v13.2.0
+  # VIBEATS · v13.5.0
 
-  **Reproductor y plataforma musical nativa para Android con intro animada neón, diseño *Liquid Glass*, descargas offline por playlist, motor de audio *EXTREME MODE*, fundido cruzado real de doble pista, letras sincronizadas con traducción inteligente y *VIBEMINT 2.0*.**
+  **Reproductor y plataforma musical nativa para Android con sistema modular de configuración por 8 burbujas, ecualizador Pro de 7 bandas, intro animada neón, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v13.2.0%20(build%201320)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v13.5.0%20(build%201350)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,7 +21,12 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v13.2.0)
+## Características destacadas (v13.5.0)
+
+### Ultimate Settings System (Configuración por 8 Burbujas)
+- **Centro de control por burbujas independientes:** 8 burbujas jerárquicas (*Cuenta y Dispositivos*, *Experiencia Musical*, *Biblioteca y Contenido*, *Personalización*, *Privacidad y Seguridad*, *Notificaciones y Accesibilidad*, *Sistema y Almacenamiento*, *Herramientas y Administración*), buscador global instantáneo y restablecimiento por ajuste, sección o burbuja.
+- **Ecualizador Pro de 7 bandas + DSP real:** bandas `60 Hz – 15 kHz`, 15 presets, presets personalizados, preamp, balance estéreo y protección anti-clipping sobre audio local y online (`DynamicsProcessing`).
+- **Dispositivos, Gestos y Diagnóstico reales:** monitor de conexión/desconexión de auriculares (`AudioDeviceCallback`), gestor independiente de gestos con panel de prueba en vivo y desglose real de almacenamiento en disco.
 
 ### Intro de marca, audio de alto impacto y estabilidad
 - **Intro animada épica de VIBEATS:** al iniciar la app, las 6 cintas neón reales del logo se ensamblan con física de resorte, onda de choque y partículas, y luego se escribe `VIBEATS` al costado con cursor de luz y barrido metálico antes de entrar suavemente a la app.
@@ -68,10 +73,10 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK:** `lanzamientos/VIBEATS-v13.2.0.apk`
-- **Versión:** `13.2.0` (`versionCode = 1320`)
+- **Archivo APK:** `lanzamientos/VIBEATS-v13.5.0.apk`
+- **Versión:** `13.5.0` (`versionCode = 1350`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
-- **Verificación SHA-256:** `lanzamientos/VIBEATS-v13.2.0.apk.sha256`
+- **Verificación SHA-256:** `lanzamientos/VIBEATS-v13.5.0.apk.sha256`
 
 ### Compilar desde código fuente
 ```sh

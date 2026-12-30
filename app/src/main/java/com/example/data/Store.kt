@@ -75,6 +75,7 @@ data class EssntUiState(
     val downloadedPlaylists: List<DownloadedPlaylist> = emptyList(),
     val downloadingPlaylistIds: Set<String> = emptySet(),
     val storageStats: AppStorageStats = AppStorageStats(),
+    val storageBreakdown: AppStorageBreakdown = AppStorageBreakdown(),
     val history: List<HistoryEntry> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val stationHistory: List<String> = emptyList(),
@@ -238,6 +239,28 @@ data class EssntUiState(
     val appLanguageCode: String
         get() = getSettingString("idioma", "appIdioma").ifBlank { "es" }
 
+    val equalizerConfig: EqualizerStateConfig
+        get() = EqPresetsCatalog.decode(
+            rawJson = settings[EqPresetsCatalog.SETTINGS_KEY_EQ_CONFIG],
+            legacyPresetKey = getSettingString("calidad", "ecualizador"),
+            normalizeDefault = getSettingBool("calidad", "normalizar")
+        )
+
+    val gesturesConfig: GesturesManagerConfig
+        get() = GesturesDefaults.decode(
+            rawJson = settings[GesturesDefaults.SETTINGS_KEY_GESTURES_CONFIG],
+            legacySwipeRight = getSettingBool("gestos", "deslizarSiguiente"),
+            legacySwipeLeft = getSettingBool("gestos", "deslizarEliminar"),
+            legacyCoverSwipe = getSettingBool("gestos", "deslizarReproductor"),
+            legacyHaptics = getSettingBool("gestos", "hapticaGestos")
+        )
+
+    val registeredDevices: List<RegisteredDeviceRecord>
+        get() = DevicesRegistryCodec.decode(settings[DevicesRegistryCodec.SETTINGS_KEY_DEVICES_JSON])
+
+    val animationSpeedScale: Float
+        get() = getSettingString("apariencia", "animSpeed").toFloatOrNull()?.coerceIn(0.5f, 1.8f) ?: 1.0f
+
     fun getSettingString(section: String, key: String): String {
         val raw = settings[SettingsSchema.settingKey(section, key)]
         if (raw != null) return raw
@@ -274,6 +297,25 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var outgoingPlayer: MediaPlayer? = null
     private val extremeAudioEngine = com.example.audio.ExtremeAudioEngine()
     private val onlineAudioBooster = com.example.audio.OnlineAudioBooster()
+    private val hardwareAudioMonitor by lazy {
+        com.example.audio.HardwareAudioRouteMonitor(
+            context = application,
+            onAudioBecomingNoisy = {
+                val cur = _state.value
+                if (cur.getSettingBool("dispositivos", "pausarAlDesconectar") && cur.playing) {
+                    setPlaybackPlaying(false)
+                    showToast("Pausado al desconectar auriculares")
+                }
+            },
+            onExternalOutputConnected = { deviceName ->
+                val cur = _state.value
+                if (cur.getSettingBool("dispositivos", "reanudarAlConectar") && cur.hasSession && !cur.playing) {
+                    setPlaybackPlaying(true)
+                    showToast("Reanudando en $deviceName")
+                }
+            }
+        )
+    }
     private var equalizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var bassBoost: BassBoost? = null
@@ -366,6 +408,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         startTicker()
         refreshStorageStats()
+        ensureCurrentDeviceRegistered()
+        hardwareAudioMonitor.start()
         loadHomeCharts(force = false)
         backfillMissingReplayAlbums()
         if (_state.value.ytTokens != null) {
@@ -783,8 +827,23 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         return (base + ultraExtra).coerceIn(0, 1000).toShort()
     }
 
+    private fun stereoLRVolumes(baseVolume: Float, balance: Float): Pair<Float, Float> {
+        val v = baseVolume.coerceIn(0f, 1f)
+        val b = balance.coerceIn(-1f, 1f)
+        val left = (v * (1f - b.coerceAtLeast(0f))).coerceIn(0f, 1f)
+        val right = (v * (1f + b.coerceAtMost(0f))).coerceIn(0f, 1f)
+        return left to right
+    }
+
+    private fun applyMediaPlayerStereoVolume(baseVolume: Float) {
+        val balance = _state.value.equalizerConfig.stereoBalance
+        val (l, r) = stereoLRVolumes(baseVolume, balance)
+        runCatching { mediaPlayer?.setVolume(l, r) }
+    }
+
     private fun applyAudioEffects(sessionId: Int) {
         val s = _state.value
+        val eqCfg = s.equalizerConfig
         val profile = extremeAudioEngine.apply(
             sessionId = sessionId,
             eqPreset = s.getSettingString("calidad", "ecualizador"),
@@ -792,8 +851,13 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             normalize = s.getSettingBool("calidad", "normalizar"),
             ultraDsp = s.isUltraAudioActive,
             extremeEnabled = s.isExtremeModeActive,
-            extremeIntensity = s.extremeIntensity
+            extremeIntensity = s.extremeIntensity,
+            eqEnabled = eqCfg.enabled,
+            eqBandsDb = eqCfg.bandsDb,
+            preampDb = eqCfg.preampDb,
+            antiClipping = eqCfg.antiClipping
         )
+        applyMediaPlayerStereoVolume(s.volume)
         _state.update { it.copy(extremePowerDb = profile.estimatedGainDb) }
     }
 
@@ -803,13 +867,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             onlineAudioBooster.disableAndRelease()
             return
         }
+        val eqCfg = s.equalizerConfig
         onlineAudioBooster.apply(
             volume = s.volume * s.ytCrossfadeFactor.coerceIn(0f, 1f),
             boostLevelKey = s.getSettingString("calidad", "refuerzoVolumen"),
             normalize = s.getSettingBool("calidad", "normalizar"),
             ultraDsp = s.isUltraAudioActive,
             extremeEnabled = s.isExtremeModeActive,
-            extremeIntensity = s.extremeIntensity
+            extremeIntensity = s.extremeIntensity,
+            eqEnabled = eqCfg.enabled,
+            eqBandsDb = eqCfg.bandsDb,
+            preampDb = eqCfg.preampDb,
+            antiClipping = eqCfg.antiClipping
         )
     }
 
@@ -1776,8 +1845,9 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val v = volume.coerceIn(0f, 1f)
         val s = _state.value
         _state.update { it.copy(volume = v) }
-        runCatching { mediaPlayer?.setVolume(v, v) }
-        runCatching { outgoingPlayer?.setVolume(v * s.outgoingYtVolumeFactor, v * s.outgoingYtVolumeFactor) }
+        applyMediaPlayerStereoVolume(v)
+        val (outL, outR) = stereoLRVolumes(v * s.outgoingYtVolumeFactor, s.equalizerConfig.stereoBalance)
+        runCatching { outgoingPlayer?.setVolume(outL, outR) }
         if (s.activeYouTubeTrack != null) {
             val boost = computeYtBoostFactor()
             val pct = (v * s.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100)
@@ -3744,46 +3814,30 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Settings
+    // Settings & Ultimate Settings System Controls (VIBEATS 13.5.0)
     fun setSetting(section: String, key: String, value: String) {
         _state.update { s ->
-            s.copy(settings = s.settings + (SettingsSchema.settingKey(section, key) to value))
+            var nextSettings = s.settings + (SettingsSchema.settingKey(section, key) to value)
+            if (section == "calidad" && key == "ecualizador") {
+                val preset = EqPresetsCatalog.resolveBandsForPreset(value, s.equalizerConfig.customPresets)
+                if (preset != null) {
+                    val updatedEq = s.equalizerConfig.copy(
+                        enabled = true,
+                        activePresetId = preset.id,
+                        bandsDb = EqPresetsCatalog.clampBands(preset.bandsDb),
+                        preampDb = preset.preampDb
+                    )
+                    nextSettings = nextSettings + (EqPresetsCatalog.SETTINGS_KEY_EQ_CONFIG to EqPresetsCatalog.encode(updatedEq))
+                }
+            } else if (section == "calidad" && key == "normalizar") {
+                val norm = value.toBooleanStrictOrNull() ?: true
+                val updatedEq = s.equalizerConfig.copy(normalizeLoudness = norm)
+                nextSettings = nextSettings + (EqPresetsCatalog.SETTINGS_KEY_EQ_CONFIG to EqPresetsCatalog.encode(updatedEq))
+            }
+            s.copy(settings = nextSettings)
         }
         if (section == "calidad") {
-            val s = _state.value
-            val mpSession = runCatching { mediaPlayer?.audioSessionId ?: -1 }.getOrDefault(-1)
-            val profile = if (mpSession > 0) {
-                extremeAudioEngine.apply(
-                    sessionId = mpSession,
-                    eqPreset = s.getSettingString("calidad", "ecualizador"),
-                    boostLevelKey = s.getSettingString("calidad", "refuerzoVolumen"),
-                    normalize = s.getSettingBool("calidad", "normalizar"),
-                    ultraDsp = s.isUltraAudioActive,
-                    extremeEnabled = s.isExtremeModeActive,
-                    extremeIntensity = s.extremeIntensity
-                )
-            } else {
-                extremeAudioEngine.computeProfile(
-                    extremeEnabled = s.isExtremeModeActive,
-                    intensityRaw = s.extremeIntensity,
-                    normalize = s.getSettingBool("calidad", "normalizar"),
-                    ultraDsp = s.isUltraAudioActive,
-                    boostLevelKey = s.getSettingString("calidad", "refuerzoVolumen")
-                )
-            }
-            _state.update { it.copy(extremePowerDb = profile.estimatedGainDb) }
-            if (s.activeYouTubeTrack != null) {
-                val pct = (s.volume * s.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100)
-                YouTubeDeckController.setVolume(
-                    s.activeYtDeck,
-                    pct,
-                    computeYtBoostFactor(),
-                    s.isUltraAudioActive,
-                    s.isExtremeModeActive,
-                    s.extremeIntensity
-                )
-                syncOnlineAudioBoost()
-            }
+            reapplyAudioEffectsNow()
         } else if (section == "idioma" && (key == "appIdioma" || key == "traduccionInteligente")) {
             val s = _state.value
             if (s.smartTranslationEnabled) {
@@ -3818,6 +3872,281 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun setSetting(section: String, key: String, value: Boolean) {
         setSetting(section, key, value.toString())
+    }
+
+    private fun reapplyAudioEffectsNow() {
+        val s = _state.value
+        val eqCfg = s.equalizerConfig
+        val mpSession = runCatching { mediaPlayer?.audioSessionId ?: -1 }.getOrDefault(-1)
+        val profile = if (mpSession > 0) {
+            extremeAudioEngine.apply(
+                sessionId = mpSession,
+                eqPreset = s.getSettingString("calidad", "ecualizador"),
+                boostLevelKey = s.getSettingString("calidad", "refuerzoVolumen"),
+                normalize = s.getSettingBool("calidad", "normalizar"),
+                ultraDsp = s.isUltraAudioActive,
+                extremeEnabled = s.isExtremeModeActive,
+                extremeIntensity = s.extremeIntensity,
+                eqEnabled = eqCfg.enabled,
+                eqBandsDb = eqCfg.bandsDb,
+                preampDb = eqCfg.preampDb,
+                antiClipping = eqCfg.antiClipping
+            )
+        } else {
+            extremeAudioEngine.computeProfile(
+                extremeEnabled = s.isExtremeModeActive,
+                intensityRaw = s.extremeIntensity,
+                normalize = s.getSettingBool("calidad", "normalizar"),
+                ultraDsp = s.isUltraAudioActive,
+                boostLevelKey = s.getSettingString("calidad", "refuerzoVolumen")
+            )
+        }
+        applyMediaPlayerStereoVolume(s.volume)
+        _state.update { it.copy(extremePowerDb = profile.estimatedGainDb) }
+        if (s.activeYouTubeTrack != null) {
+            val pct = (s.volume * s.ytCrossfadeFactor * 100f).toInt().coerceIn(0, 100)
+            YouTubeDeckController.setVolume(
+                s.activeYtDeck,
+                pct,
+                computeYtBoostFactor(),
+                s.isUltraAudioActive,
+                s.isExtremeModeActive,
+                s.extremeIntensity
+            )
+            syncOnlineAudioBoost()
+        }
+    }
+
+    fun updateEqualizerConfig(transform: (EqualizerStateConfig) -> EqualizerStateConfig) {
+        _state.update { s ->
+            val updated = transform(s.equalizerConfig)
+            val safe = updated.copy(
+                bandsDb = EqPresetsCatalog.clampBands(updated.bandsDb),
+                preampDb = updated.preampDb.coerceIn(EqPresetsCatalog.MIN_GAIN_DB, EqPresetsCatalog.MAX_GAIN_DB),
+                stereoBalance = updated.stereoBalance.coerceIn(-1f, 1f)
+            )
+            val nextSettings = s.settings +
+                (EqPresetsCatalog.SETTINGS_KEY_EQ_CONFIG to EqPresetsCatalog.encode(safe)) +
+                (SettingsSchema.settingKey("calidad", "ecualizador") to safe.activePresetId) +
+                (SettingsSchema.settingKey("calidad", "normalizar") to safe.normalizeLoudness.toString())
+            s.copy(settings = nextSettings)
+        }
+        reapplyAudioEffectsNow()
+        persistLater()
+    }
+
+    fun selectEqPreset(presetId: String) {
+        val current = _state.value.equalizerConfig
+        val found = EqPresetsCatalog.resolveBandsForPreset(presetId, current.customPresets) ?: return
+        updateEqualizerConfig { cfg ->
+            cfg.copy(
+                enabled = true,
+                activePresetId = found.id,
+                bandsDb = EqPresetsCatalog.clampBands(found.bandsDb),
+                preampDb = found.preampDb
+            )
+        }
+    }
+
+    fun createCustomEqPreset(name: String, fromCurrent: Boolean = true): Boolean {
+        val clean = name.trim().take(36)
+        if (clean.isEmpty()) return false
+        val id = "custom_${System.currentTimeMillis()}"
+        updateEqualizerConfig { cfg ->
+            val bands = if (fromCurrent) cfg.bandsDb else List(7) { 0f }
+            val preamp = if (fromCurrent) cfg.preampDb else 0f
+            val newPreset = EqPresetDefinition(
+                id = id,
+                name = clean,
+                category = "Personalizado",
+                isCustom = true,
+                bandsDb = EqPresetsCatalog.clampBands(bands),
+                preampDb = preamp
+            )
+            cfg.copy(
+                enabled = true,
+                activePresetId = id,
+                bandsDb = newPreset.bandsDb,
+                preampDb = newPreset.preampDb,
+                customPresets = (listOf(newPreset) + cfg.customPresets).take(24)
+            )
+        }
+        showToast("Preset \"$clean\" guardado")
+        return true
+    }
+
+    fun saveCurrentToCustomPreset(presetId: String) {
+        updateEqualizerConfig { cfg ->
+            val updatedList = cfg.customPresets.map {
+                if (it.id == presetId) it.copy(bandsDb = cfg.bandsDb, preampDb = cfg.preampDb) else it
+            }
+            cfg.copy(customPresets = updatedList)
+        }
+        showToast("Cambios guardados en el preset")
+    }
+
+    fun renameCustomEqPreset(presetId: String, newName: String) {
+        val clean = newName.trim().take(36)
+        if (clean.isEmpty()) return
+        updateEqualizerConfig { cfg ->
+            cfg.copy(
+                customPresets = cfg.customPresets.map {
+                    if (it.id == presetId) it.copy(name = clean) else it
+                }
+            )
+        }
+        showToast("Preset renombrado")
+    }
+
+    fun deleteCustomEqPreset(presetId: String) {
+        updateEqualizerConfig { cfg ->
+            val remaining = cfg.customPresets.filterNot { it.id == presetId }
+            val nextId = if (cfg.activePresetId == presetId) "flat" else cfg.activePresetId
+            val nextBands = if (cfg.activePresetId == presetId) List(7) { 0f } else cfg.bandsDb
+            cfg.copy(
+                activePresetId = nextId,
+                bandsDb = nextBands,
+                customPresets = remaining
+            )
+        }
+        showToast("Preset eliminado")
+    }
+
+    fun resetEqualizer() {
+        updateEqualizerConfig { cfg ->
+            EqualizerStateConfig(
+                enabled = true,
+                activePresetId = "flat",
+                bandsDb = List(7) { 0f },
+                preampDb = 0f,
+                stereoBalance = 0f,
+                antiClipping = true,
+                normalizeLoudness = true,
+                customPresets = cfg.customPresets
+            )
+        }
+        showToast("Ecualizador restablecido a Flat")
+    }
+
+    fun updateGesturesConfig(transform: (GesturesManagerConfig) -> GesturesManagerConfig) {
+        _state.update { s ->
+            val next = transform(s.gesturesConfig)
+            val rRight = next.rules.firstOrNull { it.id == GestureDirection.SWIPE_RIGHT.id }
+            val rLeft = next.rules.firstOrNull { it.id == GestureDirection.SWIPE_LEFT.id }
+            val rCover = next.rules.firstOrNull { it.id == GestureDirection.COVER_HORIZONTAL.id }
+            val anyHaptics = next.masterEnabled && next.rules.any { it.enabled && it.hapticFeedback }
+            val nextSettings = s.settings +
+                (GesturesDefaults.SETTINGS_KEY_GESTURES_CONFIG to GesturesDefaults.encode(next)) +
+                (SettingsSchema.settingKey("gestos", "deslizarSiguiente") to (next.masterEnabled && (rRight?.enabled == true && rRight.action != "none")).toString()) +
+                (SettingsSchema.settingKey("gestos", "deslizarEliminar") to (next.masterEnabled && (rLeft?.enabled == true && rLeft.action != "none")).toString()) +
+                (SettingsSchema.settingKey("gestos", "deslizarReproductor") to (next.masterEnabled && (rCover?.enabled == true && rCover.action != "none")).toString()) +
+                (SettingsSchema.settingKey("gestos", "hapticaGestos") to anyHaptics.toString())
+            s.copy(settings = nextSettings)
+        }
+        persistLater()
+    }
+
+    fun resetGestureRule(gestureId: String) {
+        updateGesturesConfig { cfg ->
+            val def = GesturesDefaults.defaultRule(gestureId)
+            cfg.copy(rules = cfg.rules.map { if (it.id == gestureId) def else it })
+        }
+        showToast("Gesto restablecido")
+    }
+
+    fun resetAllGestures() {
+        updateGesturesConfig {
+            GesturesManagerConfig(masterEnabled = true, rules = GesturesDefaults.defaultRules())
+        }
+        showToast("Todos los gestos restablecidos")
+    }
+
+    private fun ensureCurrentDeviceRegistered() {
+        _state.update { s ->
+            val existingId = s.settings[DevicesRegistryCodec.SETTINGS_KEY_CURRENT_DEVICE_ID]
+            val currentList = DevicesRegistryCodec.decode(s.settings[DevicesRegistryCodec.SETTINGS_KEY_DEVICES_JSON])
+            val prevSelf = currentList.firstOrNull { it.isCurrentDevice || it.id == existingId }
+            val updatedSelf = com.example.audio.SystemDeviceHelper.buildCurrentDeviceRecord(
+                existingId = existingId ?: prevSelf?.id,
+                existingCustomName = prevSelf?.customName,
+                existingRegisteredAt = prevSelf?.registeredAtMs
+            )
+            val others = currentList
+                .filterNot { it.id == updatedSelf.id || it.isCurrentDevice }
+                .map { it.copy(isCurrentDevice = false) }
+            val combined = listOf(updatedSelf) + others
+            s.copy(
+                settings = s.settings +
+                    (DevicesRegistryCodec.SETTINGS_KEY_CURRENT_DEVICE_ID to updatedSelf.id) +
+                    (DevicesRegistryCodec.SETTINGS_KEY_DEVICES_JSON to DevicesRegistryCodec.encode(combined))
+            )
+        }
+    }
+
+    fun renameCurrentDevice(newName: String) {
+        val clean = newName.trim().take(48)
+        if (clean.isEmpty()) return
+        _state.update { s ->
+            val updated = s.registeredDevices.map { dev ->
+                if (dev.isCurrentDevice) dev.copy(customName = clean, lastActiveAtMs = System.currentTimeMillis())
+                else dev
+            }
+            s.copy(
+                settings = s.settings + (DevicesRegistryCodec.SETTINGS_KEY_DEVICES_JSON to DevicesRegistryCodec.encode(updated))
+            )
+        }
+        persistLater()
+        showToast("Nombre del dispositivo actualizado")
+    }
+
+    fun removeRegisteredDevice(deviceId: String) {
+        val target = _state.value.registeredDevices.firstOrNull { it.id == deviceId } ?: return
+        if (target.isCurrentDevice) {
+            showToast("No puedes revocar el dispositivo activo actual desde aquí")
+            return
+        }
+        _state.update { s ->
+            val updated = s.registeredDevices.filterNot { it.id == deviceId }
+            s.copy(
+                settings = s.settings + (DevicesRegistryCodec.SETTINGS_KEY_DEVICES_JSON to DevicesRegistryCodec.encode(updated))
+            )
+        }
+        persistLater()
+        showToast("Sesión de dispositivo revocada")
+    }
+
+    fun resetSingleSetting(section: String, key: String) {
+        _state.update { s ->
+            s.copy(settings = s.settings - SettingsSchema.settingKey(section, key))
+        }
+        if (section == "calidad") reapplyAudioEffectsNow()
+        if (section == "reproduccion" && key == "segundoPlano") syncPlaybackService()
+        persistLater()
+        showToast("Ajuste restablecido a su valor predeterminado")
+    }
+
+    fun resetSettingsSection(sectionId: String) {
+        val keys = SettingsSchema.allResettableKeysInSection(sectionId)
+        _state.update { s ->
+            s.copy(settings = s.settings - keys.toSet())
+        }
+        if (sectionId == "calidad") reapplyAudioEffectsNow()
+        if (sectionId == "reproduccion") syncPlaybackService()
+        persistLater()
+        val label = SettingsSchema.getSection(sectionId)?.title ?: sectionId
+        showToast("Sección \"$label\" restablecida")
+    }
+
+    fun resetSettingsBubble(bubbleId: String) {
+        val bubble = SettingsArchitecture.getBubble(bubbleId) ?: return
+        val keys = bubble.schemaSectionIdsForReset.flatMap { SettingsSchema.allResettableKeysInSection(it) }.toSet()
+        _state.update { s ->
+            s.copy(settings = s.settings - keys)
+        }
+        reapplyAudioEffectsNow()
+        syncPlaybackService()
+        persistLater()
+        showToast("Categoría \"${bubble.title}\" restablecida")
     }
 
     // My Dashboard — User External APIs (Spotify, Apple Music, YouTube, Custom)
@@ -4175,8 +4504,42 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
 
     fun refreshStorageStats() {
         viewModelScope.launch {
-            val stats = offlineDownloads.measureStorageStats()
-            _state.update { it.copy(storageStats = stats) }
+            val breakdown = offlineDownloads.measureStorageBreakdown(_state.value.lyricsMap.size)
+            val stats = AppStorageStats(
+                downloadsBytes = breakdown.downloadsBytes,
+                cacheBytes = breakdown.lyricsCacheBytes + breakdown.imageCacheBytes + breakdown.tempFilesBytes,
+                appDataBytes = breakdown.appDataBytes,
+                totalBytes = breakdown.totalBytes
+            )
+            _state.update { it.copy(storageStats = stats, storageBreakdown = breakdown) }
+        }
+    }
+
+    fun clearTempFilesOnly() {
+        viewModelScope.launch {
+            val breakdown = offlineDownloads.clearTempFilesOnly()
+            val stats = AppStorageStats(
+                downloadsBytes = breakdown.downloadsBytes,
+                cacheBytes = breakdown.lyricsCacheBytes + breakdown.imageCacheBytes + breakdown.tempFilesBytes,
+                appDataBytes = breakdown.appDataBytes,
+                totalBytes = breakdown.totalBytes
+            )
+            _state.update { it.copy(storageStats = stats, storageBreakdown = breakdown) }
+            showToast("Archivos temporales eliminados sin tocar tus listas")
+        }
+    }
+
+    fun clearImageCacheOnly() {
+        viewModelScope.launch {
+            val breakdown = offlineDownloads.clearImageCacheOnly()
+            val stats = AppStorageStats(
+                downloadsBytes = breakdown.downloadsBytes,
+                cacheBytes = breakdown.lyricsCacheBytes + breakdown.imageCacheBytes + breakdown.tempFilesBytes,
+                appDataBytes = breakdown.appDataBytes,
+                totalBytes = breakdown.totalBytes
+            )
+            _state.update { it.copy(storageStats = stats, storageBreakdown = breakdown) }
+            showToast("Caché de portadas limpiada")
         }
     }
 
@@ -4445,6 +4808,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         PlaybackServiceBridge.onPrevious = null
         PlaybackServiceBridge.onStop = null
         PlaybackServiceBridge.onBackgroundTick = null
+        hardwareAudioMonitor.stop()
         EssntPlaybackService.stop(getApplication())
         onlineAudioBooster.disableAndRelease()
         releaseMediaPlayer()

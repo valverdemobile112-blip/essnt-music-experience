@@ -53,11 +53,31 @@ fun SwipeTrackRow(
 ) {
     val visuals = LocalEssntVisuals.current
     val haptic = LocalHapticFeedback.current
-    val enableRight = onSwipePlayNext != null && state.getSettingBool("gestos", "deslizarSiguiente")
-    val leftActionRemove = onSwipeRemove != null && state.getSettingBool("gestos", "deslizarEliminar")
-    val leftActionAdd = !leftActionRemove && onSwipeAddToPlaylist != null && state.getSettingBool("gestos", "deslizarEliminar")
+    val gCfg = state.gesturesConfig
+    val rightRule = gCfg.rules.firstOrNull { it.id == com.example.data.GestureDirection.SWIPE_RIGHT.id }
+    val leftRule = gCfg.rules.firstOrNull { it.id == com.example.data.GestureDirection.SWIPE_LEFT.id }
+
+    val enableRight = gCfg.masterEnabled &&
+        onSwipePlayNext != null &&
+        state.getSettingBool("gestos", "deslizarSiguiente") &&
+        (rightRule?.enabled ?: true) &&
+        (rightRule?.action != "none")
+    val leftActionRemove = gCfg.masterEnabled &&
+        onSwipeRemove != null &&
+        state.getSettingBool("gestos", "deslizarEliminar") &&
+        (leftRule?.enabled ?: true) &&
+        (leftRule?.action != "none")
+    val leftActionAdd = gCfg.masterEnabled &&
+        !leftActionRemove &&
+        onSwipeAddToPlaylist != null &&
+        state.getSettingBool("gestos", "deslizarEliminar") &&
+        (leftRule?.enabled ?: true) &&
+        (leftRule?.action != "none")
     val enableLeft = leftActionRemove || leftActionAdd
-    val useHaptics = state.getSettingBool("gestos", "hapticaGestos")
+    val useHapticsRight = state.getSettingBool("gestos", "hapticaGestos") && (rightRule?.hapticFeedback ?: true)
+    val useHapticsLeft = state.getSettingBool("gestos", "hapticaGestos") && (leftRule?.hapticFeedback ?: true)
+    val showRightVisual = rightRule?.visualFeedback ?: true
+    val showLeftVisual = leftRule?.visualFeedback ?: true
 
     if (!enableRight && !enableLeft) {
         Box(modifier = modifier) { content() }
@@ -70,14 +90,15 @@ fun SwipeTrackRow(
     val currentEnableRight by rememberUpdatedState(enableRight)
     val currentLeftRemove by rememberUpdatedState(leftActionRemove)
     val currentLeftAdd by rememberUpdatedState(leftActionAdd)
-    val currentHaptic by rememberUpdatedState(useHaptics)
+    val currentHapticRight by rememberUpdatedState(useHapticsRight)
+    val currentHapticLeft by rememberUpdatedState(useHapticsLeft)
 
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { target ->
             when (target) {
                 SwipeToDismissBoxValue.StartToEnd -> {
                     if (currentEnableRight) {
-                        if (currentHaptic) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (currentHapticRight) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         currentRight?.invoke()
                     }
                     false
@@ -85,11 +106,11 @@ fun SwipeTrackRow(
                 SwipeToDismissBoxValue.EndToStart -> {
                     when {
                         currentLeftRemove -> {
-                            if (currentHaptic) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (currentHapticLeft) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             currentRemove?.invoke()
                         }
                         currentLeftAdd -> {
-                            if (currentHaptic) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (currentHapticLeft) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             currentAdd?.invoke()
                         }
                     }
@@ -107,7 +128,9 @@ fun SwipeTrackRow(
         modifier = modifier,
         backgroundContent = {
             val dir = dismissState.dismissDirection
-            val bgColor = when (dir) {
+            val showBg = (dir == SwipeToDismissBoxValue.StartToEnd && showRightVisual) ||
+                (dir == SwipeToDismissBoxValue.EndToStart && showLeftVisual)
+            val bgColor = if (!showBg) Color.Transparent else when (dir) {
                 SwipeToDismissBoxValue.StartToEnd -> visuals.accent.copy(alpha = 0.22f)
                 SwipeToDismissBoxValue.EndToStart -> if (leftActionRemove) {
                     visuals.destructive.copy(alpha = 0.24f)
@@ -135,7 +158,7 @@ fun SwipeTrackRow(
                     .background(bgColor)
                     .padding(horizontal = 18.dp)
             ) {
-                if (dir == SwipeToDismissBoxValue.StartToEnd) {
+                if (dir == SwipeToDismissBoxValue.StartToEnd && showRightVisual) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
                         contentDescription = null,
@@ -144,11 +167,14 @@ fun SwipeTrackRow(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "A continuación",
+                        text = com.example.data.GesturesDefaults.actionLabelFor(
+                            com.example.data.GestureDirection.SWIPE_RIGHT.id,
+                            rightRule?.action ?: "play_next"
+                        ),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = fgColor
                     )
-                } else if (dir == SwipeToDismissBoxValue.EndToStart) {
+                } else if (dir == SwipeToDismissBoxValue.EndToStart && showLeftVisual) {
                     Text(
                         text = if (leftActionRemove) "Eliminar" else "Añadir a lista",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),

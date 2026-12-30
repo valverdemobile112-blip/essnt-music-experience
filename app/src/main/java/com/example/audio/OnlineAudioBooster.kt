@@ -3,6 +3,7 @@ package com.example.audio
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -10,24 +11,15 @@ import kotlin.math.roundToInt
  * Dedicated progressive digital audio amplifier exclusively for ONLINE streaming tracks
  * (YouTube embeds playing through Chromium WebView).
  *
- * Why this is needed:
- * YouTube's cross-origin iframe blocks DOM/WebAudio inspection (`frame.contentDocument == null`),
- * so JS-side gain boosts never execute and online playback is capped at YouTube's 0 dBFS ceiling.
- *
- * How this works without touching local MediaPlayer, playback logic, or UI:
- * - Attaches Android's native DSP (`DynamicsProcessing` on API 28+, falling back to
- *   `LoudnessEnhancer` on API 24–27 or HALs rejecting DynamicsProcessing) to output mix session 0
- *   ONLY while an online track is actively playing (`activeYouTubeTrack != null && playing`).
- * - Applies split gain staging (input gain + soft-knee multi-band compressor makeup) behind a
- *   strict anti-clipping safety limiter (-0.6 dBFS ceiling) for higher real perceived loudness
- *   with minimal distortion and maximum fidelity.
- * - Immediately disables and releases whenever playback pauses, stops, or switches to a local
- *   track, leaving local audio completely untouched.
+ * Also applies the user's 7-band graphic equalizer & preamp cleanly in v13.5.0 whenever
+ * non-flat EQ bands or preamp are active, while keeping Pre-EQ bypassed (bit-identical to v13.2.0)
+ * when EQ is flat or disabled.
  */
 class OnlineAudioBooster {
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var lastAppliedKey: String? = null
+    private var dpPreEqConfigured: Boolean = false
     private var dpUnavailable = false
     private var leUnavailable = false
 
@@ -39,10 +31,23 @@ class OnlineAudioBooster {
         val mbcRatio: Float,
         val limiterCeilingDb: Float,
         val loudnessTargetMb: Int,
-        val shouldEnable: Boolean
+        val shouldEnable: Boolean,
+        val eqEnabled: Boolean = false,
+        val eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
+        val preampDb: Float = 0f,
+        val antiClipping: Boolean = true
     ) {
-        fun cacheKey(): String =
-            "${shouldEnable}|${(effectiveGainDb * 10f).roundToInt()}|${(mbcRatio * 10f).roundToInt()}|$loudnessTargetMb"
+        val hasActiveEqShape: Boolean
+            get() = eqEnabled && (eqBandsDb.any { abs(it) > 0.1f } || abs(preampDb) > 0.1f)
+
+        fun cacheKey(): String {
+            val eqTag = if (hasActiveEqShape) {
+                eqBandsDb.joinToString(",") { (it * 2f).roundToInt().toString() } + "@${(preampDb * 2f).roundToInt()}"
+            } else {
+                "flat"
+            }
+            return "${shouldEnable}|${(effectiveGainDb * 10f).roundToInt()}|${(mbcRatio * 10f).roundToInt()}|$loudnessTargetMb|$eqTag|$antiClipping"
+        }
     }
 
     fun apply(
@@ -51,9 +56,13 @@ class OnlineAudioBooster {
         normalize: Boolean,
         ultraDsp: Boolean,
         extremeEnabled: Boolean,
-        extremeIntensity: Int
+        extremeIntensity: Int,
+        eqEnabled: Boolean = false,
+        eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f),
+        preampDb: Float = 0f,
+        antiClipping: Boolean = true
     ): BoostSpec {
-        val spec = computeOnlineBoostSpec(
+        val baseSpec = computeOnlineBoostSpec(
             volume = volume,
             boostLevelKey = boostLevelKey,
             normalize = normalize,
@@ -61,6 +70,17 @@ class OnlineAudioBooster {
             extremeEnabled = extremeEnabled,
             extremeIntensity = extremeIntensity
         )
+        val clampedBands = List(7) { idx -> eqBandsDb.getOrElse(idx) { 0f }.coerceIn(-12f, 12f) }
+        val safePreamp = preampDb.coerceIn(-12f, 12f)
+        val hasEq = eqEnabled && (clampedBands.any { abs(it) > 0.1f } || abs(safePreamp) > 0.1f)
+        val spec = baseSpec.copy(
+            eqEnabled = eqEnabled,
+            eqBandsDb = clampedBands,
+            preampDb = safePreamp,
+            antiClipping = antiClipping,
+            shouldEnable = baseSpec.shouldEnable || (hasEq && volume > 0.01f)
+        )
+
         if (!spec.shouldEnable) {
             disableAndRelease()
             return spec
@@ -73,15 +93,19 @@ class OnlineAudioBooster {
 
         var applied = false
 
-        // Primary (API 28+): Real DynamicsProcessing on session 0 (input gain + MBC + anti-clipping limiter)
+        // Primary (API 28+): Real DynamicsProcessing on session 0 (optional 7-band Pre-EQ + input gain + MBC + limiter)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !dpUnavailable) {
             applied = runCatching {
-                val dp = dynamicsProcessing ?: createDynamicsProcessing().also {
-                    dynamicsProcessing = it
+                val needPreEq = spec.hasActiveEqShape
+                if (dynamicsProcessing != null && dpPreEqConfigured != needPreEq) {
+                    releaseDynamicsProcessingOnly()
                 }
-                updateDynamicsProcessing(dp, spec)
+                val dp = dynamicsProcessing ?: createDynamicsProcessing(enablePreEq = needPreEq).also {
+                    dynamicsProcessing = it
+                    dpPreEqConfigured = needPreEq
+                }
+                updateDynamicsProcessing(dp, spec, needPreEq)
                 if (!dp.enabled) dp.enabled = true
-                // Ensure fallback enhancer isn't double-boosting when DynamicsProcessing is active
                 releaseLoudnessEnhancerOnly()
                 true
             }.getOrElse {
@@ -91,13 +115,14 @@ class OnlineAudioBooster {
             }
         }
 
-        // Fallback (API 24–27 or OEM HAL rejecting DynamicsProcessing on session 0): LoudnessEnhancer(0)
+        // Fallback (API 24-27 or OEM HAL rejecting DynamicsProcessing on session 0): LoudnessEnhancer(0)
         if (!applied && !leUnavailable) {
             applied = runCatching {
                 val le = loudnessEnhancer ?: LoudnessEnhancer(0).also {
                     loudnessEnhancer = it
                 }
-                le.setTargetGain(spec.loudnessTargetMb)
+                val extraMb = if (spec.hasActiveEqShape) (spec.preampDb * 70f).roundToInt() else 0
+                le.setTargetGain((spec.loudnessTargetMb + extraMb).coerceIn(0, MAX_LOUDNESS_MB))
                 if (!le.enabled) le.enabled = true
                 true
             }.getOrElse {
@@ -123,6 +148,7 @@ class OnlineAudioBooster {
             dynamicsProcessing?.release()
         }
         dynamicsProcessing = null
+        dpPreEqConfigured = false
     }
 
     private fun releaseLoudnessEnhancerOnly() {
@@ -133,35 +159,52 @@ class OnlineAudioBooster {
         loudnessEnhancer = null
     }
 
-    private fun createDynamicsProcessing(): DynamicsProcessing {
+    private fun createDynamicsProcessing(enablePreEq: Boolean): DynamicsProcessing {
         val bandCount = BAND_CENTER_FREQS_HZ.size
+        val preEqBands = if (enablePreEq) EQ_7_CENTER_FREQS_HZ.size else 0
         val config = DynamicsProcessing.Config.Builder(
             DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
             2,
-            false, 0,          // Pre-EQ disabled to preserve natural tonal fidelity
-            true, bandCount,   // Soft-knee 3-band compressor for controlled perceived loudness
-            false, 0,          // Post-EQ disabled to preserve original mix balance
-            true               // Strict anti-clipping output limiter
+            enablePreEq, preEqBands,
+            true, bandCount,
+            false, 0,
+            true
         ).build()
         return DynamicsProcessing(0, 0, config)
     }
 
-    private fun updateDynamicsProcessing(dp: DynamicsProcessing, spec: BoostSpec) {
-        dp.setInputGainAllChannelsTo(spec.inputGainDb)
+    private fun updateDynamicsProcessing(dp: DynamicsProcessing, spec: BoostSpec, hasPreEq: Boolean) {
+        val combinedInputGain = (spec.inputGainDb + (if (hasPreEq) spec.preampDb * 0.65f else 0f))
+            .coerceIn(-8f, 10.5f)
+        dp.setInputGainAllChannelsTo(combinedInputGain)
+
+        if (hasPreEq) {
+            for (i in EQ_7_CENTER_FREQS_HZ.indices) {
+                dp.setPreEqBandAllChannelsTo(
+                    i,
+                    DynamicsProcessing.EqBand(
+                        true,
+                        EQ_7_CENTER_FREQS_HZ[i],
+                        spec.eqBandsDb.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
+                    )
+                )
+            }
+        }
+
         for (i in BAND_CENTER_FREQS_HZ.indices) {
             dp.setMbcBandAllChannelsTo(
                 i,
                 DynamicsProcessing.MbcBand(
                     true,
                     BAND_CENTER_FREQS_HZ[i],
-                    6f,                   // Gentle attack (ms) preserves transients
-                    140f,                 // Smooth release (ms) prevents pumping
+                    6f,
+                    140f,
                     spec.mbcRatio,
                     spec.mbcThresholdDb,
-                    8f,                   // Wide soft knee (dB) keeps sound natural
-                    -70f,                 // Noise gate safely out of the way
-                    1.0f,                 // Expander neutral
-                    0f,                   // Pre-gain neutral
+                    8f,
+                    -70f,
+                    1.0f,
+                    0f,
                     spec.mbcPostGainDb
                 )
             )
@@ -169,13 +212,13 @@ class OnlineAudioBooster {
         dp.setLimiterAllChannelsTo(
             DynamicsProcessing.Limiter(
                 true,
-                true,
+                spec.antiClipping || spec.effectiveGainDb > 0.25f,
                 0,
-                1.5f,                     // Fast attack (ms) stops digital peaks
-                55f,                      // Clean release (ms)
-                12f,                      // Firm limiting ratio
-                spec.limiterCeilingDb,    // Strict anti-clipping ceiling (-0.6 dBFS)
-                0f                        // Zero post-limiter gain to prevent clipping
+                1.5f,
+                55f,
+                12f,
+                spec.limiterCeilingDb,
+                0f
             )
         )
     }
@@ -185,14 +228,8 @@ class OnlineAudioBooster {
         internal const val MAX_LOUDNESS_MB = 1400
         internal const val LIMITER_CEILING_DB = -0.6f
         private val BAND_CENTER_FREQS_HZ = floatArrayOf(120f, 1200f, 8000f)
+        private val EQ_7_CENTER_FREQS_HZ = floatArrayOf(60f, 150f, 400f, 1000f, 2400f, 6000f, 15000f)
 
-        /**
-         * Pure gain-staging curve for online playback:
-         * - Scales progressively with the active volume slider (zero hiss near mute).
-         * - Always gives online tracks real additional headroom compared to YouTube's 0 dB cap.
-         * - Splits boost cleanly between input gain (~58%) and MBC makeup (~42%) ahead of a
-         *   -0.6 dBFS limiter to prevent clipping, saturation, or excessive distortion.
-         */
         fun computeOnlineBoostSpec(
             volume: Float,
             boostLevelKey: String,
@@ -243,12 +280,10 @@ class OnlineAudioBooster {
                 )
             }
 
-            // Smooth progressive curve so quiet listening stays gentle while high volume gets full output
             val progressiveScale = ((safeVol - 0.01f) / 0.99f).coerceIn(0f, 1f).pow(0.55f)
             val effectiveDb = (rawTargetDb * progressiveScale).coerceIn(0f, MAX_ONLINE_GAIN_DB)
             val normGain = (effectiveDb / MAX_ONLINE_GAIN_DB).coerceIn(0f, 1f)
 
-            // Split gain cleanly across input gain + multi-band makeup to prevent single-stage saturation
             val inputGainDb = (effectiveDb * 0.58f).coerceIn(0f, 8.7f)
             val mbcPostGainDb = (effectiveDb * 0.42f).coerceIn(0f, 6.5f)
             val mbcThresholdDb = -12f - (normGain * 10f)
