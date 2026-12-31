@@ -12,6 +12,7 @@ import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -50,136 +51,179 @@ class VibeAiGeminiEngine(
             "resource exhausted", "resource_exhausted",
             "quota", "rate limit", "too many requests", "deadline exceeded"
         )
+
+        /**
+         * All tool declarations MUST define non-empty `parameters` so Firebase AI Logic / Gemini API
+         * never receives an `OBJECT` schema with empty `properties: {}` (which causes HTTP 400 INVALID_ARGUMENT).
+         */
+        internal fun buildFunctionDeclarations(): List<FunctionDeclaration> = listOf(
+            FunctionDeclaration(
+                name = "search_music",
+                description = "Busca canciones reales en el catálogo de VIBEATS y YouTube Music por título, artista, género o descripción.",
+                parameters = mapOf(
+                    "query" to Schema.string("Consulta de búsqueda musical, canción, artista o género"),
+                    "limit" to Schema.integer("Cantidad máxima de resultados entre 1 y 12")
+                ),
+                optionalParameters = listOf("limit")
+            ),
+            FunctionDeclaration(
+                name = "get_current_track",
+                description = "Obtiene la canción actual en reproducción, artista, álbum, progreso, estado de pausa y volumen.",
+                parameters = mapOf(
+                    "include_audio_details" to Schema.boolean("Opcional: true para incluir volumen, shuffle y repetición")
+                ),
+                optionalParameters = listOf("include_audio_details")
+            ),
+            FunctionDeclaration(
+                name = "play_track",
+                description = "Reproduce inmediatamente una canción real buscando por texto o usando IDs devueltos por search_music.",
+                parameters = mapOf(
+                    "query" to Schema.string("Nombre de la canción y artista a reproducir"),
+                    "track_id" to Schema.string("ID local exacto si proviene de búsqueda previa"),
+                    "youtube_video_id" to Schema.string("ID de YouTube exacto si proviene de búsqueda previa")
+                ),
+                optionalParameters = listOf("query", "track_id", "youtube_video_id")
+            ),
+            FunctionDeclaration(
+                name = "control_playback",
+                description = "Controla la reproducción real de VIBEATS: pause, resume, toggle, next, previous, seek, set_volume, shuffle_toggle, repeat_cycle.",
+                parameters = mapOf(
+                    "action" to Schema.enumeration(
+                        listOf("pause", "resume", "toggle", "next", "previous", "seek", "set_volume", "shuffle_toggle", "repeat_cycle"),
+                        "Acción a ejecutar en el reproductor"
+                    ),
+                    "position_seconds" to Schema.integer("Posición en segundos para seek"),
+                    "volume_percent" to Schema.double("Volumen 0..100 para set_volume")
+                ),
+                optionalParameters = listOf("position_seconds", "volume_percent")
+            ),
+            FunctionDeclaration(
+                name = "get_queue",
+                description = "Consulta la cola de reproducción actual en VIBEATS.",
+                parameters = mapOf(
+                    "limit" to Schema.integer("Opcional: cantidad máxima de pistas de la cola a inspeccionar")
+                ),
+                optionalParameters = listOf("limit")
+            ),
+            FunctionDeclaration(
+                name = "add_to_queue",
+                description = "Busca una canción real y la añade a la cola o justo a continuación.",
+                parameters = mapOf(
+                    "query" to Schema.string("Canción y artista a encolar"),
+                    "play_next" to Schema.boolean("True para insertar justo después de la canción actual")
+                ),
+                optionalParameters = listOf("play_next")
+            ),
+            FunctionDeclaration(
+                name = "remove_from_queue",
+                description = "Elimina una canción de la cola según su índice basado en 0.",
+                parameters = mapOf(
+                    "index" to Schema.integer("Índice base 0 dentro de la cola")
+                )
+            ),
+            FunctionDeclaration(
+                name = "clear_or_reorder_queue",
+                description = "Vacía la cola activa (action='clear') o reordena dos elementos locales (action='move').",
+                parameters = mapOf(
+                    "action" to Schema.enumeration(listOf("clear", "move"), "Operación sobre la cola"),
+                    "from_index" to Schema.integer("Índice origen"),
+                    "to_index" to Schema.integer("Índice destino")
+                ),
+                optionalParameters = listOf("from_index", "to_index")
+            ),
+            FunctionDeclaration(
+                name = "create_smart_playlist",
+                description = "Crea una playlist real dentro de VIBEATS buscando y añadiendo canciones reales según las consultas proporcionadas.",
+                parameters = mapOf(
+                    "title" to Schema.string("Título de la playlist"),
+                    "description" to Schema.string("Descripción corta"),
+                    "track_queries" to Schema.array(Schema.string("Canción - Artista"), "Lista de 3 a 12 canciones concretas"),
+                    "autoplay" to Schema.boolean("True si el usuario quiere empezar a reproducirla")
+                ),
+                optionalParameters = listOf("description", "autoplay")
+            ),
+            FunctionDeclaration(
+                name = "add_to_playlist",
+                description = "Agrega una canción real a una playlist existente en la biblioteca del usuario.",
+                parameters = mapOf(
+                    "playlist_title_or_id" to Schema.string("Nombre o ID de la playlist"),
+                    "track_query" to Schema.string("Canción y artista a añadir")
+                )
+            ),
+            FunctionDeclaration(
+                name = "get_user_library",
+                description = "Consulta playlists, canciones favoritas, artistas seguidos, historial reciente y memoria musical opcional.",
+                parameters = mapOf(
+                    "section" to Schema.string("Opcional: all, playlists, favorites o history")
+                ),
+                optionalParameters = listOf("section")
+            ),
+            FunctionDeclaration(
+                name = "toggle_favorite",
+                description = "Marca o quita de favoritos la canción actual (si query es null) o una canción buscada.",
+                parameters = mapOf(
+                    "query" to Schema.string("Canción a buscar o vacío para la canción actual")
+                ),
+                optionalParameters = listOf("query")
+            ),
+            FunctionDeclaration(
+                name = "get_listening_statistics",
+                description = "Obtiene estadísticas reales de escucha de VIBEATS (minutos, reproducciones, top artistas y top canciones).",
+                parameters = mapOf(
+                    "period" to Schema.string("Opcional: resumen general o top reciente")
+                ),
+                optionalParameters = listOf("period")
+            ),
+            FunctionDeclaration(
+                name = "navigate_to_section",
+                description = "Navega a una pantalla real de VIBEATS: inicio, explorar, radio, biblioteca, buscar, perfil, configuracion, descargas, local, historial o reproductor.",
+                parameters = mapOf(
+                    "section" to Schema.enumeration(
+                        listOf("inicio", "explorar", "radio", "biblioteca", "buscar", "perfil", "configuracion", "descargas", "local", "historial", "reproductor"),
+                        "Sección destino dentro de VIBEATS"
+                    )
+                )
+            ),
+            FunctionDeclaration(
+                name = "save_musical_memory",
+                description = "Guarda preferencias musicales opcionales del usuario (artistas favoritos, géneros, moods o notas) cuando el usuario expresa gustos claros.",
+                parameters = mapOf(
+                    "favorite_artists" to Schema.array(Schema.string(), "Artistas mencionados como favoritos"),
+                    "favorite_genres" to Schema.array(Schema.string(), "Géneros musicales preferidos"),
+                    "mood_preferences" to Schema.array(Schema.string(), "Estados de ánimo frecuentes"),
+                    "note" to Schema.string("Resumen corto de gusto musical")
+                ),
+                optionalParameters = listOf("favorite_artists", "favorite_genres", "mood_preferences", "note")
+            )
+        )
+
+        /**
+         * Ensures chat history strictly alternates user -> model pairs and never ends with a dangling
+         * `user` turn (e.g., when a prior turn failed with an error message).
+         */
+        internal fun sanitizeChatHistoryPairs(messages: List<VibeAiMessage>): List<Pair<String, String>> {
+            val cleaned = mutableListOf<Pair<String, String>>()
+            for (msg in messages) {
+                if (msg.isError || msg.text.isBlank()) continue
+                val role = if (msg.role == "user") "user" else "model"
+                val text = msg.text.trim()
+                if (cleaned.isEmpty()) {
+                    if (role == "user") cleaned.add(role to text)
+                } else if (cleaned.last().first == role) {
+                    val prev = cleaned.removeAt(cleaned.lastIndex)
+                    cleaned.add(role to "${prev.second}\n\n$text")
+                } else {
+                    cleaned.add(role to text)
+                }
+            }
+            if (cleaned.isNotEmpty() && cleaned.last().first == "user") {
+                cleaned.removeAt(cleaned.lastIndex)
+            }
+            return cleaned.takeLast(18)
+        }
     }
 
-    private val functionDeclarations: List<FunctionDeclaration> = listOf(
-        FunctionDeclaration(
-            name = "search_music",
-            description = "Busca canciones reales en el catálogo de VIBEATS y YouTube Music por título, artista, género o descripción.",
-            parameters = mapOf(
-                "query" to Schema.string("Consulta de búsqueda musical, canción, artista o género"),
-                "limit" to Schema.integer("Cantidad máxima de resultados entre 1 y 12")
-            ),
-            optionalParameters = listOf("limit")
-        ),
-        FunctionDeclaration(
-            name = "get_current_track",
-            description = "Obtiene la canción actual en reproducción, artista, álbum, progreso, estado de pausa y volumen.",
-            parameters = emptyMap()
-        ),
-        FunctionDeclaration(
-            name = "play_track",
-            description = "Reproduce inmediatamente una canción real buscando por texto o usando IDs devueltos por search_music.",
-            parameters = mapOf(
-                "query" to Schema.string("Nombre de la canción y artista a reproducir"),
-                "track_id" to Schema.string("ID local exacto si proviene de búsqueda previa"),
-                "youtube_video_id" to Schema.string("ID de YouTube exacto si proviene de búsqueda previa")
-            ),
-            optionalParameters = listOf("query", "track_id", "youtube_video_id")
-        ),
-        FunctionDeclaration(
-            name = "control_playback",
-            description = "Controla la reproducción real de VIBEATS: pause, resume, toggle, next, previous, seek, set_volume, shuffle_toggle, repeat_cycle.",
-            parameters = mapOf(
-                "action" to Schema.enumeration(
-                    listOf("pause", "resume", "toggle", "next", "previous", "seek", "set_volume", "shuffle_toggle", "repeat_cycle"),
-                    "Acción a ejecutar en el reproductor"
-                ),
-                "position_seconds" to Schema.integer("Posición en segundos para seek"),
-                "volume_percent" to Schema.double("Volumen 0..100 para set_volume")
-            ),
-            optionalParameters = listOf("position_seconds", "volume_percent")
-        ),
-        FunctionDeclaration(
-            name = "get_queue",
-            description = "Consulta la cola de reproducción actual en VIBEATS.",
-            parameters = emptyMap()
-        ),
-        FunctionDeclaration(
-            name = "add_to_queue",
-            description = "Busca una canción real y la añade a la cola o justo a continuación.",
-            parameters = mapOf(
-                "query" to Schema.string("Canción y artista a encolar"),
-                "play_next" to Schema.boolean("True para insertar justo después de la canción actual")
-            ),
-            optionalParameters = listOf("play_next")
-        ),
-        FunctionDeclaration(
-            name = "remove_from_queue",
-            description = "Elimina una canción de la cola según su índice basado en 0.",
-            parameters = mapOf(
-                "index" to Schema.integer("Índice base 0 dentro de la cola")
-            )
-        ),
-        FunctionDeclaration(
-            name = "clear_or_reorder_queue",
-            description = "Vacía la cola activa (action='clear') o reordena dos elementos locales (action='move').",
-            parameters = mapOf(
-                "action" to Schema.enumeration(listOf("clear", "move"), "Operación sobre la cola"),
-                "from_index" to Schema.integer("Índice origen"),
-                "to_index" to Schema.integer("Índice destino")
-            ),
-            optionalParameters = listOf("from_index", "to_index")
-        ),
-        FunctionDeclaration(
-            name = "create_smart_playlist",
-            description = "Crea una playlist real dentro de VIBEATS buscando y añadiendo canciones reales según las consultas proporcionadas.",
-            parameters = mapOf(
-                "title" to Schema.string("Título de la playlist"),
-                "description" to Schema.string("Descripción corta"),
-                "track_queries" to Schema.array(Schema.string("Canción - Artista"), "Lista de 3 a 12 canciones concretas"),
-                "autoplay" to Schema.boolean("True si el usuario quiere empezar a reproducirla")
-            ),
-            optionalParameters = listOf("description", "autoplay")
-        ),
-        FunctionDeclaration(
-            name = "add_to_playlist",
-            description = "Agrega una canción real a una playlist existente en la biblioteca del usuario.",
-            parameters = mapOf(
-                "playlist_title_or_id" to Schema.string("Nombre o ID de la playlist"),
-                "track_query" to Schema.string("Canción y artista a añadir")
-            )
-        ),
-        FunctionDeclaration(
-            name = "get_user_library",
-            description = "Consulta playlists, canciones favoritas, artistas seguidos, historial reciente y memoria musical opcional.",
-            parameters = emptyMap()
-        ),
-        FunctionDeclaration(
-            name = "toggle_favorite",
-            description = "Marca o quita de favoritos la canción actual (si query es null) o una canción buscada.",
-            parameters = mapOf(
-                "query" to Schema.string("Canción a buscar o vacío para la canción actual")
-            ),
-            optionalParameters = listOf("query")
-        ),
-        FunctionDeclaration(
-            name = "get_listening_statistics",
-            description = "Obtiene estadísticas reales de escucha de VIBEATS (minutos, reproducciones, top artistas y top canciones).",
-            parameters = emptyMap()
-        ),
-        FunctionDeclaration(
-            name = "navigate_to_section",
-            description = "Navega a una pantalla real de VIBEATS: inicio, explorar, radio, biblioteca, buscar, perfil, configuracion, descargas, local, historial o reproductor.",
-            parameters = mapOf(
-                "section" to Schema.enumeration(
-                    listOf("inicio", "explorar", "radio", "biblioteca", "buscar", "perfil", "configuracion", "descargas", "local", "historial", "reproductor"),
-                    "Sección destino dentro de VIBEATS"
-                )
-            )
-        ),
-        FunctionDeclaration(
-            name = "save_musical_memory",
-            description = "Guarda preferencias musicales opcionales del usuario (artistas favoritos, géneros, moods o notas) cuando el usuario expresa gustos claros.",
-            parameters = mapOf(
-                "favorite_artists" to Schema.array(Schema.string(), "Artistas mencionados como favoritos"),
-                "favorite_genres" to Schema.array(Schema.string(), "Géneros musicales preferidos"),
-                "mood_preferences" to Schema.array(Schema.string(), "Estados de ánimo frecuentes"),
-                "note" to Schema.string("Resumen corto de gusto musical")
-            ),
-            optionalParameters = listOf("favorite_artists", "favorite_genres", "mood_preferences", "note")
-        )
-    )
+    private val functionDeclarations: List<FunctionDeclaration> = buildFunctionDeclarations()
 
     private fun buildSystemPrompt(state: EssntUiState, memory: VibeAiMemoryProfile): Content {
         val currentDesc = when {
@@ -221,15 +265,19 @@ class VibeAiGeminiEngine(
             - Memoria musical: $memSummary
         """.trimIndent()
 
-        return content("system") { text(instructions) }
+        return content { text(instructions) }
     }
 
     private fun buildModel(modelOption: VibeAiModelOption, systemInstruction: Content): GenerativeModel {
+        val level = when (modelOption.thinkingMode) {
+            VibeAiThinkingMode.MINIMAL -> ThinkingLevel.MINIMAL
+            VibeAiThinkingMode.LOW -> ThinkingLevel.LOW
+        }
         return Firebase.ai.generativeModel(
             modelName = modelOption.id,
             generationConfig = generationConfig {
                 thinkingConfig = thinkingConfig {
-                    thinkingBudget = modelOption.thinkingBudget
+                    thinkingLevel = level
                 }
             },
             tools = listOf(Tool.functionDeclarations(functionDeclarations)),
@@ -337,15 +385,17 @@ class VibeAiGeminiEngine(
         onPartialText: (String) -> Unit
     ): VibeAiTurnOutcome {
         val primaryOption = VibeAiModelCatalog.find(preferredModelId)
-        val fallbackOption = VibeAiModelCatalog.find(VibeAiModelCatalog.DEFAULT_MODEL_ID)
+        val fallbackId = if (primaryOption.id == VibeAiModelCatalog.DEFAULT_MODEL_ID) {
+            "gemini-4-hydrogen"
+        } else {
+            VibeAiModelCatalog.DEFAULT_MODEL_ID
+        }
+        val fallbackOption = VibeAiModelCatalog.find(fallbackId)
         val systemInstruction = buildSystemPrompt(appState, memory)
 
-        val historyContent: List<Content> = priorMessages
-            .filter { !it.isError && it.text.isNotBlank() }
-            .takeLast(18)
-            .map { msg ->
-                val role = if (msg.role == "user") "user" else "model"
-                content(role) { text(msg.text) }
+        val historyContent: List<Content> = sanitizeChatHistoryPairs(priorMessages)
+            .map { (role, text) ->
+                content(role) { text(text) }
             }
 
         val userContent = content("user") {
@@ -384,6 +434,7 @@ class VibeAiGeminiEngine(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "Gemini request failed on ${primaryOption.id}", e)
             if (!isTransientAiFailure(e) || primaryOption.id == fallbackOption.id) {
                 throw e
             }

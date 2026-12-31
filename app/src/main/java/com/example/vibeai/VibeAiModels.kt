@@ -46,12 +46,18 @@ enum class VibeAiAttachmentKind(val label: String) {
     DOCUMENT("Documento")
 }
 
+enum class VibeAiThinkingMode {
+    MINIMAL,
+    LOW
+}
+
 data class VibeAiModelOption(
     val id: String,
     val displayName: String,
     val badge: String,
     val description: String,
-    val thinkingBudget: Int
+    val thinkingBudget: Int,
+    val thinkingMode: VibeAiThinkingMode
 )
 
 object VibeAiModelCatalog {
@@ -63,21 +69,24 @@ object VibeAiModelCatalog {
             displayName = "Gemini 3.5 Flash-Lite",
             badge = "Objetivo · Veloz",
             description = "Modelo oficial rápido y conversacional de baja latencia",
-            thinkingBudget = 0
+            thinkingBudget = 0,
+            thinkingMode = VibeAiThinkingMode.MINIMAL
         ),
         VibeAiModelOption(
             id = "gemini-4-hydrogen",
             displayName = "Gemini 4 Hydrogen",
             badge = "Profundo · Multimodal",
             description = "Mayor razonamiento general, análisis visual y playlists complejas",
-            thinkingBudget = 512
+            thinkingBudget = 512,
+            thinkingMode = VibeAiThinkingMode.LOW
         ),
         VibeAiModelOption(
             id = "gemini-3.8-flash",
             displayName = "Gemini 3.8 Flash",
             badge = "Equilibrado",
             description = "Balance versátil para música, herramientas y respuestas largas",
-            thinkingBudget = 512
+            thinkingBudget = 512,
+            thinkingMode = VibeAiThinkingMode.LOW
         )
     )
 
