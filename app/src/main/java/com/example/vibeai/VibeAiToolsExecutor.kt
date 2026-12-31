@@ -33,6 +33,7 @@ import kotlinx.serialization.json.put
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 data class VibeAiToolExecutionResult(
@@ -219,8 +220,12 @@ class VibeAiToolsExecutor(
     ): VibeAiToolExecutionResult {
         val timeoutMs = if (name == "create_smart_playlist") PLAYLIST_TOOL_TIMEOUT_MS else DEFAULT_TOOL_TIMEOUT_MS
         val isSideEffect = name in SIDE_EFFECT_TOOLS
+        val sideEffectAttempted = AtomicBoolean(false)
         return try {
             withTimeout(timeoutMs) {
+                if (isSideEffect) {
+                    sideEffectAttempted.set(true)
+                }
                 val res = when (name) {
                     "search_music" -> execSearchMusic(args, onStageUpdate)
                     "get_track_info" -> execGetTrackInfo(args, onStageUpdate)
@@ -240,16 +245,19 @@ class VibeAiToolsExecutor(
                     "navigate_to_section" -> execNavigateToSection(args, onStageUpdate)
                     "save_musical_memory" -> execSaveMusicalMemory(args, onStageUpdate)
                     else -> {
+                        sideEffectAttempted.set(false)
                         VibeAiErrorLog.record("tool_unknown", "Unknown tool requested: $name")
                         VibeAiToolExecutionResult(
                             payload = buildJsonObject {
                                 put("ok", false)
+                                put("retryable", false)
                                 put("error", "Herramienta no reconocida: $name")
                             }
                         )
                     }
                 }
-                res.copy(isSideEffect = isSideEffect)
+                val ok = (res.payload["ok"] as? JsonPrimitive)?.booleanOrNull == true
+                res.copy(isSideEffect = isSideEffect && ok)
             }
         } catch (e: TimeoutCancellationException) {
             val msg = "La herramienta '$name' tardó demasiado y se canceló por tiempo de espera (${timeoutMs / 1000}s)."
@@ -259,41 +267,46 @@ class VibeAiToolsExecutor(
                 VibeAiProgressStage(
                     title = "Tiempo de espera agotado",
                     status = VibeAiProgressStage.STATUS_FAILED,
-                    detail = msg
+                    detail = msg,
+                    category = "error"
                 )
             )
             emitStages(failedStage, onStageUpdate)
             VibeAiToolExecutionResult(
                 payload = buildJsonObject {
                     put("ok", false)
+                    put("retryable", !sideEffectAttempted.get())
                     put("error", msg)
                     put("tool", name)
                 },
                 progressStages = failedStage,
-                isSideEffect = false
+                isSideEffect = sideEffectAttempted.get()
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = "Error ejecutando '$name': ${e.message ?: e::class.java.simpleName}"
+            val safe = VibeAiDiagnostics.sanitizeSensitiveText(e.message ?: e::class.java.simpleName)
+            val msg = "Error ejecutando '$name': $safe"
             VibeAiErrorLog.record("tool_error", msg)
             Log.e(TAG, msg, e)
             val failedStage = listOf(
                 VibeAiProgressStage(
                     title = "Error en herramienta ($name)",
                     status = VibeAiProgressStage.STATUS_FAILED,
-                    detail = e.message ?: "Error inesperado"
+                    detail = safe.ifBlank { "Error inesperado" },
+                    category = "error"
                 )
             )
             emitStages(failedStage, onStageUpdate)
             VibeAiToolExecutionResult(
                 payload = buildJsonObject {
                     put("ok", false)
+                    put("retryable", !sideEffectAttempted.get())
                     put("error", msg)
                     put("tool", name)
                 },
                 progressStages = failedStage,
-                isSideEffect = false
+                isSideEffect = sideEffectAttempted.get()
             )
         }
     }
@@ -1218,20 +1231,45 @@ class VibeAiToolsExecutor(
         val trackTitle = args["track_title"].asStr()
 
         val state = store.state.value
-        val pl = state.playlists.firstOrNull {
-            it.id == target || it.title.equals(target, ignoreCase = true) ||
-                it.title.lowercase(Locale.ROOT).contains(target.lowercase(Locale.ROOT))
+        val exactMatch = state.playlists.firstOrNull {
+            it.id == target || it.title.equals(target, ignoreCase = true)
         }
+        val partialMatches = if (exactMatch == null && target.isNotBlank()) {
+            state.playlists.filter { it.title.lowercase(Locale.ROOT).contains(target.lowercase(Locale.ROOT)) }
+        } else emptyList()
+        if (exactMatch == null && partialMatches.size > 1) {
+            val options = partialMatches.take(5).map { it.title }
+            val ambig = listOf(
+                VibeAiProgressStage(
+                    title = "Aclaración requerida",
+                    status = VibeAiProgressStage.STATUS_FAILED,
+                    detail = "Varias playlists coinciden con '$target'",
+                    category = "playlist"
+                )
+            )
+            emitStages(ambig, onStageUpdate)
+            return VibeAiToolExecutionResult(
+                payload = buildJsonObject {
+                    put("ok", false)
+                    put("ambiguous", true)
+                    put("retryable", false)
+                    put("error", "Hay varias playlists parecidas a '$target'. Pide al usuario confirmar cuál.")
+                    put("candidates", buildJsonArray { options.forEach { add(JsonPrimitive(it)) } })
+                },
+                progressStages = ambig
+            )
+        }
+        val pl = exactMatch ?: partialMatches.firstOrNull()
         if (pl == null) {
-            val fail = listOf(VibeAiProgressStage(title = "Playlist no encontrada", status = VibeAiProgressStage.STATUS_FAILED, detail = target))
+            val fail = listOf(VibeAiProgressStage(title = "Playlist no encontrada", status = VibeAiProgressStage.STATUS_FAILED, detail = target, category = "playlist"))
             emitStages(fail, onStageUpdate)
             return VibeAiToolExecutionResult(
-                payload = buildJsonObject { put("ok", false); put("error", "No se encontró la playlist '$target'.") },
+                payload = buildJsonObject { put("ok", false); put("retryable", false); put("error", "No se encontró la playlist '$target'.") },
                 progressStages = fail
             )
         }
 
-        val stage = VibeAiProgressStage(title = "Editando '${pl.title}'", status = VibeAiProgressStage.STATUS_IN_PROGRESS, detail = action)
+        val stage = VibeAiProgressStage(title = "Editando '${pl.title}'", status = VibeAiProgressStage.STATUS_IN_PROGRESS, detail = action, category = "playlist")
         emitStages(listOf(stage), onStageUpdate)
 
         return withContext(mainDispatcher) {

@@ -19,6 +19,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -44,12 +45,21 @@ class VibeAiVoiceController(
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
+    @Volatile
     private var ttsReady: Boolean = false
+    @Volatile
+    private var ttsInitFailed: Boolean = false
+    @Volatile
     private var pendingSpeakText: String? = null
+    @Volatile
     private var pendingSpeakLang: String = "es-ES"
+    @Volatile
     private var pendingOnDone: (() -> Unit)? = null
+    private val waveLock = Any()
     private var waveJob: Job? = null
+    @Volatile
     private var currentRms: Float = 0f
+    private val listeningSessionId = AtomicInteger(0)
 
     init {
         initTts()
@@ -59,6 +69,7 @@ class VibeAiVoiceController(
         runCatching {
             tts = TextToSpeech(context.applicationContext) { status ->
                 ttsReady = (status == TextToSpeech.SUCCESS)
+                ttsInitFailed = !ttsReady
                 if (ttsReady) {
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
@@ -79,13 +90,18 @@ class VibeAiVoiceController(
                             }
                         }
 
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
+                        override fun onError(utteranceId: String?, errorCode: Int) {
                             stopWaveLoop()
                             _waveformBars.value = calmBars()
                             pendingOnDone = null
                             _voiceState.value = VibeAiVoiceState.ERROR
-                            _errorMessage.value = "Error al reproducir voz"
+                            _errorMessage.value = "Error al reproducir respuesta por voz"
+                            VibeAiErrorLog.record("voice_tts", "TTS utterance failed (code=$errorCode)")
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            onError(utteranceId, TextToSpeech.ERROR)
                         }
                     })
                     val pending = pendingSpeakText
@@ -94,8 +110,15 @@ class VibeAiVoiceController(
                         pendingSpeakText = null
                         speak(pending, pendingSpeakLang, cb)
                     }
+                } else {
+                    pendingSpeakText = null
+                    pendingOnDone = null
+                    VibeAiErrorLog.record("voice_tts", "TTS initialization failed (status=$status)")
                 }
             }
+        }.onFailure { err ->
+            ttsInitFailed = true
+            VibeAiErrorLog.record("voice_tts", "TTS creation error: ${err.message}")
         }
     }
 
@@ -115,32 +138,37 @@ class VibeAiVoiceController(
                 return@launch
             }
 
+            val activeSession = listeningSessionId.incrementAndGet()
             runCatching {
                 speechRecognizer?.destroy()
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
+                            if (listeningSessionId.get() != activeSession) return
                             _voiceState.value = VibeAiVoiceState.LISTENING
                             startListeningWaveLoop()
                         }
 
                         override fun onBeginningOfSpeech() {
+                            if (listeningSessionId.get() != activeSession) return
                             _voiceState.value = VibeAiVoiceState.LISTENING
                         }
 
                         override fun onRmsChanged(rmsdB: Float) {
-                            // rmsdB typically ranges roughly from -2f to +10f+
+                            if (listeningSessionId.get() != activeSession) return
                             currentRms = ((rmsdB + 2f) / 12f).coerceIn(0.08f, 1.0f)
                         }
 
                         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                         override fun onEndOfSpeech() {
+                            if (listeningSessionId.get() != activeSession) return
                             stopWaveLoop()
                             _waveformBars.value = calmBars()
                         }
 
                         override fun onError(error: Int) {
+                            if (listeningSessionId.get() != activeSession) return
                             stopWaveLoop()
                             _waveformBars.value = calmBars()
                             when (error) {
@@ -158,6 +186,22 @@ class VibeAiVoiceController(
                                     _voiceState.value = VibeAiVoiceState.ERROR
                                     _errorMessage.value = "Permiso de micrófono requerido"
                                 }
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                                    _voiceState.value = VibeAiVoiceState.PAUSED
+                                    _errorMessage.value = "El micrófono está ocupado. Espera un segundo y reintenta."
+                                }
+                                SpeechRecognizer.ERROR_AUDIO -> {
+                                    _voiceState.value = VibeAiVoiceState.ERROR
+                                    _errorMessage.value = "Error de captura de audio. Revisa el micrófono."
+                                }
+                                SpeechRecognizer.ERROR_SERVER -> {
+                                    _voiceState.value = VibeAiVoiceState.ERROR
+                                    _errorMessage.value = "El servicio de reconocimiento de voz falló. Reintenta."
+                                }
+                                SpeechRecognizer.ERROR_CLIENT -> {
+                                    _voiceState.value = VibeAiVoiceState.PAUSED
+                                    _errorMessage.value = "Sesión de voz interrumpida. Toca para reintentar."
+                                }
                                 else -> {
                                     _voiceState.value = VibeAiVoiceState.PAUSED
                                 }
@@ -165,6 +209,7 @@ class VibeAiVoiceController(
                         }
 
                         override fun onResults(results: Bundle?) {
+                            if (listeningSessionId.get() != activeSession) return
                             stopWaveLoop()
                             _waveformBars.value = calmBars()
                             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -180,6 +225,7 @@ class VibeAiVoiceController(
                         }
 
                         override fun onPartialResults(partialResults: Bundle?) {
+                            if (listeningSessionId.get() != activeSession) return
                             val partial = partialResults
                                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                                 ?.firstOrNull()
@@ -254,6 +300,12 @@ class VibeAiVoiceController(
         }
         stopListeningOnly()
         pendingOnDone = onDone
+        if (ttsInitFailed) {
+            _voiceState.value = VibeAiVoiceState.PAUSED
+            _errorMessage.value = "Síntesis de voz no disponible en este dispositivo"
+            onDone?.invoke()
+            return
+        }
         if (!ttsReady || tts == null) {
             pendingSpeakText = cleanText
             pendingSpeakLang = languageTag
@@ -273,6 +325,7 @@ class VibeAiVoiceController(
     }
 
     private fun stopListeningOnly() {
+        listeningSessionId.incrementAndGet()
         runCatching {
             speechRecognizer?.cancel()
             speechRecognizer?.destroy()
@@ -286,13 +339,13 @@ class VibeAiVoiceController(
         runCatching { tts?.stop() }
     }
 
-    private fun stopWaveLoop() {
+    private fun stopWaveLoop() = synchronized(waveLock) {
         waveJob?.cancel()
         waveJob = null
     }
 
-    private fun startListeningWaveLoop() {
-        stopWaveLoop()
+    private fun startListeningWaveLoop() = synchronized(waveLock) {
+        waveJob?.cancel()
         waveJob = scope.launch(Dispatchers.Default) {
             var phase = 0f
             while (isActive) {
@@ -310,8 +363,8 @@ class VibeAiVoiceController(
         }
     }
 
-    private fun startProcessingWaveLoop() {
-        stopWaveLoop()
+    private fun startProcessingWaveLoop() = synchronized(waveLock) {
+        waveJob?.cancel()
         waveJob = scope.launch(Dispatchers.Default) {
             var phase = 0f
             while (isActive) {
@@ -325,8 +378,8 @@ class VibeAiVoiceController(
         }
     }
 
-    private fun startSpeakingWaveLoop() {
-        stopWaveLoop()
+    private fun startSpeakingWaveLoop() = synchronized(waveLock) {
+        waveJob?.cancel()
         waveJob = scope.launch(Dispatchers.Default) {
             var phase = 0f
             while (isActive) {

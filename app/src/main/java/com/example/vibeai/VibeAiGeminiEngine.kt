@@ -30,7 +30,8 @@ data class VibeAiTurnOutcome(
     val modelUsed: String,
     val musicCards: List<VibeAiMusicCard>,
     val actions: List<VibeAiActionChip>,
-    val progressStages: List<VibeAiProgressStage> = emptyList()
+    val progressStages: List<VibeAiProgressStage> = emptyList(),
+    val latencyMs: Long = 0L
 )
 
 private class SideEffectAlreadyExecutedException(
@@ -41,10 +42,15 @@ private class SideEffectAlreadyExecutedException(
 /**
  * Hardened Google Gemini engine for VIBE AI powered by Firebase AI Logic (`Firebase.ai`) + App Check.
  * Separates model HTTP timeouts from tool execution time, deduplicates tool calls per round,
- * prevents duplicate side effects during model failover, and streams real staged progress updates.
+ * prevents duplicate side effects during model failover, performs at most one forced App Check
+ * token refresh on invalid/expired token errors, and preserves long-conversation continuity.
  */
 class VibeAiGeminiEngine(
-    private val toolsExecutor: VibeAiToolsExecutor
+    private val toolsExecutor: VibeAiToolsExecutor,
+    private val connectivityChecker: () -> Boolean = { true },
+    private val appCheckTokenRefresher: suspend () -> VibeAiTokenCheckResult = {
+        VibeAiAppCheckManager.acquireValidAppCheckToken(forceRefresh = true, timeoutMs = 10_000L)
+    }
 ) {
     companion object {
         private const val TAG = "VibeAiGeminiEngine"
@@ -54,6 +60,7 @@ class VibeAiGeminiEngine(
         internal const val MAX_HISTORY_TURNS = 18
         internal const val MAX_HISTORY_CHARS = 12_000
         internal const val MAX_MERGED_STAGES = 12
+        internal const val MAX_CONTINUITY_CHARS = 900
 
         private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
         private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -302,6 +309,48 @@ class VibeAiGeminiEngine(
         }
 
         /**
+         * Summarizes factual highlights (actions, playlists, cards) from earlier turns that were
+         * trimmed out of the active history window so long conversations stay coherent without
+         * mixing data from any other conversation.
+         */
+        internal fun buildConversationContinuityDigest(
+            priorMessages: List<VibeAiMessage>,
+            includedTurnsCount: Int
+        ): String {
+            val valid = priorMessages.filter { !it.isError && !it.isCancelled && it.text.isNotBlank() }
+            if (valid.size <= includedTurnsCount || includedTurnsCount < 0) return ""
+            val trimmedPrefix = valid.dropLast(includedTurnsCount)
+            if (trimmedPrefix.isEmpty()) return ""
+
+            val firstUserTopics = trimmedPrefix
+                .filter { it.role == "user" }
+                .take(3)
+                .map { it.text.trim().replace(Regex("\\s+"), " ").take(80) }
+            val confirmedActions = trimmedPrefix
+                .flatMap { it.actions }
+                .map { it.label.take(60) }
+                .distinct()
+                .take(6)
+            val mentionedTracks = trimmedPrefix
+                .flatMap { it.musicCards }
+                .map { "${it.title.take(36)} — ${it.artist.take(24)}" }
+                .distinct()
+                .take(6)
+
+            val parts = mutableListOf<String>()
+            if (firstUserTopics.isNotEmpty()) {
+                parts.add("Temas iniciales tratados: ${firstUserTopics.joinToString(" | ")}")
+            }
+            if (confirmedActions.isNotEmpty()) {
+                parts.add("Acciones ya confirmadas en esta conversación: ${confirmedActions.joinToString(" | ")}")
+            }
+            if (mentionedTracks.isNotEmpty()) {
+                parts.add("Canciones previas relevantes: ${mentionedTracks.joinToString(" | ")}")
+            }
+            return parts.joinToString("\n").take(MAX_CONTINUITY_CHARS)
+        }
+
+        /**
          * Merges progress stages across multiple tool calls in a single turn without discarding
          * earlier completed stages.
          */
@@ -341,7 +390,11 @@ class VibeAiGeminiEngine(
 
     private val functionDeclarations: List<FunctionDeclaration> = buildFunctionDeclarations()
 
-    private fun buildSystemPrompt(state: EssntUiState, memory: VibeAiMemoryProfile): Content {
+    private fun buildSystemPrompt(
+        state: EssntUiState,
+        memory: VibeAiMemoryProfile,
+        continuityDigest: String = ""
+    ): Content {
         val currentDesc = when {
             state.activeYouTubeTrack != null && (state.isPureYouTubeSession || state.currentTrack == null) -> {
                 val yt = state.activeYouTubeTrack
@@ -363,34 +416,49 @@ class VibeAiGeminiEngine(
         } else {
             "Memoria musical desactivada por privacidad."
         }
+        val continuityBlock = if (continuityDigest.isNotBlank()) {
+            "\n            Resumen factual de turnos anteriores de ESTA misma conversación (para continuidad):\n            $continuityDigest"
+        } else {
+            ""
+        }
 
         val instructions = """
             Eres VIBE AI, el asistente inteligente oficial integrado en el reproductor musical VIBEATS.
             Responde en el mismo idioma que el usuario (español por defecto), con tono cercano, preciso, claro y sin repeticiones innecesarias.
-            
-            Inteligencia conversacional y contexto:
-            - Comprende referencias a turnos anteriores (por ejemplo "la segunda", "esa canción", "la playlist de recién") usando los bloques `[Tarjetas reales mostradas: ...]` y `[Acciones confirmadas: ...]` cuando estén presentes en el historial de esta misma conversación.
+
+            Inteligencia conversacional y profundidad adaptativa:
+            - Comprende instrucciones complejas o de varios pasos dividiéndolas en acciones claras y ordenadas.
+            - Adapta la extensión de la respuesta: breve y directa para consultas rápidas, detallada y estructurada para análisis, comparaciones, composición o guías.
+            - Reconoce referencias a turnos anteriores ("la segunda", "esa canción", "la playlist anterior") usando `[Tarjetas reales mostradas: ...]`, `[Acciones confirmadas: ...]` y el resumen de continuidad de ESTA conversación.
+            - Si detectas que cometiste una imprecisión previa o el usuario te corrige, reconócelo con claridad y corrige inmediatamente.
             - Mantén cada conversación estrictamente aislada: no inventes recuerdos ni datos de otras conversaciones.
             - Diferencia consultas informativas (responde directo) de solicitudes de acción (ejecuta herramientas reales).
-            - Si una solicitud es ambigua o potencialmente destructiva (ej. borrar o editar una playlist cuando hay varias coincidencias), pide una breve aclaración antes de ejecutar.
-            - No expongas razonamientos internos privados ni identificadores técnicos crudos si no son necesarios para el usuario.
-            
+            - Si una solicitud es ambigua o destructiva (por ejemplo, varias playlists coinciden al editar o borrar), pide una breve aclaración antes de ejecutar.
+            - No expongas razonamientos internos privados, credenciales, tokens ni detalles técnicos sensibles.
+
+            Inteligencia musical avanzada para VIBEATS:
+            - Ofrece recomendaciones inteligentes explicando brevemente POR QUÉ cada canción o artista encaja con el estado de ánimo, género, subgénero, textura sonora o artista pedido.
+            - Distingue géneros y subgéneros musicales con precisión y sugiere descubrimientos frescos relacionados sin repetir siempre los mismos temas.
+            - Cuando el usuario pida analizar canciones, organizar su biblioteca o mejorar playlists, apóyate primero en `get_user_library`, `get_listening_statistics` o `get_track_info` para basarte en datos reales.
+            - Para composición creativa (letras, estructuras, conceptos, acordes o ideas de producción), aporta propuestas originales bien estructuradas (verso, pre-coro, coro, puente, mood/BPM sugerido).
+            - NUNCA inventes metadatos, estadísticas, reproducciones ni confirmes acciones musicales si la herramienta no devolvió `ok: true`.
+
             Orquestación ordenada de herramientas:
-            - NUNCA inventes canciones ni finjas haber reproducido, editado, agregado o creado playlists.
-            - En tareas de varios pasos, coordina herramientas en orden lógico (ej. revisar biblioteca/preferencias si aplica -> buscar canciones reales -> validar resultados -> ejecutar acción -> confirmar resultado).
+            - Verifica primero si la tarea necesita herramientas y selecciona la más específica.
+            - En tareas de varios pasos, coordínalas en secuencia lógica (ej. revisar biblioteca/preferencias -> buscar canciones reales -> validar resultados -> ejecutar acción -> confirmar resultado).
             - Para `create_smart_playlist`, SIEMPRE proporciona una lista concreta `track_queries` con títulos y artistas reales en formato "Canción - Artista".
             - Para acciones sobre elementos recientes, usa los `youtubeVideoId` o `localTrackId` reales mostrados en `[Tarjetas reales mostradas]` o devueltos por herramientas previas.
-            - Si una herramienta devuelve `ok: false`, explica claramente qué falló y cómo resolverlo, sin afirmar éxito.
-            
+            - Si una herramienta devuelve `ok: false` o `ambiguous: true`, explica honestamente qué pasó y ofrece el siguiente paso concreto.
+
             Presentación visual (Markdown directamente sobre el fondo, sin burbujas):
             - Elige el formato más natural según el contenido: texto breve para respuestas simples, tablas Markdown para comparaciones, bloques de código para código y listas limpias para pasos o resúmenes.
             - No repitas innecesariamente los metadatos que ya muestran las tarjetas interactivas de música.
-            
+
             Estado actual en vivo de VIBEATS (solo esta sesión):
             - Usuario: ${state.displayUserName}
             - Pista activa: $currentDesc (${if (state.playing) "reproduciendo" else "en pausa"})
             - Playlists en biblioteca: ${state.playlists.size}, Favoritas YouTube: ${state.ytLiked.size}, Favoritas locales: ${state.liked.size}
-            - Memoria musical autorizada: $memSummary
+            - Memoria musical autorizada: $memSummary$continuityBlock
         """.trimIndent()
 
         return content { text(instructions) }
@@ -599,6 +667,17 @@ class VibeAiGeminiEngine(
         onPartialText: (String) -> Unit,
         onProgressStages: (List<VibeAiProgressStage>) -> Unit = {}
     ): VibeAiTurnOutcome {
+        val startMs = System.currentTimeMillis()
+        if (!connectivityChecker()) {
+            val userMsg = VibeAiDiagnostics.buildUserFriendlyError(VibeAiErrorCategory.CONNECTIVITY)
+            VibeAiDiagnostics.recordTurnFailure(VibeAiErrorCategory.CONNECTIVITY, "Sin red activa")
+            throw VibeAiDiagnosticException(
+                category = VibeAiErrorCategory.CONNECTIVITY,
+                userMessage = userMsg,
+                sanitizedDetail = "Sin conexión a internet"
+            )
+        }
+
         val primaryOption = VibeAiModelCatalog.find(preferredModelId)
         val fallbackId = if (primaryOption.id == VibeAiModelCatalog.DEFAULT_MODEL_ID) {
             "gemini-4-hydrogen"
@@ -606,12 +685,13 @@ class VibeAiGeminiEngine(
             VibeAiModelCatalog.DEFAULT_MODEL_ID
         }
         val fallbackOption = VibeAiModelCatalog.find(fallbackId)
-        val systemInstruction = buildSystemPrompt(appState, memory)
+        val sanitizedPairs = sanitizeChatHistoryPairs(priorMessages)
+        val continuityDigest = buildConversationContinuityDigest(priorMessages, sanitizedPairs.size)
+        val systemInstruction = buildSystemPrompt(appState, memory, continuityDigest)
 
-        val historyContent: List<Content> = sanitizeChatHistoryPairs(priorMessages)
-            .map { (role, text) ->
-                content(role) { text(text) }
-            }
+        val historyContent: List<Content> = sanitizedPairs.map { (role, text) ->
+            content(role) { text(text) }
+        }
 
         val userContent = content("user") {
             attachments.forEach { att ->
@@ -638,47 +718,164 @@ class VibeAiGeminiEngine(
             }
         }
 
-        try {
+        var appCheckRefreshedOnce = false
+
+        suspend fun attemptOnModel(option: VibeAiModelOption, timeoutMs: Long): VibeAiTurnOutcome {
             return runTurnOnModel(
-                modelOption = primaryOption,
-                modelCallTimeoutMs = PRIMARY_MODEL_CALL_TIMEOUT_MS,
+                modelOption = option,
+                modelCallTimeoutMs = timeoutMs,
                 historyContent = historyContent,
                 userContent = userContent,
                 systemInstruction = systemInstruction,
                 onPartialText = onPartialText,
                 onProgressStages = onProgressStages
+            ).copy(latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L))
+        }
+
+        suspend fun trySingleAppCheckRecovery(cause: Exception, category: VibeAiErrorCategory): VibeAiTurnOutcome? {
+            if (appCheckRefreshedOnce || !VibeAiDiagnostics.isAppCheckRecoverableByRefresh(category)) {
+                return null
+            }
+            appCheckRefreshedOnce = true
+            onProgressStages(
+                listOf(
+                    VibeAiProgressStage(
+                        id = "app_check_refresh",
+                        title = "Renovando validación de seguridad",
+                        status = VibeAiProgressStage.STATUS_IN_PROGRESS,
+                        detail = "Solicitando un token fresco de App Check",
+                        category = "auth"
+                    )
+                )
             )
+            when (val refreshRes = appCheckTokenRefresher()) {
+                is VibeAiTokenCheckResult.Valid -> {
+                    onProgressStages(
+                        listOf(
+                            VibeAiProgressStage(
+                                id = "app_check_refresh",
+                                title = "Validación de seguridad renovada",
+                                status = VibeAiProgressStage.STATUS_COMPLETED,
+                                detail = "Reintentando conexión con Gemini",
+                                category = "auth"
+                            )
+                        )
+                    )
+                    return try {
+                        val recovered = attemptOnModel(primaryOption, PRIMARY_MODEL_CALL_TIMEOUT_MS)
+                        VibeAiDiagnostics.recordTurnSuccess(recovered.latencyMs, recovered.modelUsed)
+                        recovered
+                    } catch (retryErr: SideEffectAlreadyExecutedException) {
+                        retryErr.partialOutcome
+                    } catch (retryErr: CancellationException) {
+                        throw retryErr
+                    } catch (retryErr: Exception) {
+                        val retryCat = VibeAiDiagnostics.classifyThrowable(retryErr)
+                        val safe = VibeAiDiagnostics.sanitizeSensitiveText(retryErr.message ?: retryErr::class.java.simpleName)
+                        VibeAiDiagnostics.recordTurnFailure(retryCat, safe)
+                        VibeAiErrorLog.record("gemini_appcheck_retry", "${retryCat.name}: $safe")
+                        throw VibeAiDiagnosticException(
+                            category = retryCat,
+                            userMessage = VibeAiDiagnostics.buildUserFriendlyError(retryCat, safe),
+                            sanitizedDetail = safe,
+                            cause = retryErr
+                        )
+                    }
+                }
+                is VibeAiTokenCheckResult.Failure -> {
+                    onProgressStages(
+                        listOf(
+                            VibeAiProgressStage(
+                                id = "app_check_refresh",
+                                title = "Validación de seguridad fallida",
+                                status = VibeAiProgressStage.STATUS_FAILED,
+                                detail = refreshRes.sanitizedDetail,
+                                category = "auth"
+                            )
+                        )
+                    )
+                    VibeAiDiagnostics.recordTurnFailure(refreshRes.category, refreshRes.sanitizedDetail)
+                    throw VibeAiDiagnosticException(
+                        category = refreshRes.category,
+                        userMessage = VibeAiDiagnostics.buildUserFriendlyError(refreshRes.category, refreshRes.sanitizedDetail),
+                        sanitizedDetail = refreshRes.sanitizedDetail,
+                        cause = cause
+                    )
+                }
+            }
+        }
+
+        try {
+            val outcome = attemptOnModel(primaryOption, PRIMARY_MODEL_CALL_TIMEOUT_MS)
+            VibeAiDiagnostics.recordTurnSuccess(outcome.latencyMs, outcome.modelUsed)
+            return outcome
         } catch (e: SideEffectAlreadyExecutedException) {
             Log.w(TAG, "Follow-up failed after side effect executed; returning verified partial outcome", e)
-            return e.partialOutcome
+            return e.partialOutcome.copy(latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L))
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            if (primaryOption.id == fallbackOption.id) throw e
+            if (primaryOption.id == fallbackOption.id) {
+                VibeAiDiagnostics.recordTurnFailure(VibeAiErrorCategory.TIMEOUT, "Timeout en ${primaryOption.id}")
+                throw e
+            }
             VibeAiErrorLog.record("gemini_timeout", "Primary ${primaryOption.id} timed out; failing over to ${fallbackOption.id}")
             Log.w(TAG, "Primary model ${primaryOption.id} timed out; failing over to ${fallbackOption.id}", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            VibeAiErrorLog.record("gemini_primary", "${primaryOption.id}: ${e.message ?: e::class.java.simpleName}")
-            Log.e(TAG, "Gemini request failed on ${primaryOption.id}", e)
+            val category = VibeAiDiagnostics.classifyThrowable(e)
+            val safe = VibeAiDiagnostics.sanitizeSensitiveText(e.message ?: e::class.java.simpleName)
+            VibeAiErrorLog.record("gemini_primary", "${primaryOption.id} (${category.name}): $safe")
+            Log.e(TAG, "Gemini request failed on ${primaryOption.id} ($category)", e)
+
+            // App Check invalid/expired token recovery: strictly ONE refresh attempt, never model failover on 403!
+            if (VibeAiDiagnostics.isAppCheckCategory(category)) {
+                trySingleAppCheckRecovery(e, category)?.let { recovered ->
+                    VibeAiDiagnostics.recordTurnSuccess(recovered.latencyMs, recovered.modelUsed)
+                    return recovered
+                }
+                VibeAiDiagnostics.recordTurnFailure(category, safe)
+                throw VibeAiDiagnosticException(
+                    category = category,
+                    userMessage = VibeAiDiagnostics.buildUserFriendlyError(category, safe),
+                    sanitizedDetail = safe,
+                    cause = e
+                )
+            }
+
             if (!isTransientAiFailure(e) || primaryOption.id == fallbackOption.id) {
-                throw e
+                VibeAiDiagnostics.recordTurnFailure(category, safe)
+                throw VibeAiDiagnosticException(
+                    category = category,
+                    userMessage = VibeAiDiagnostics.buildUserFriendlyError(category, safe),
+                    sanitizedDetail = safe,
+                    cause = e
+                )
             }
             Log.w(TAG, "Transient failure on ${primaryOption.id}; failing over to ${fallbackOption.id}", e)
         }
 
         return try {
-            runTurnOnModel(
-                modelOption = fallbackOption,
-                modelCallTimeoutMs = FALLBACK_MODEL_CALL_TIMEOUT_MS,
-                historyContent = historyContent,
-                userContent = userContent,
-                systemInstruction = systemInstruction,
-                onPartialText = onPartialText,
-                onProgressStages = onProgressStages
-            )
+            val outcome = attemptOnModel(fallbackOption, FALLBACK_MODEL_CALL_TIMEOUT_MS)
+            VibeAiDiagnostics.recordTurnSuccess(outcome.latencyMs, outcome.modelUsed)
+            outcome
         } catch (e: SideEffectAlreadyExecutedException) {
-            e.partialOutcome
+            e.partialOutcome.copy(latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L))
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) {
+                VibeAiDiagnostics.recordTurnFailure(VibeAiErrorCategory.TIMEOUT, "Timeout en respaldo ${fallbackOption.id}")
+            }
+            throw e
+        } catch (e: Exception) {
+            val cat = VibeAiDiagnostics.classifyThrowable(e)
+            val safe = VibeAiDiagnostics.sanitizeSensitiveText(e.message ?: e::class.java.simpleName)
+            VibeAiDiagnostics.recordTurnFailure(cat, safe)
+            throw VibeAiDiagnosticException(
+                category = cat,
+                userMessage = VibeAiDiagnostics.buildUserFriendlyError(cat, safe),
+                sanitizedDetail = safe,
+                cause = e
+            )
         }
     }
 }

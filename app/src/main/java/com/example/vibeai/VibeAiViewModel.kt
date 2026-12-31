@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 data class VibeAiUiState(
     val selectedTab: VibeAiTab = VibeAiTab.HOME,
@@ -64,10 +65,19 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
 
     val voiceController = VibeAiVoiceController(appContext, viewModelScope)
 
+    private val _diagnosticReport = MutableStateFlow<VibeAiDiagnosticReport?>(null)
+    val diagnosticReport: StateFlow<VibeAiDiagnosticReport?> = _diagnosticReport.asStateFlow()
+
+    private val _isRunningDiagnostics = MutableStateFlow(false)
+    val isRunningDiagnostics: StateFlow<Boolean> = _isRunningDiagnostics.asStateFlow()
+
     private var storeRef: EssntStore? = null
     private var toolsExecutor: VibeAiToolsExecutor? = null
     private var geminiEngine: VibeAiGeminiEngine? = null
     private var activeSendJob: Job? = null
+    private val activeRequestSeq = AtomicLong(0L)
+    @Volatile private var activeRequestSeqSnapshot: Long = 0L
+    @Volatile private var activeRequestConvId: String? = null
     private var lastSendSignature: String = ""
     private var lastSendTimestampMs: Long = 0L
 
@@ -85,13 +95,49 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
                 persistCurrentState()
             },
             onProgressUpdate = { stages ->
+                val expectedConv = activeRequestConvId
                 _uiState.update { s ->
-                    if (s.isSending) s.copy(activeProgressStages = stages) else s
+                    if (s.isSending && expectedConv != null && s.activeConversationId == expectedConv) {
+                        s.copy(activeProgressStages = stages)
+                    } else s
                 }
             }
         )
         toolsExecutor = exec
-        geminiEngine = VibeAiGeminiEngine(exec)
+        geminiEngine = VibeAiGeminiEngine(
+            toolsExecutor = exec,
+            connectivityChecker = { VibeAiAppCheckManager.hasInternetConnection(appContext) }
+        )
+    }
+
+    fun runDiagnostics(forceTokenRefresh: Boolean = true) {
+        if (_isRunningDiagnostics.value) return
+        _isRunningDiagnostics.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val report = VibeAiDiagnostics.runLiveDiagnostics(appContext, forceTokenRefresh)
+                _diagnosticReport.value = report
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val safe = VibeAiDiagnostics.sanitizeSensitiveText(e.message ?: e::class.java.simpleName)
+                VibeAiErrorLog.record("diagnostics", safe)
+                _diagnosticReport.value = VibeAiDiagnosticReport(
+                    checks = listOf(
+                        VibeAiDiagnosticCheck(
+                            id = "diagnostics_error",
+                            label = "Diagnóstico",
+                            level = VibeAiCheckLevel.ERROR,
+                            detail = safe.ifBlank { "No se pudo completar el diagnóstico" }
+                        )
+                    ),
+                    overallLevel = VibeAiCheckLevel.ERROR,
+                    summary = "No se pudo completar el diagnóstico de VIBE AI."
+                )
+            } finally {
+                _isRunningDiagnostics.value = false
+            }
+        }
     }
 
     fun updateDraftText(text: String) {
@@ -158,6 +204,7 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
     fun startNewConversation(enterConversationScreen: Boolean = false) {
         activeSendJob?.cancel()
         activeSendJob = null
+        activeRequestConvId = null
         _uiState.update {
             it.copy(
                 activeConversationId = null,
@@ -181,7 +228,9 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
                 selectedModelId = conv.modelId,
                 screenMode = VibeAiScreenMode.CONVERSATION,
                 isDrawerOpen = false,
-                isAttachmentBubbleOpen = false
+                isAttachmentBubbleOpen = false,
+                activeProgressStages = if (activeRequestConvId == conv.id) it.activeProgressStages else emptyList(),
+                streamingReplyText = if (activeRequestConvId == conv.id) it.streamingReplyText else ""
             )
         }
     }
@@ -555,6 +604,9 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
         val engine = geminiEngine ?: return
 
         activeSendJob?.cancel()
+        val reqSeq = activeRequestSeq.incrementAndGet()
+        activeRequestSeqSnapshot = reqSeq
+        activeRequestConvId = convId
         _uiState.update {
             it.copy(
                 isSending = true,
@@ -574,13 +626,23 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
                     appState = appState,
                     memory = _uiState.value.memory,
                     onPartialText = { partial ->
-                        _uiState.update { it.copy(streamingReplyText = partial) }
+                        if (activeRequestSeqSnapshot == reqSeq) {
+                            _uiState.update { s ->
+                                if (s.activeConversationId == convId) s.copy(streamingReplyText = partial) else s
+                            }
+                        }
                     },
                     onProgressStages = { stages ->
-                        _uiState.update { it.copy(activeProgressStages = stages) }
+                        if (activeRequestSeqSnapshot == reqSeq) {
+                            _uiState.update { s ->
+                                if (s.activeConversationId == convId) s.copy(activeProgressStages = stages) else s
+                            }
+                        }
                     }
                 )
-                val finalStages = outcome.progressStages.ifEmpty { _uiState.value.activeProgressStages }
+                val finalStages = outcome.progressStages.ifEmpty {
+                    if (_uiState.value.activeConversationId == convId) _uiState.value.activeProgressStages else emptyList()
+                }
                 val assistantMsg = VibeAiMessage(
                     role = "assistant",
                     text = outcome.text,
@@ -600,21 +662,26 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val rawDetail = e.message ?: e::class.java.simpleName
-                VibeAiErrorLog.record("viewmodel_send", rawDetail)
-                val friendly = friendlyGeminiError(e)
-                val capturedStages = _uiState.value.activeProgressStages.map { st ->
-                    if (st.status == VibeAiProgressStage.STATUS_IN_PROGRESS) {
-                        st.copy(status = VibeAiProgressStage.STATUS_FAILED, detail = "Interrumpido")
-                    } else st
+                val (category, friendly, safeDetail) = classifyAndFormatError(e)
+                VibeAiErrorLog.record("viewmodel_send", "${category.name}: $safeDetail")
+                if (e !is VibeAiDiagnosticException) {
+                    VibeAiDiagnostics.recordTurnFailure(category, safeDetail)
                 }
+                val capturedStages = if (_uiState.value.activeConversationId == convId) {
+                    _uiState.value.activeProgressStages.map { st ->
+                        if (st.status == VibeAiProgressStage.STATUS_IN_PROGRESS) {
+                            st.copy(status = VibeAiProgressStage.STATUS_FAILED, detail = "Interrumpido")
+                        } else st
+                    }
+                } else emptyList()
                 val errorMsg = VibeAiMessage(
                     role = "assistant",
                     text = friendly,
                     progressStages = capturedStages,
                     isError = true,
                     retryPrompt = text.ifBlank { null },
-                    errorDetail = rawDetail.take(240),
+                    errorDetail = safeDetail.take(240),
+                    errorCategory = category.name,
                     modelUsed = _uiState.value.selectedModelId
                 )
                 appendAssistantMessage(convId, errorMsg)
@@ -622,6 +689,9 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
                     voiceController.setError(friendly)
                 }
             } finally {
+                if (activeRequestSeqSnapshot == reqSeq) {
+                    activeRequestConvId = null
+                }
                 _uiState.update { s ->
                     if (s.isSending && activeSendJob == null) {
                         s.copy(isSending = false, streamingReplyText = "", activeProgressStages = emptyList())
@@ -635,6 +705,9 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
         thisJob.invokeOnCompletion {
             if (activeSendJob === thisJob) {
                 activeSendJob = null
+                if (activeRequestSeqSnapshot == reqSeq) {
+                    activeRequestConvId = null
+                }
                 _uiState.update { s ->
                     if (s.isSending) {
                         s.copy(isSending = false, streamingReplyText = "", activeProgressStages = emptyList())
@@ -648,9 +721,20 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { s ->
             val updatedList = s.conversations.map { conv ->
                 if (conv.id == convId) {
+                    val last = conv.messages.lastOrNull()
+                    val shouldReplaceDuplicateError = msg.isError &&
+                        last != null &&
+                        last.isError &&
+                        last.errorCategory == msg.errorCategory &&
+                        last.retryPrompt == msg.retryPrompt
+                    val nextMessages = if (shouldReplaceDuplicateError) {
+                        conv.messages.dropLast(1) + msg
+                    } else {
+                        conv.messages + msg
+                    }
                     conv.copy(
                         updatedAtMs = System.currentTimeMillis(),
-                        messages = conv.messages + msg
+                        messages = nextMessages
                     )
                 } else conv
             }.sortedByDescending { it.updatedAtMs }
@@ -809,23 +893,15 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
-        private fun friendlyGeminiError(e: Exception): String {
-            val raw = e.message.orEmpty()
-            return when {
-                "403" in raw || "app check" in raw.lowercase() ->
-                    "No se pudo validar Firebase AI Logic / App Check para Gemini (${_root_detail(raw)}). Verifica conectividad e intenta de nuevo."
-                "404" in raw || "not found" in raw.lowercase() ->
-                    "El modelo seleccionado no está disponible temporalmente en tu proyecto Gemini (${_root_detail(raw)}). Puedes cambiar de modelo en el selector superior."
-                "429" in raw || "quota" in raw.lowercase() ->
-                    "Límite temporal de solicitudes a Gemini alcanzado. Espera unos segundos e inténtalo nuevamente."
-                "timeout" in raw.lowercase() ->
-                    "La respuesta tardó demasiado en llegar. Verifica tu conexión a internet e intenta otra vez."
-                else ->
-                    "No pude completar la solicitud con Gemini (${raw.ifBlank { e::class.java.simpleName }})."
+        private fun classifyAndFormatError(e: Exception): Triple<VibeAiErrorCategory, String, String> {
+            if (e is VibeAiDiagnosticException) {
+                return Triple(e.category, e.userMessage, e.sanitizedDetail)
             }
+            val category = VibeAiDiagnostics.classifyThrowable(e)
+            val safeDetail = VibeAiDiagnostics.sanitizeSensitiveText(e.message ?: e::class.java.simpleName)
+            val userMessage = VibeAiDiagnostics.buildUserFriendlyError(category, safeDetail)
+            return Triple(category, userMessage, safeDetail)
         }
-
-        private fun _root_detail(raw: String): String = raw.take(110)
 
         private fun extractYouTubeVideoId(url: String): String? {
             val regex = Regex("(?:youtube\\.com/watch\\?v=|youtu\\.be/|music\\.youtube\\.com/watch\\?v=)([A-Za-z0-9_-]{6,15})")

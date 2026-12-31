@@ -43,8 +43,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayCircleFilled
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +80,10 @@ import com.example.data.YouTubeApi
 import com.example.data.YouTubeTrack
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.vibeai.VibeAiAttachmentKind
+import com.example.vibeai.VibeAiCheckLevel
+import com.example.vibeai.VibeAiDiagnosticReport
+import com.example.vibeai.VibeAiDiagnostics
+import com.example.vibeai.VibeAiErrorCategory
 import com.example.vibeai.VibeAiErrorLog
 import com.example.vibeai.VibeAiModelCatalog
 import com.example.vibeai.VibeAiNavigationBridge
@@ -108,6 +115,9 @@ fun VibeAiHostScreen(
     val waveformBars by vibeVm.voiceController.waveformBars.collectAsStateWithLifecycle()
     val liveTranscript by vibeVm.voiceController.liveTranscript.collectAsStateWithLifecycle()
     val voiceError by vibeVm.voiceController.errorMessage.collectAsStateWithLifecycle()
+    val diagnosticSnapshot by VibeAiDiagnostics.snapshot.collectAsStateWithLifecycle()
+    val diagnosticReport by vibeVm.diagnosticReport.collectAsStateWithLifecycle()
+    val isRunningDiagnostics by vibeVm.isRunningDiagnostics.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -566,16 +576,54 @@ fun VibeAiHostScreen(
     }
 
     if (showConnectorsDialog) {
+        val geminiLevel = when {
+            !diagnosticSnapshot.appCheckReady -> VibeAiCheckLevel.ERROR
+            diagnosticSnapshot.isDebugBuild && !diagnosticSnapshot.debugTokenFromIntent -> VibeAiCheckLevel.WARN
+            diagnosticSnapshot.lastCategory != VibeAiErrorCategory.NONE -> VibeAiCheckLevel.WARN
+            diagnosticSnapshot.lastLatencyMs != null -> VibeAiCheckLevel.OK
+            else -> VibeAiCheckLevel.PENDING
+        }
+        val geminiDetail = buildString {
+            append(diagnosticSnapshot.appCheckProvider)
+            if (diagnosticSnapshot.lastStatusSummary.isNotBlank()) {
+                append(" · ")
+                append(diagnosticSnapshot.lastStatusSummary)
+            }
+        }
         AlertDialog(
             onDismissRequest = { showConnectorsDialog = false },
             title = { Text("Conectores VIBE AI") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ConnectorStatusRow("Google Gemini (${uiState.selectedModelId})", "Firebase AI Logic + App Check activo")
-                    ConnectorStatusRow("Motor de Audio VIBEATS", "Reproducción, cola y control en tiempo real")
-                    ConnectorStatusRow("YouTube Music", "Búsqueda y cards reproducibles")
-                    ConnectorStatusRow("Biblioteca Local (${appState.playlists.size} playlists)", "Favoritos, estadísticas y playlists inteligentes")
-                    ConnectorStatusRow("Voz Nativa Android", "SpeechRecognizer RMS + TextToSpeech")
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.heightIn(max = 380.dp)
+                ) {
+                    item {
+                        ConnectorStatusRow(
+                            title = "Google Gemini (${uiState.selectedModelId})",
+                            detail = geminiDetail,
+                            level = geminiLevel
+                        )
+                    }
+                    item {
+                        ConnectorStatusRow("Motor de Audio VIBEATS", "Reproducción, cola y control en tiempo real", VibeAiCheckLevel.OK)
+                    }
+                    item {
+                        ConnectorStatusRow("YouTube Music", "Búsqueda y cards reproducibles", VibeAiCheckLevel.OK)
+                    }
+                    item {
+                        ConnectorStatusRow("Biblioteca Local (${appState.playlists.size} playlists)", "Favoritos, estadísticas y playlists inteligentes", VibeAiCheckLevel.OK)
+                    }
+                    item {
+                        ConnectorStatusRow("Voz Nativa Android", "SpeechRecognizer RMS + TextToSpeech", VibeAiCheckLevel.OK)
+                    }
+                    item {
+                        DiagnosticsReportSection(
+                            report = diagnosticReport,
+                            isRunning = isRunningDiagnostics,
+                            onRunDiagnostics = { vibeVm.runDiagnostics(forceTokenRefresh = true) }
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -603,27 +651,64 @@ fun VibeAiHostScreen(
     }
 
     if (showAboutDialog) {
-        val recentErrors = remember(showAboutDialog) { VibeAiErrorLog.snapshot() }
+        val recentErrors = remember(showAboutDialog, diagnosticReport) { VibeAiErrorLog.snapshot() }
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
             title = { Text("Acerca de VIBEATS y VIBE AI") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("VIBEATS v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold)
-                    Text("Asistente VIBE AI impulsado por Google Gemini (${uiState.selectedModelId}) vía Firebase AI Logic y protegido con App Check sin exponer claves API en el cliente.")
-                    if (recentErrors.isNotEmpty()) {
-                        Spacer(modifier = Modifier.heightIn(min = 4.dp))
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.heightIn(max = 380.dp)
+                ) {
+                    item {
+                        Text("VIBEATS v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold)
+                    }
+                    item {
                         Text(
-                            text = "Diagnóstico de sesión (${recentErrors.size} eventos):",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            "Asistente VIBE AI impulsado por Google Gemini (${uiState.selectedModelId}) vía Firebase AI Logic y protegido con App Check (${diagnosticSnapshot.appCheckProvider}) sin exponer claves API en el cliente.",
+                            style = MaterialTheme.typography.bodySmall
                         )
+                    }
+                    item {
                         Text(
-                            text = recentErrors.take(3).joinToString("\n") { "[${it.source}] ${it.message.take(90)}" },
+                            text = buildString {
+                                append("Estado: ${diagnosticSnapshot.lastStatusSummary}")
+                                if (diagnosticSnapshot.projectId.isNotBlank()) {
+                                    append(" · proyecto ${diagnosticSnapshot.projectId}")
+                                }
+                                if (diagnosticSnapshot.lastTokenRefreshCount > 0) {
+                                    append(" · renovaciones: ${diagnosticSnapshot.lastTokenRefreshCount}")
+                                }
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 5,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    item {
+                        DiagnosticsReportSection(
+                            report = diagnosticReport,
+                            isRunning = isRunningDiagnostics,
+                            onRunDiagnostics = { vibeVm.runDiagnostics(forceTokenRefresh = true) },
+                            buttonLabel = "Probar conexión y App Check"
+                        )
+                    }
+                    if (recentErrors.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.heightIn(min = 4.dp))
+                            Text(
+                                text = "Registro reciente (${recentErrors.size} eventos):",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = recentErrors.take(4).joinToString("\n") {
+                                    "[${it.source}] ${VibeAiDiagnostics.sanitizeSensitiveText(it.message, 90)}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             },
@@ -635,12 +720,78 @@ fun VibeAiHostScreen(
 }
 
 @Composable
-private fun ConnectorStatusRow(title: String, detail: String) {
+private fun DiagnosticsReportSection(
+    report: VibeAiDiagnosticReport?,
+    isRunning: Boolean,
+    onRunDiagnostics: () -> Unit,
+    buttonLabel: String = "Ejecutar diagnóstico"
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Button(
+            onClick = onRunDiagnostics,
+            enabled = !isRunning,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("vibe_ai_run_diagnostics_button")
+        ) {
+            if (isRunning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Verificando…")
+            } else {
+                Text(buttonLabel)
+            }
+        }
+        if (report != null) {
+            Text(
+                text = report.summary,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = when (report.overallLevel) {
+                    VibeAiCheckLevel.OK -> MaterialTheme.colorScheme.primary
+                    VibeAiCheckLevel.WARN -> MaterialTheme.colorScheme.tertiary
+                    VibeAiCheckLevel.ERROR -> MaterialTheme.colorScheme.error
+                    VibeAiCheckLevel.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            report.checks.forEach { check ->
+                ConnectorStatusRow(
+                    title = check.label,
+                    detail = check.detail,
+                    level = check.level
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectorStatusRow(
+    title: String,
+    detail: String,
+    level: VibeAiCheckLevel = VibeAiCheckLevel.OK
+) {
+    val icon = when (level) {
+        VibeAiCheckLevel.OK -> Icons.Rounded.CheckCircle
+        VibeAiCheckLevel.WARN -> Icons.Rounded.WarningAmber
+        VibeAiCheckLevel.ERROR -> Icons.Rounded.ErrorOutline
+        VibeAiCheckLevel.PENDING -> Icons.Rounded.Schedule
+    }
+    val tint = when (level) {
+        VibeAiCheckLevel.OK -> MaterialTheme.colorScheme.primary
+        VibeAiCheckLevel.WARN -> MaterialTheme.colorScheme.tertiary
+        VibeAiCheckLevel.ERROR -> MaterialTheme.colorScheme.error
+        VibeAiCheckLevel.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(
-            imageVector = Icons.Rounded.CheckCircle,
+            imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = tint,
             modifier = Modifier.size(18.dp)
         )
         Column {

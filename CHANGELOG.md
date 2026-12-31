@@ -1,5 +1,22 @@
 # Changelog — VIBEATS
 
+## [17.1.0] — 2026-12-31 (versionCode 1710)
+### VIBEATS 17.1.0 · Reparación de Firebase AI Logic / App Check y evolución de VIBE AI
+- **Alcance estricto:** actualización centrada exclusivamente en el módulo **VIBE AI** (`app/src/main/java/com/example/vibeai/`) y su configuración Firebase asociada (`gen-lang-client-0620879859`). Sin cambios en el reproductor, biblioteca, navegación principal ni otros módulos de VIBEATS.
+- **Reparación y endurecimiento de Firebase AI Logic / App Check (`VibeAiAppCheck.kt`, `VibeAiDiagnostics.kt`, `VibeAiGeminiEngine.kt`):**
+  - Re-aprovisionamiento sincronizado de Firebase (`firestore` + `ai_logic`) con los certificados SHA-1/SHA-256 reales de `debugConfig` para `com.aistudio.essntmusic.xqkwmr`.
+  - Nuevo `VibeAiAppCheckManager` con guardia `AtomicBoolean` contra doble instalación, renovación automática explícita (`setTokenAutoRefreshEnabled(true)`), detección de placeholders de `recaptcha_site_key`, chequeo real de Google Play Services y adquisición/renovación de token con timeout acotado sin registrar nunca valores sensibles.
+  - Recuperación automática controlada: ante errores recuperables de token App Check inválido o expirado se ejecuta **un único** intento de renovación forzada (`getAppCheckToken(true)`), evitando bucles infinitos y failover innecesario de modelo en errores `403`.
+- **Diagnóstico real y privacidad de registros (`VibeAiDiagnostics.kt`, `VibeAiHostScreen.kt`, `VibeAiModels.kt`, `VibeAiViewModel.kt`):**
+  - Clasificación estructurada de errores (conectividad, inicialización Firebase, token debug no registrado, token inválido, atestación, cuota, modelo no disponible, timeout, servidor y respuesta vacía) con mensajes honestos diferenciados para debug vs. release.
+  - Redacción automática de secretos (`JWT`, `AIza…`, `Bearer`, `token=`, cadenas largas) en `VibeAiErrorLog` y en el detalle técnico mostrado en UI.
+  - Diálogos **Conectores** y **Acerca de** actualizados para reflejar el estado real en vivo (sin texto fijo `"App Check activo"`) e incluir botón **Ejecutar diagnóstico / Probar conexión y App Check**.
+  - Prevención de tarjetas de error duplicadas consecutivas y aislamiento por secuencia/conversación para evitar fugas de progreso entre chats.
+- **Inteligencia conversacional, continuidad, herramientas y voz (`VibeAiGeminiEngine.kt`, `VibeAiToolsExecutor.kt`, `VibeAiVoiceController.kt`):**
+  - Resumen de continuidad de conversación (`buildConversationContinuityDigest`) que preserva temas iniciales, acciones confirmadas y canciones relevantes cuando chats extensos recortan los turnos más antiguos, manteniendo aislamiento total por conversación.
+  - Prompt de sistema evolucionado (profundidad adaptativa, autocorrección, subgéneros musicales, explicación de recomendaciones, creatividad lírica/BPM, análisis de biblioteca y aclaraciones ante ambigüedad).
+  - Detección de ambigüedad multi-playlist en `edit_playlist`, seguimiento preciso de efectos secundarios con `AtomicBoolean` ante timeouts/excepciones, y protección contra callbacks obsoletos de voz (`listeningSessionId`) + manejo de fallo de inicialización TTS.
+
 ## [17.0.0] — 2026-12-31 (versionCode 1700)
 ### VIBEATS 17.0.0 · Nueva identidad gráfica, intro 2,8 s y evolución de VIBE AI
 - **Nueva identidad gráfica VIBEATS v2 (`EssntLogo.kt`, `drawable/`, `mipmap-*/`):**

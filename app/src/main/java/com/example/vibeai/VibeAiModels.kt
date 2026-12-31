@@ -191,7 +191,8 @@ data class VibeAiProgressStage(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val status: String = STATUS_PENDING, // "pending", "in_progress", "completed", "failed"
-    val detail: String = ""
+    val detail: String = "",
+    val category: String = "general" // "search", "playlist", "playback", "library", "analysis", "memory", "nav", "auth"
 ) {
     companion object {
         const val STATUS_PENDING = "pending"
@@ -215,6 +216,7 @@ data class VibeAiMessage(
     val isCancelled: Boolean = false,
     val retryPrompt: String? = null,
     val errorDetail: String? = null,
+    val errorCategory: String? = null,
     val modelUsed: String? = null
 )
 
@@ -262,7 +264,7 @@ object VibeAiErrorLog {
 
     @Synchronized
     fun record(source: String, message: String) {
-        val safeMsg = message.take(280)
+        val safeMsg = VibeAiDiagnostics.sanitizeSensitiveText(message, maxLen = 280)
         if (entries.size >= MAX_ENTRIES) {
             entries.removeFirst()
         }

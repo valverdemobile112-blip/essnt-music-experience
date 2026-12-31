@@ -4,6 +4,8 @@ import com.example.vibeai.VibeAiActionChip
 import com.example.vibeai.VibeAiAttachment
 import com.example.vibeai.VibeAiAttachmentKind
 import com.example.vibeai.VibeAiConversation
+import com.example.vibeai.VibeAiDiagnostics
+import com.example.vibeai.VibeAiErrorCategory
 import com.example.vibeai.VibeAiErrorLog
 import com.example.vibeai.VibeAiGeminiEngine
 import com.example.vibeai.VibeAiMemoryProfile
@@ -345,5 +347,147 @@ class VibeAiTest {
         val capped = VibeAiGeminiEngine.mergeProgressStages(emptyList(), many)
         assertEquals(VibeAiGeminiEngine.MAX_MERGED_STAGES, capped.size)
         assertEquals("k20", capped.last().id)
+    }
+
+    @Test
+    fun diagnosticsSanitizeSensitiveText_redactsTokensKeysAndPreservesNormalText() {
+        val raw = "Error token=abcdef0123456789ABCDEF Bearer eyJhbGciOiJIUzI1NiJ9.abcdefghijkl.mnopqr1234 AIzaSyD1234567890abcdefghijklmnop"
+        val safe = VibeAiDiagnostics.sanitizeSensitiveText(raw)
+        assertFalse(safe.contains("abcdef0123456789ABCDEF"))
+        assertFalse(safe.contains("eyJhbGciOiJIUzI1NiJ9"))
+        assertFalse(safe.contains("AIzaSyD1234567890"))
+        assertTrue(safe.contains("[redacted]") || safe.contains("[jwt_redacted]") || safe.contains("[key_redacted]"))
+        assertEquals("Conexión estable con VIBEATS", VibeAiDiagnostics.sanitizeSensitiveText("Conexión estable con VIBEATS"))
+    }
+
+    @Test
+    fun diagnosticsClassifyError_identifiesAllCoreCategories() {
+        assertEquals(
+            VibeAiErrorCategory.CONNECTIVITY,
+            VibeAiDiagnostics.classifyError("Unable to resolve host generativelanguage.googleapis.com")
+        )
+        assertEquals(
+            VibeAiErrorCategory.FIREBASE_INIT,
+            VibeAiDiagnostics.classifyError("Default FirebaseApp is not initialized in this process")
+        )
+        assertEquals(
+            VibeAiErrorCategory.APP_CHECK_UNCONFIGURED,
+            VibeAiDiagnostics.classifyError("Firebase App Check token is invalid.", appCheckConfigValid = false)
+        )
+        assertEquals(
+            VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED,
+            VibeAiDiagnostics.classifyError(
+                "Firebase App Check token is invalid.",
+                isDebugBuild = true,
+                debugTokenFromIntent = false,
+                appCheckConfigValid = true
+            )
+        )
+        assertEquals(
+            VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN,
+            VibeAiDiagnostics.classifyError(
+                "Firebase App Check token is invalid.",
+                isDebugBuild = false,
+                appCheckConfigValid = true
+            )
+        )
+        assertEquals(
+            VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED,
+            VibeAiDiagnostics.classifyError("403 PERMISSION_DENIED reCAPTCHA check failed", isDebugBuild = false)
+        )
+        assertEquals(VibeAiErrorCategory.AUTH_ERROR, VibeAiDiagnostics.classifyError("401 UNAUTHENTICATED"))
+        assertEquals(VibeAiErrorCategory.MODEL_UNAVAILABLE, VibeAiDiagnostics.classifyError("404 model not found"))
+        assertEquals(VibeAiErrorCategory.QUOTA_LIMIT, VibeAiDiagnostics.classifyError("429 RESOURCE_EXHAUSTED quota"))
+        assertEquals(VibeAiErrorCategory.TIMEOUT, VibeAiDiagnostics.classifyError("Request deadline exceeded", isTimeoutCause = true))
+        assertEquals(VibeAiErrorCategory.SERVER_TRANSIENT, VibeAiDiagnostics.classifyError("503 Service unavailable overloaded"))
+        assertEquals(VibeAiErrorCategory.EMPTY_RESPONSE, VibeAiDiagnostics.classifyError("Respuesta vacía del modelo"))
+    }
+
+    @Test
+    fun diagnosticsRecoveryAndFriendlyMessages_behaveSafely() {
+        assertTrue(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN))
+        assertTrue(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED))
+        assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED))
+        assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_UNCONFIGURED))
+        assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.QUOTA_LIMIT))
+
+        val debugMsg = VibeAiDiagnostics.buildUserFriendlyError(
+            VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED,
+            isDebugBuild = true
+        )
+        assertTrue(debugMsg.contains("VIBEATS-v17.1.0.apk"))
+
+        val releaseMsg = VibeAiDiagnostics.buildUserFriendlyError(
+            VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN,
+            sanitizedDetail = "token=[redacted]",
+            isDebugBuild = false
+        )
+        assertFalse(releaseMsg.contains("AIza"))
+        assertTrue(releaseMsg.contains("App Check"))
+    }
+
+    @Test
+    fun errorLog_automaticallyRedactsSecrets() {
+        VibeAiErrorLog.clear()
+        VibeAiErrorLog.record("auth", "Failed with AIzaSySecretKey1234567890abcdefghij")
+        val logged = VibeAiErrorLog.snapshot().first().message
+        assertFalse(logged.contains("AIzaSySecretKey1234567890"))
+        assertTrue(logged.contains("[key_redacted]"))
+        VibeAiErrorLog.clear()
+    }
+
+    @Test
+    fun conversationContinuityDigest_summarizesOnlyTrimmedPrefix() {
+        val messages = listOf(
+            VibeAiMessage(role = "user", text = "Quiero armar un set synthwave nocturno"),
+            VibeAiMessage(
+                role = "assistant",
+                text = "Listo, busqué varias pistas.",
+                musicCards = listOf(VibeAiMusicCard(title = "Nightcall", artist = "Kavinsky")),
+                actions = listOf(VibeAiActionChip(label = "Playlist creada: Ruta Nocturna"))
+            ),
+            VibeAiMessage(role = "user", text = "Agrega algo más lento"),
+            VibeAiMessage(role = "assistant", text = "Aquí van opciones chillwave.")
+        )
+        assertEquals("", VibeAiGeminiEngine.buildConversationContinuityDigest(messages, includedTurnsCount = 4))
+        val digest = VibeAiGeminiEngine.buildConversationContinuityDigest(messages, includedTurnsCount = 2)
+        assertTrue(digest.contains("synthwave nocturno"))
+        assertTrue(digest.contains("Playlist creada: Ruta Nocturna"))
+        assertTrue(digest.contains("Nightcall — Kavinsky"))
+        assertFalse(digest.contains("chillwave"))
+    }
+
+    @Test
+    fun storageCodec_decodesLegacyJsonWithoutCategoryOrErrorCategory() {
+        val legacyJson = """
+            {
+              "selectedModelId": "gemini-3.5-flash-lite",
+              "conversations": [
+                {
+                  "id": "c1",
+                  "title": "Legacy",
+                  "createdAtMs": 1000,
+                  "updatedAtMs": 2000,
+                  "modelId": "gemini-3.5-flash-lite",
+                  "messages": [
+                    {
+                      "id": "m1",
+                      "role": "assistant",
+                      "text": "Hola",
+                      "timestampMs": 2000,
+                      "progressStages": [
+                        { "id": "s1", "title": "Buscando", "status": "completed", "detail": "ok" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val decoded = VibeAiStorage.decode(legacyJson)
+        assertNotNull(decoded)
+        val msg = decoded!!.conversations.single().messages.single()
+        assertNull(msg.errorCategory)
+        assertEquals("general", msg.progressStages.single().category)
     }
 }
