@@ -122,7 +122,7 @@ fun VibeMintReportScreen(
                         .padding(horizontal = 10.dp)
                 ) {
                     Text(
-                        text = "vibeMINT 3 · INFORME ANUAL ${report.year}",
+                        text = "vibeMIT 4 · INFORME ANUAL ${report.year}",
                         color = VibeMintPalette.NeonPink,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                     )

@@ -1,5 +1,12 @@
 # Changelog — VIBEATS
 
+## [20.0.0] — 2026-12-31 (versionCode 2000 · Lanzamiento Público Global)
+### VIBEATS 20.0.0 — vibeMIT 4 (NO AI VOICE · PURE MUSIC EXPERIENCE)
+- **Prohibición absoluta de voces de IA (`ZERO TextToSpeech / ZERO locución`):** eliminado por completo `TextToSpeech`, cualquier narrador hablado y botones o lecturas de voz dentro del recorrido audiovisual de `20:00` (`VibeMintStageScreen.kt`, `VibeMintAudioEngine.kt`).
+- **Las canciones reales del usuario son la banda sonora (`VibeMintSoundtrackPlayer.kt`, `VibeMintEngine.buildSoundtrackSchedule`):** motor aislado dentro de `vibemint/` que reproduce automáticamente canciones reales del historial, artistas destacados, himnos favoritos, álbumes verificados y descubrimientos sincronizados con cada capítulo y escena sin alterar el reproductor principal ni inflar conteos.
+- **Formato audiovisual estilo Spotify Wrapped con identidad VIBEATS (`VibeMintCharts.kt`, `VibeMintChapterViews.kt`):** fondos vibrantes con degradados dinámicos que cambian en cada escena, portadas y fotografías grandes animadas con pulso musical, collages flotantes, estadísticas animadas (anillos, dona, barras mensuales, pulso 24h y radar de 6 ejes) y flujo 100 % automático de `20:00` con solo pulsar reproducir.
+- **Conservación de los pilares 18.0.0 y reproductor principal:** se mantienen intactos el reproductor principal, las optimizaciones de rendimiento y el filtro estricto de contenido musical (`MusicContentFilter.kt`).
+
 ## [19.0.0] — 2026-12-31 (versionCode 1900 · Lanzamiento Público Global)
 ### VIBEATS 19.0.0 — THE YEAR IN MUSIC (vibeMINT 3 · Resumen Anual Audiovisual de 20 Minutos)
 - **Rediseño total de vibeMINT 3 (cero encuestas, cero cuestionarios, cero exámenes):**

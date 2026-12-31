@@ -158,6 +158,7 @@ import com.example.ui.theme.parseHexColor
 import com.example.vibeai.VibeAiNavigationBridge
 import com.example.vibeai.ui.VibeAiHostScreen
 import com.example.vibemint.VibeMintStageScreen
+import com.example.vibemint.VibeMintWebViewScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -737,15 +738,8 @@ fun EssntApp(
                 },
                 onOpenVibeMint3 = { push(Route.VibeMint3) }
             )
-            is Route.VibeMint3 -> VibeMintStageScreen(
+            is Route.VibeMint3 -> VibeMintWebViewScreen(
                 state = state,
-                onPlayTrack = { track, src ->
-                    store.playYouTubeQueue(listOf(track), 0, src)
-                },
-                onOpenArtist = { name ->
-                    store.loadArtistProfile(name)
-                    push(Route.ArtistProfile(name))
-                },
                 onClose = { pop() }
             )
             is Route.Login -> LoginScreen(

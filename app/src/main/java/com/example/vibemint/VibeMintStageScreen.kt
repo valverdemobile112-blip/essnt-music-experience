@@ -1,7 +1,5 @@
 package com.example.vibemint
 
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -29,14 +27,13 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VoiceOverOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -72,6 +70,7 @@ import com.example.data.MusicMetadataApi
 import com.example.data.ReplayStats
 import com.example.data.VibeMintCalendar
 import com.example.data.YouTubeTrack
+import com.example.ui.components.RemoteCoverImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -80,11 +79,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+/**
+ * vibeMIT 4 — Pure Music + Visuals 20:00 Annual Experience.
+ * ZERO AI voices, ZERO TextToSpeech, ZERO spoken narration, ZERO questionnaires.
+ * Automatically plays real user songs synchronized with animated covers, artist photos,
+ * vibrant dynamic color gradients, and real statistics across all 11 chapters.
+ */
 @Composable
 fun VibeMintStageScreen(
     state: EssntUiState,
     onPlayTrack: (YouTubeTrack, String) -> Unit,
     onOpenArtist: (String) -> Unit,
+    onPauseMainPlayer: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -94,25 +100,28 @@ fun VibeMintStageScreen(
     val audioEngine = remember { VibeMintAudioEngine() }
     val spectrumBands by audioEngine.spectrumBands.collectAsState()
 
-    // Exact 20:00 (1200s) master production timeline; pausing never shortens or alters 20:00 duration
+    // Exact 20:00 (1200s) master timeline starting automatically when the user launches vibeMIT 4
     var elapsedSec by remember { mutableFloatStateOf(0f) }
     var isPlaying by remember { mutableStateOf(true) }
     var showAudioControls by remember { mutableStateOf(false) }
     var showDataAuditPanel by remember { mutableStateOf(false) }
     var showFullReport by remember { mutableStateOf(false) }
 
-    var ambientVolume by remember { mutableFloatStateOf(0.55f) }
-    var ambientIntensity by remember { mutableFloatStateOf(0.76f) }
-    var isAmbientMuted by remember { mutableStateOf(false) }
-    var voiceEnabled by remember { mutableStateOf(true) }
-    var lastSpokenCueKey by remember { mutableStateOf("") }
+    var musicVolume by remember { mutableFloatStateOf(0.88f) }
+    var visualIntensity by remember { mutableFloatStateOf(0.82f) }
+    var isMusicMuted by remember { mutableStateOf(false) }
+    var isRealSongActivelyPlaying by remember { mutableStateOf(false) }
 
-    // Background metadata enrichment (artist portraits + verified albums) without blocking stage
+    // Background metadata enrichment (artist portraits + verified albums) without blocking playback
     var artistAvatars by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var resolvedAlbums by remember { mutableStateOf<Map<String, Pair<String, String?>>>(emptyMap()) }
     var savedReports by remember { mutableStateOf(VibeMintReportStorage.loadSavedReports(context)) }
     var savedReportIds by remember { mutableStateOf(savedReports.map { it.id }.toSet()) }
     var activeReportOverride by remember { mutableStateOf<VibeMintAnnualReport?>(null) }
+
+    val allLikedVideos = remember(state.ytLiked, state.ytAccountLiked) {
+        (state.ytLiked + state.ytAccountLiked).distinctBy { it.videoId }
+    }
 
     val computedReport by produceState(
         initialValue = remember(year) {
@@ -125,8 +134,7 @@ fun VibeMintStageScreen(
             )
         },
         state.replayPlays,
-        state.ytLiked,
-        state.ytAccountLiked,
+        allLikedVideos,
         state.favoriteGenres,
         state.favoriteArtists,
         artistAvatars,
@@ -136,7 +144,7 @@ fun VibeMintStageScreen(
         value = withContext(Dispatchers.Default) {
             VibeMintEngine.buildAnnualRecap(
                 replayPlays = state.replayPlays,
-                likedVideos = (state.ytLiked + state.ytAccountLiked).distinctBy { it.videoId },
+                likedVideos = allLikedVideos,
                 favoriteGenres = state.favoriteGenres,
                 favoriteArtists = state.favoriteArtists,
                 resolvedAlbums = resolvedAlbums,
@@ -144,6 +152,18 @@ fun VibeMintStageScreen(
                 targetYear = year
             )
         }
+    }
+
+    val fallbackTrackPool = remember(allLikedVideos, state.ytHistory, state.homeCharts) {
+        (allLikedVideos + state.ytHistory + state.homeCharts).distinctBy { it.videoId }
+    }
+
+    val soundtrackSchedule = remember(computedReport, fallbackTrackPool) {
+        VibeMintEngine.buildSoundtrackSchedule(computedReport, fallbackTrackPool)
+    }
+
+    LaunchedEffect(Unit) {
+        onPauseMainPlayer()
     }
 
     // Resolve artist avatars and verified albums asynchronously for top items
@@ -192,38 +212,9 @@ fun VibeMintStageScreen(
         }
     }
 
-    var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                runCatching {
-                    val es = Locale.forLanguageTag("es-ES")
-                    val res = instance?.setLanguage(es)
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                        instance?.language = Locale.getDefault()
-                    }
-                    instance?.setSpeechRate(0.96f)
-                    instance?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) = audioEngine.setVoiceSpeaking(true)
-                        override fun onDone(utteranceId: String?) = audioEngine.setVoiceSpeaking(false)
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) = audioEngine.setVoiceSpeaking(false)
-                    })
-                    ttsReady = true
-                }
-            }
-        }
-        instance
-    }
-
     DisposableEffect(Unit) {
         audioEngine.startLoop()
         onDispose {
-            runCatching {
-                tts.stop()
-                tts.shutdown()
-            }
             audioEngine.release()
         }
     }
@@ -242,38 +233,40 @@ fun VibeMintStageScreen(
     val chapterProgress = remember(elapsedSec, currentChapter) {
         ((elapsedSec - currentChapter.startSec) / currentChapter.durationSec.toFloat()).coerceIn(0f, 1f)
     }
-
-    LaunchedEffect(ambientVolume, ambientIntensity, isAmbientMuted) {
-        audioEngine.updateControls(ambientVolume, ambientIntensity, isAmbientMuted)
+    val beatIndex = remember(currentChapter, chapterProgress) {
+        currentChapter.beatIndexFor(chapterProgress)
     }
-    LaunchedEffect(isPlaying, showFullReport, currentChapter) {
-        audioEngine.setChapterPreset(currentChapter.ambientPreset, playChime = currentChapterIdx > 0)
+
+    val activeSoundtrack = remember(soundtrackSchedule, currentChapter, beatIndex) {
+        soundtrackSchedule[currentChapter to beatIndex]
+            ?: soundtrackSchedule.entries.firstOrNull { it.key.first == currentChapter }?.value
+            ?: soundtrackSchedule.values.firstOrNull()
+    }
+
+    LaunchedEffect(musicVolume, visualIntensity, isMusicMuted) {
+        audioEngine.updateControls(musicVolume, visualIntensity, isMusicMuted)
+    }
+    LaunchedEffect(isPlaying, showFullReport, currentChapter, activeSoundtrack?.track?.videoId) {
+        audioEngine.setChapterPreset(currentChapter.ambientPreset, playTransition = currentChapterIdx > 0)
         audioEngine.setPlaying(isPlaying && !showFullReport)
     }
-
-    val chapterScript = remember(currentChapter, computedReport) {
-        VibeMintEngine.buildChapterScript(currentChapter, computedReport)
-    }
-    val currentCue = remember(chapterScript, chapterProgress) {
-        chapterScript.lastOrNull { chapterProgress >= it.startFraction } ?: chapterScript.first()
-    }
-
-    LaunchedEffect(currentCue, voiceEnabled, ttsReady, isPlaying, showFullReport) {
-        val key = "${currentChapter.number}_${currentCue.startFraction}"
-        if (!voiceEnabled || !ttsReady || !isPlaying || showFullReport) {
-            if (!voiceEnabled || !isPlaying || showFullReport) {
-                runCatching { tts.stop() }
-                audioEngine.setVoiceSpeaking(false)
-            }
-            return@LaunchedEffect
-        }
-        if (key != lastSpokenCueKey) {
-            lastSpokenCueKey = key
-            runCatching { tts.speak(currentCue.text, TextToSpeech.QUEUE_FLUSH, null, key) }
+    LaunchedEffect(activeSoundtrack?.track?.videoId) {
+        if (activeSoundtrack != null && isPlaying && !showFullReport) {
+            audioEngine.triggerTransitionChime()
         }
     }
+    LaunchedEffect(isRealSongActivelyPlaying) {
+        audioEngine.setRealTrackActive(isRealSongActivelyPlaying)
+    }
 
-    // Master exact 20:00 (1200s) playback clock
+    val chapterVisualCues = remember(currentChapter, computedReport) {
+        VibeMintEngine.buildChapterVisualCues(currentChapter, computedReport)
+    }
+    val currentVisualCue = remember(chapterVisualCues, chapterProgress) {
+        chapterVisualCues.lastOrNull { chapterProgress >= it.startFraction } ?: chapterVisualCues.first()
+    }
+
+    // Master exact 20:00 (1200s) automatic playback clock
     LaunchedEffect(isPlaying, showFullReport) {
         if (!isPlaying || showFullReport) return@LaunchedEffect
         while (true) {
@@ -313,7 +306,6 @@ fun VibeMintStageScreen(
                 activeReportOverride = null
                 showFullReport = false
                 elapsedSec = 0f
-                lastSpokenCueKey = ""
                 isPlaying = true
             },
             onClose = {
@@ -332,8 +324,23 @@ fun VibeMintStageScreen(
             .background(VibeMintPalette.DeepBlack)
             .testTag("vibemint3_stage_screen")
     ) {
+        // Isolated headless real-song soundtrack engine (1dp offscreen, ZERO main player coupling)
+        VibeMintSoundtrackPlayer(
+            videoId = activeSoundtrack?.track?.videoId,
+            playing = isPlaying && !showFullReport,
+            volume = musicVolume,
+            muted = isMusicMuted,
+            onRealPlaybackChanged = { playingNow, failed ->
+                isRealSongActivelyPlaying = playingNow && !failed
+            },
+            modifier = Modifier
+                .size(1.dp)
+                .alpha(0.01f)
+        )
+
         VibeStageVisualCanvas(
             chapter = currentChapter,
+            beatIndex = beatIndex,
             chapterProgress = chapterProgress,
             spectrumBands = spectrumBands,
             isPlaying = isPlaying,
@@ -368,7 +375,7 @@ fun VibeMintStageScreen(
                 ) {
                     Text(
                         text = currentChapter.codeTitle,
-                        color = VibeMintPalette.NeonPink,
+                        color = VibeMintPalette.CyanGlow,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                     )
                     Text(
@@ -383,13 +390,13 @@ fun VibeMintStageScreen(
                     onClick = { showDataAuditPanel = !showDataAuditPanel },
                     modifier = Modifier.testTag("vibemint3_data_audit_btn")
                 ) {
-                    Icon(Icons.Rounded.Info, "Disponibilidad de datos", tint = if (showDataAuditPanel) VibeMintPalette.ElectricBlue else VibeMintPalette.CrispWhite)
+                    Icon(Icons.Rounded.Info, "Disponibilidad de datos", tint = if (showDataAuditPanel) VibeMintPalette.CyanGlow else VibeMintPalette.CrispWhite)
                 }
                 IconButton(
                     onClick = { showAudioControls = !showAudioControls },
                     modifier = Modifier.testTag("vibemint3_audio_mixer_btn")
                 ) {
-                    Icon(Icons.Rounded.Tune, "Controles de música y narración", tint = if (showAudioControls) VibeMintPalette.NeonPink else VibeMintPalette.CrispWhite)
+                    Icon(Icons.Rounded.Tune, "Controles de música", tint = if (showAudioControls) VibeMintPalette.NeonPink else VibeMintPalette.CrispWhite)
                 }
             }
 
@@ -400,7 +407,7 @@ fun VibeMintStageScreen(
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
             ) {
-                chapters.forEachIndexed { idx, ch ->
+                chapters.forEach { ch ->
                     val segFill = when {
                         elapsedSec >= ch.endSec -> 1f
                         elapsedSec <= ch.startSec -> 0f
@@ -411,11 +418,8 @@ fun VibeMintStageScreen(
                             .weight(ch.durationSec.toFloat())
                             .height(5.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable {
-                                elapsedSec = ch.startSec.toFloat()
-                                lastSpokenCueKey = ""
-                            }
+                            .background(Color.White.copy(alpha = 0.20f))
+                            .clickable { elapsedSec = ch.startSec.toFloat() }
                     ) {
                         if (segFill > 0f) {
                             Box(
@@ -430,37 +434,44 @@ fun VibeMintStageScreen(
                 }
             }
 
+            // Live synchronized Now Playing Soundtrack Strip (zero AI voice, pure real music)
+            SoundtrackNowPlayingBar(
+                cue = activeSoundtrack,
+                isPlaying = isPlaying,
+                isMuted = isMusicMuted,
+                isRealAudioActive = isRealSongActivelyPlaying,
+                onToggleMute = { isMusicMuted = !isMusicMuted }
+            )
+
             AnimatedVisibility(visible = showDataAuditPanel) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp)
+                        .padding(vertical = 6.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(VibeMintPalette.GlassDark.copy(alpha = 0.94f))
-                        .border(1.dp, VibeMintPalette.ElectricBlue.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, VibeMintPalette.CyanGlow.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                         .padding(14.dp)
                 ) {
-                    Text("Auditoría de datos reales (${computedReport.year})", color = VibeMintPalette.ElectricBlue, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    Text("Auditoría de datos reales (${computedReport.year})", color = VibeMintPalette.CyanGlow, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                     Text(computedReport.dataIntegrityNotice, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
                 }
             }
 
             AnimatedVisibility(visible = showAudioControls) {
-                AudioMixerPanel(
+                PureMusicMixerPanel(
                     preset = currentChapter.ambientPreset,
-                    volume = ambientVolume,
-                    intensity = ambientIntensity,
-                    isMuted = isAmbientMuted,
-                    voiceEnabled = voiceEnabled,
-                    onVolumeChange = { ambientVolume = it },
-                    onIntensityChange = { ambientIntensity = it },
-                    onToggleMute = { isAmbientMuted = !isAmbientMuted },
-                    onToggleVoice = { voiceEnabled = !voiceEnabled }
+                    volume = musicVolume,
+                    intensity = visualIntensity,
+                    isMuted = isMusicMuted,
+                    onVolumeChange = { musicVolume = it },
+                    onIntensityChange = { visualIntensity = it },
+                    onToggleMute = { isMusicMuted = !isMusicMuted }
                 )
             }
 
-            // Continuous choreographed chapter visuals & real annual stats
+            // Choreographed Spotify Wrapped-style audiovisual scenes & animated statistics
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -468,9 +479,11 @@ fun VibeMintStageScreen(
             ) {
                 VibeMintChapterBody(
                     chapter = currentChapter,
-                    chapterProgress = chapterProgress,
+                    beatIndex = beatIndex,
                     report = computedReport,
-                    currentCue = currentCue,
+                    visualCue = currentVisualCue,
+                    activeSoundtrack = activeSoundtrack,
+                    isPlaying = isPlaying,
                     onPlayTrack = { track, src ->
                         isPlaying = false
                         onPlayTrack(track, src)
@@ -495,8 +508,8 @@ fun VibeMintStageScreen(
                 valueRange = 0f..VibeMintChapter.TOTAL_DURATION_SEC.toFloat(),
                 colors = SliderDefaults.colors(
                     thumbColor = VibeMintPalette.NeonPink,
-                    activeTrackColor = VibeMintPalette.ElectricBlue,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.22f)
+                    activeTrackColor = VibeMintPalette.CyanGlow,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.24f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -504,22 +517,21 @@ fun VibeMintStageScreen(
                     .testTag("vibemint3_timeline_scrubber")
             )
 
-            // Cinematic Video Transport Controls (48dp+ touch targets)
+            // Video Transport Controls (48dp+ touch targets)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(VibeMintPalette.GlassDark.copy(alpha = 0.90f))
-                    .border(0.8.dp, VibeMintPalette.SubtleBorder, RoundedCornerShape(20.dp))
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 IconButton(
                     onClick = {
                         if (currentChapterIdx > 0) {
                             elapsedSec = chapters[currentChapterIdx - 1].startSec.toFloat()
-                            lastSpokenCueKey = ""
                         } else {
                             elapsedSec = 0f
                         }
@@ -561,7 +573,6 @@ fun VibeMintStageScreen(
                     onClick = {
                         if (currentChapterIdx < chapters.lastIndex) {
                             elapsedSec = chapters[currentChapterIdx + 1].startSec.toFloat()
-                            lastSpokenCueKey = ""
                         }
                     },
                     enabled = currentChapterIdx < chapters.lastIndex,
@@ -578,7 +589,7 @@ fun VibeMintStageScreen(
                     onClick = { showFullReport = true },
                     modifier = Modifier.testTag("vibemint3_finish_report_btn")
                 ) {
-                    Icon(Icons.Rounded.Assessment, "Abrir informe anual completo", tint = VibeMintPalette.ElectricBlue)
+                    Icon(Icons.Rounded.Assessment, "Abrir informe anual completo", tint = VibeMintPalette.CyanGlow)
                 }
             }
         }
@@ -586,25 +597,101 @@ fun VibeMintStageScreen(
 }
 
 @Composable
-private fun AudioMixerPanel(
+private fun SoundtrackNowPlayingBar(
+    cue: SoundtrackCue?,
+    isPlaying: Boolean,
+    isMuted: Boolean,
+    isRealAudioActive: Boolean,
+    onToggleMute: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.Black.copy(alpha = 0.44f))
+            .border(0.8.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .testTag("vibemit4_now_playing_bar")
+    ) {
+        if (cue != null) {
+            RemoteCoverImage(
+                url = cue.artworkUrl,
+                highResVideoId = cue.track.videoId,
+                size = 38.dp,
+                radius = 9.dp,
+                contentDescription = cue.displayTitle
+            )
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(VibeMintPalette.VibrantPurple.copy(alpha = 0.4f))
+            ) {
+                Icon(Icons.Rounded.MusicNote, null, tint = VibeMintPalette.CrispWhite, modifier = Modifier.size(20.dp))
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VibeLiveEqBars(isPlaying = isPlaying && !isMuted, accent = VibeMintPalette.NeonPink)
+                Text(
+                    text = cue?.roleLabel ?: "Pulso musical VIBEATS",
+                    color = VibeMintPalette.CyanGlow,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = if (cue != null) {
+                    val statusSuffix = if (!isRealAudioActive && isPlaying && !isMuted) " · cargando" else ""
+                    "${cue.displayTitle} — ${cue.displayArtist}$statusSuffix"
+                } else {
+                    "Sin canciones en historial · Base instrumental activa"
+                },
+                color = VibeMintPalette.CrispWhite,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        IconButton(onClick = onToggleMute) {
+            Icon(
+                imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                contentDescription = if (isMuted) "Activar audio" else "Silenciar música",
+                tint = if (isMuted) VibeMintPalette.NeonPink else VibeMintPalette.CrispWhite
+            )
+        }
+    }
+}
+
+@Composable
+private fun PureMusicMixerPanel(
     preset: AmbientPreset,
     volume: Float,
     intensity: Float,
     isMuted: Boolean,
-    voiceEnabled: Boolean,
     onVolumeChange: (Float) -> Unit,
     onIntensityChange: (Float) -> Unit,
-    onToggleMute: () -> Unit,
-    onToggleVoice: () -> Unit
+    onToggleMute: () -> Unit
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 8.dp)
+            .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(VibeMintPalette.GlassDark.copy(alpha = 0.94f))
-            .border(1.dp, VibeMintPalette.Magenta.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .border(1.dp, VibeMintPalette.Magenta.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             .padding(14.dp)
     ) {
         Row(
@@ -613,8 +700,8 @@ private fun AudioMixerPanel(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(preset.label, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                Text(preset.styleSubtitle, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
+                Text("Banda sonora · ${preset.label}", color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                Text("100 % música real del historial · Cero voces", color = VibeMintPalette.CyanGlow, style = MaterialTheme.typography.labelSmall)
             }
             IconButton(onClick = onToggleMute) {
                 Icon(
@@ -623,22 +710,15 @@ private fun AudioMixerPanel(
                     tint = if (isMuted) VibeMintPalette.NeonPink else VibeMintPalette.CrispWhite
                 )
             }
-            IconButton(onClick = onToggleVoice) {
-                Icon(
-                    imageVector = if (voiceEnabled) Icons.Rounded.RecordVoiceOver else Icons.Rounded.VoiceOverOff,
-                    contentDescription = if (voiceEnabled) "Desactivar narrador" else "Activar narrador",
-                    tint = if (voiceEnabled) VibeMintPalette.ElectricBlue else VibeMintPalette.MutedIce
-                )
-            }
         }
-        Text("Volumen ambiental: ${(volume * 100).toInt()}%", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
+        Text("Volumen musical: ${(volume * 100).toInt()}%", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
         Slider(
             value = volume,
             onValueChange = onVolumeChange,
             valueRange = 0f..1f,
-            colors = SliderDefaults.colors(thumbColor = VibeMintPalette.NeonPink, activeTrackColor = VibeMintPalette.ElectricBlue)
+            colors = SliderDefaults.colors(thumbColor = VibeMintPalette.NeonPink, activeTrackColor = VibeMintPalette.CyanGlow)
         )
-        Text("Intensidad sonora: ${(intensity * 100).toInt()}%", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
+        Text("Energía visual: ${(intensity * 100).toInt()}%", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
         Slider(
             value = intensity,
             onValueChange = onIntensityChange,

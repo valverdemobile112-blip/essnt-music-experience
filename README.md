@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v19.0.0
+  # VIBEATS · v20.0.0
 
-  **Reproductor y plataforma musical nativa para Android con identidad oficial v2, experiencia audiovisual vibeMINT 3 *The Year in Music* (20 minutos exactos, 11 capítulos, datos 100 % reales sin encuestas), filtro estricto de contenido 100 % musical, optimización global de rendimiento, asistente oficial VIBE AI (Google Gemini), configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
+  **Reproductor y plataforma musical nativa para Android con identidad oficial v2, experiencia audiovisual vibeMIT 4 *No AI Voice / Pure Music Experience* (20 minutos exactos, 11 capítulos automáticos con tus canciones reales como banda sonora, portadas y fondos vibrantes sin voces de IA), filtro estricto de contenido 100 % musical, optimización global de rendimiento, asistente oficial VIBE AI (Google Gemini), configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v19.0.0%20(build%201900)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v20.0.0%20(build%202000)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,11 +21,11 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v19.0.0)
+## Características destacadas (v20.0.0)
 
-### vibeMINT 3 · The Year in Music (20:00)
-- **Experiencia audiovisual anual de exactamente 20 minutos:** 11 capítulos cinematográficos continuos (*Introduction* hasta *The Final Recap*) generados únicamente con el historial real de reproducción, favoritas y preferencias confirmadas en VIBEATS — sin encuestas ni cuestionarios.
-- **Analítica profunda y transparencia total:** Top 10 Artistas, Top 10 Canciones, álbumes verificados, géneros, actividad mes a mes, descubrimientos, pulso horario de 24h, comparativas, audio adaptativo por capítulo e informe anual exportable (`.txt` / `.json`).
+### vibeMIT 4 · No AI Voice / Pure Music Experience (20:00)
+- **Pura música real del usuario + cero voces artificiales:** elimina por completo cualquier narración o Text-to-Speech. Cada capítulo y escena reproduce automáticamente canciones reales de tu historial (artista top, canción #1, favoritas, álbumes verificados y descubrimientos).
+- **Estilo visual dinámico VIBEATS (20:00 exactos):** 11 capítulos automáticos con portadas originales animadas, fotos de artistas, fondos vibrantes cambiantes, visualizaciones estadísticas e informe anual exportable (`.txt` / `.json`).
 
 ### Optimización Global y Filtro Estricto Musical
 - **Rendimiento técnico optimizado:** deduplicación single-flight en búsquedas y metadatos, `LruCache` acotado por bytes para portadas (`<= 24 MB` con submuestreo adaptativo) y mejora de `2.10x` en el *hot-path* de clasificación y deduplicación de pistas.
@@ -85,8 +85,8 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK:** `lanzamientos/VIBEATS-v19.0.0.apk`
-- **Versión:** `19.0.0` (`versionCode = 1900`)
+- **Archivo APK:** `lanzamientos/VIBEATS-v20.0.0.apk`
+- **Versión:** `20.0.0` (`versionCode = 2000`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
 - **Verificación SHA-256:** `lanzamientos/VIBEATS-v19.0.0.apk.sha256`
 

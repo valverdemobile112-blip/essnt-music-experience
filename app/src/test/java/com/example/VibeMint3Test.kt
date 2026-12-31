@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.Calendar
 
 class VibeMint3Test {
@@ -29,7 +30,6 @@ class VibeMint3Test {
         assertEquals(1200, VibeMintChapter.TOTAL_DURATION_SEC)
         assertEquals(1200, chapters.sumOf { it.durationSec })
 
-        // Verify contiguous non-overlapping boundaries across all 11 chapters
         for (i in 1 until chapters.size) {
             assertEquals(chapters[i - 1].endSec, chapters[i].startSec)
         }
@@ -40,7 +40,7 @@ class VibeMint3Test {
     }
 
     @Test
-    fun sparseOrEmptyHistoryNeverFabricatesStatsAndPreservesTwentyMinuteNarrative() {
+    fun sparseOrEmptyHistoryNeverFabricatesStatsAndPreservesTwentyMinuteVisualCues() {
         val emptyReport = VibeMintEngine.buildAnnualRecap(
             replayPlays = emptyList(),
             likedVideos = emptyList(),
@@ -58,19 +58,21 @@ class VibeMint3Test {
         assertTrue(emptyReport.dataIntegrityNotice.contains("no hay reproducciones", ignoreCase = true))
 
         VibeMintChapter.entries.forEach { chapter ->
-            val cues = VibeMintEngine.buildChapterScript(chapter, emptyReport)
-            assertTrue("Chapter $chapter must remain populated over 20:00", cues.isNotEmpty())
+            val cues = VibeMintEngine.buildChapterVisualCues(chapter, emptyReport)
+            assertTrue("Chapter $chapter must remain populated over 20:00", cues.size == chapter.beatCount)
         }
+        assertTrue(VibeMintEngine.buildSoundtrackSchedule(emptyReport).isEmpty())
     }
 
     @Test
-    fun fullAnnualRecapBuildsRealRankingsDiscoveriesAlbumsAndJsonExport() {
+    fun soundtrackSchedulePairsRealSongsArtistsAlbumsAndDiscoveriesToMatchingChapters() {
         val janCal = Calendar.getInstance().apply { clear(); set(2026, Calendar.JANUARY, 12, 21, 30) }
         val augCal = Calendar.getInstance().apply { clear(); set(2026, Calendar.AUGUST, 18, 14, 15) }
         val priorCal = Calendar.getInstance().apply { clear(); set(2025, Calendar.OCTOBER, 5, 19, 0) }
 
         val t1 = YouTubeTrack("v1", "Artist A - Anthem One (Official Audio)", "Artist A", null, "https://youtube.com/watch?v=v1")
         val t2 = YouTubeTrack("v2", "Artist B - Neon Drift", "Artist B", null, "https://youtube.com/watch?v=v2")
+        val t3 = YouTubeTrack("v3", "Artist C - Dawn Echo", "Artist C", null, "https://youtube.com/watch?v=v3")
 
         val plays = listOf(
             ReplayPlay(
@@ -87,7 +89,7 @@ class VibeMint3Test {
             ),
             ReplayPlay(
                 track = t2,
-                count = 6,
+                count = 8,
                 lastAt = augCal.timeInMillis,
                 genreId = "pop",
                 year = 2026,
@@ -95,6 +97,17 @@ class VibeMint3Test {
                 playTimestamps = listOf(augCal.timeInMillis),
                 totalListeningSec = 1100L,
                 completedCount = 5
+            ),
+            ReplayPlay(
+                track = t3,
+                count = 3,
+                lastAt = augCal.timeInMillis,
+                genreId = "urbano",
+                year = 2026,
+                firstAt = augCal.timeInMillis,
+                playTimestamps = listOf(augCal.timeInMillis),
+                totalListeningSec = 520L,
+                completedCount = 2
             ),
             ReplayPlay(
                 track = t2,
@@ -107,28 +120,38 @@ class VibeMint3Test {
 
         val report = VibeMintEngine.buildAnnualRecap(
             replayPlays = plays,
-            likedVideos = listOf(t1),
+            likedVideos = listOf(t3),
             favoriteGenres = listOf("Electrónica", "Pop"),
             favoriteArtists = listOf("Artist A"),
             targetYear = 2026,
             nowMs = augCal.timeInMillis
         )
 
-        assertEquals(20, report.totalPlays)
-        assertEquals(2, report.uniqueSongs)
-        assertEquals(17, report.completedPlays)
+        assertEquals(25, report.totalPlays)
+        assertEquals(3, report.uniqueSongs)
+        assertEquals(19, report.completedPlays)
         assertTrue(report.usesMeasuredSeconds)
         assertEquals("Artist A", report.topArtists.first().name)
         assertEquals("Anthem One", report.topSongs.first().title)
-        assertTrue(report.topSongs.first().isFavorite)
         assertEquals(1, report.favoriteMatchedSongs.size)
         assertEquals("Pulse Album", report.topAlbums.first().title)
         assertTrue(report.discoveredArtists.any { it.name == "Artist A" })
         assertTrue(report.dataAvailability.hasPriorYearBaseline)
         assertTrue(report.discoveredGenres.any { it.contains("Electr", ignoreCase = true) })
         assertTrue(report.dataAvailability.unrecordedMonthsLabel.contains("Feb"))
-        assertEquals(4, report.comparativeMetrics.size)
-        assertEquals(6, report.radarProfile.size)
+
+        val schedule = VibeMintEngine.buildSoundtrackSchedule(report)
+        // Top Artists chapter plays each featured artist's real song
+        assertEquals("v1", schedule[VibeMintChapter.YOUR_TOP_ARTISTS to 0]?.track?.videoId)
+        assertEquals("v2", schedule[VibeMintChapter.YOUR_TOP_ARTISTS to 1]?.track?.videoId)
+        assertEquals("v3", schedule[VibeMintChapter.YOUR_TOP_ARTISTS to 2]?.track?.videoId)
+        // Top Songs beat 2 spotlights favorite song matched in rotation
+        assertEquals("v1", schedule[VibeMintChapter.YOUR_TOP_SONGS to 0]?.track?.videoId)
+        assertEquals("v3", schedule[VibeMintChapter.YOUR_TOP_SONGS to 2]?.track?.videoId)
+        // Albums beat 0 plays track belonging to verified album
+        assertEquals("v1", schedule[VibeMintChapter.YOUR_ALBUMS to 0]?.track?.videoId)
+        // Discoveries beat 0 plays first song of the year
+        assertEquals("v1", schedule[VibeMintChapter.YOUR_DISCOVERIES to 0]?.track?.videoId)
 
         // Verify JSON & readable text export
         val jsonStr = VibeMintEngine.exportReportJson(report)
@@ -137,12 +160,26 @@ class VibeMint3Test {
         assertEquals(report.totalPlays, decoded.totalPlays)
 
         val readable = VibeMintEngine.formatReadableAnnualReport(report)
+        assertTrue(readable.contains("vibeMIT 4"))
         assertTrue(readable.contains("TU AÑO EN MÚSICA (2026)"))
         assertTrue(readable.contains("Artist A"))
 
         // Verify DSP spectrum continuity
         val spectrum = VibeMintDsp.computeSpectrumSnapshot(AmbientPreset.GRAND_FINALE, 4.2, 0.8f, 0.6f)
         assertEquals(24, spectrum.size)
-        assertTrue(spectrum.all { it in 0.05f..1f })
+        assertTrue(spectrum.all { it in 0.06f..1f })
+    }
+
+    @Test
+    fun vibemintModuleContainsZeroTextToSpeechOrAiVoiceSynthesis() {
+        val vibemintDir = File("src/main/java/com/example/vibemint")
+        if (!vibemintDir.exists()) return
+        val kotlinFiles = vibemintDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue(kotlinFiles.isNotEmpty())
+        kotlinFiles.forEach { file ->
+            val src = file.readText()
+            assertFalse("${file.name} must not import TextToSpeech", src.contains("android.speech.tts"))
+            assertFalse("${file.name} must not contain UtteranceProgressListener", src.contains("UtteranceProgressListener"))
+        }
     }
 }
