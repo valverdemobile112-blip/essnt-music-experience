@@ -1,7 +1,6 @@
 package com.example.vibemint
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,11 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.DataObject
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,7 +40,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,33 +57,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.YouTubeTrack
+import com.example.ui.components.RemoteCoverImage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class ReportTab(val label: String) {
+private enum class AnnualReportTab(val label: String) {
     SUMMARY("Resumen"),
-    CHARTS("Gráficos"),
-    CATEGORIES("Categorías"),
-    RECOMMENDATIONS("Rutas"),
-    HISTORY("Guardados")
+    RANKINGS("Rankings"),
+    MONTHS("Meses"),
+    STATS("Estadísticas"),
+    SAVED("Guardados")
 }
 
 @Composable
 fun VibeMintReportScreen(
-    report: VibeMintReport,
-    savedReports: List<VibeMintReport>,
+    report: VibeMintAnnualReport,
+    savedReports: List<VibeMintAnnualReport>,
     isSaved: Boolean,
-    onSaveReport: (VibeMintReport) -> Unit,
-    onSelectSavedReport: (VibeMintReport) -> Unit,
-    onExploreQuery: (String) -> Unit,
-    onRestartExperience: () -> Unit,
+    onSaveReport: (VibeMintAnnualReport) -> Unit,
+    onSelectSavedReport: (VibeMintAnnualReport) -> Unit,
+    onPlayTrack: (YouTubeTrack, String) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onRestartVideo: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    var activeTab by remember { mutableStateOf(ReportTab.SUMMARY) }
-    var expandedCategoryId by remember { mutableStateOf<String?>(report.categoryScores.firstOrNull()?.id) }
-    var showConsistencyMethod by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(AnnualReportTab.SUMMARY) }
 
     Box(
         modifier = Modifier
@@ -102,7 +98,6 @@ fun VibeMintReportScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top bar with unmodified official VIBEATS logo
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -113,17 +108,13 @@ fun VibeMintReportScreen(
                     onClick = onClose,
                     modifier = Modifier.testTag("vibemint3_report_close")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = VibeMintPalette.CrispWhite
-                    )
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver al video", tint = VibeMintPalette.CrispWhite)
                 }
                 Image(
                     painter = painterResource(id = R.drawable.vibeats_logo_v2),
                     contentDescription = "Logo oficial VIBEATS",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(32.dp)
                 )
                 Column(
                     modifier = Modifier
@@ -131,12 +122,12 @@ fun VibeMintReportScreen(
                         .padding(horizontal = 10.dp)
                 ) {
                     Text(
-                        text = "vibeMINT 3 · INFORME FINAL",
-                        color = VibeMintPalette.Magenta,
+                        text = "vibeMINT 3 · INFORME ANUAL ${report.year}",
+                        color = VibeMintPalette.NeonPink,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                     )
                     Text(
-                        text = report.profileArchetype,
+                        text = report.identityArchetype,
                         color = VibeMintPalette.CrispWhite,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
@@ -144,18 +135,13 @@ fun VibeMintReportScreen(
                     )
                 }
                 IconButton(
-                    onClick = onRestartExperience,
+                    onClick = onRestartVideo,
                     modifier = Modifier.testTag("vibemint3_report_restart")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Replay,
-                        contentDescription = "Reiniciar vibeMINT 3",
-                        tint = VibeMintPalette.CrispWhite
-                    )
+                    Icon(Icons.Rounded.Replay, "Ver desde 00:00", tint = VibeMintPalette.CrispWhite)
                 }
             }
 
-            // Tab chips row (48dp touch height)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -163,7 +149,7 @@ fun VibeMintReportScreen(
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
-                ReportTab.entries.forEach { tab ->
+                AnnualReportTab.entries.forEach { tab ->
                     val selected = activeTab == tab
                     Box(
                         contentAlignment = Alignment.Center,
@@ -192,254 +178,215 @@ fun VibeMintReportScreen(
                 }
             }
 
-            // Main scrollable report body
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 when (activeTab) {
-                    ReportTab.SUMMARY -> {
+                    AnnualReportTab.SUMMARY -> {
                         item {
-                            ReportHeroCard(
-                                report = report,
-                                showMethodology = showConsistencyMethod,
-                                onToggleMethodology = { showConsistencyMethod = !showConsistencyMethod }
-                            )
-                        }
-                        item {
-                            SectionPanel(title = "Patrones observados") {
-                                report.observedPatterns.forEach { p ->
-                                    BulletLine(p, VibeMintPalette.ElectricBlue)
-                                }
-                            }
-                        }
-                        item {
-                            SectionPanel(title = "Historial real y trazabilidad") {
-                                Text(
-                                    text = report.realPlaybackSummary,
-                                    color = VibeMintPalette.MutedIce,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = report.methodologyDisclaimer,
-                                    color = VibeMintPalette.Magenta.copy(alpha = 0.9f),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
-                        item {
-                            SectionPanel(title = "Conclusiones principales") {
-                                report.conclusions.forEach { c ->
-                                    BulletLine(c, VibeMintPalette.NeonPink)
-                                }
-                            }
-                        }
-                    }
-
-                    ReportTab.CHARTS -> {
-                        item {
-                            SectionPanel(
-                                title = "Distribución de afinidad musical",
-                                subtitle = "Calculada a partir de tus selecciones de géneros (Cap. 3) y tu historial real cuando existe."
-                            ) {
-                                VibeAnimatedDonutChart(
-                                    items = report.dominantGenres,
-                                    centerValue = "${report.dominantGenres.size}",
-                                    centerSubtitle = "Familias"
-                                )
-                            }
-                        }
-                        item {
-                            SectionPanel(
-                                title = "Mapa radial multidimensional",
-                                subtitle = "Visión equilibrada de identidad, exploración, oído perceptivo, inmersión, expresión y consistencia."
-                            ) {
-                                VibeRadarChart(metrics = report.radarMetrics)
-                            }
-                        }
-                        item {
-                            SectionPanel(
-                                title = "Conexión emocional declarada",
-                                subtitle = "Peso relativo de los roles expresivos seleccionados en el Cap. 7."
-                            ) {
-                                VibeHorizontalBarChart(items = report.emotionalProfile)
-                            }
-                        }
-                        item {
-                            SectionPanel(
-                                title = "Contextos y hábitos de escucha",
-                                subtitle = "Escenarios principales declarados en el Cap. 6."
-                            ) {
-                                VibeHorizontalBarChart(items = report.listeningHabits)
-                            }
-                        }
-                        item {
-                            SectionPanel(
-                                title = "Comparación entre dimensiones",
-                                subtitle = "Equilibrio porcentual entre polos opuestos."
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    report.dimensions.forEach { dim ->
-                                        VibeComparativeBalanceBar(dimension = dim)
-                                    }
-                                }
-                            }
-                        }
-                        item {
-                            SectionPanel(
-                                title = "Evolución a lo largo del recorrido",
-                                subtitle = "Intensidad de participación desde el Cap. 1 al Cap. 11."
-                            ) {
-                                VibeTrendSparkline(points = report.trendPoints)
-                            }
-                        }
-                    }
-
-                    ReportTab.CATEGORIES -> {
-                        item {
-                            Text(
-                                text = "Toca cada categoría para inspeccionar cómo se calculó y qué datos la respaldan.",
-                                color = VibeMintPalette.MutedIce,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        items(report.categoryScores.size, key = { report.categoryScores[it].id }) { idx ->
-                            val cat = report.categoryScores[idx]
-                            val expanded = expandedCategoryId == cat.id
-                            val accent = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size]
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(VibeMintPalette.GlassDark)
-                                    .border(0.9.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                                    .clickable {
-                                        expandedCategoryId = if (expanded) null else cat.id
-                                    }
-                                    .padding(16.dp)
-                                    .testTag("vibemint3_category_${cat.id}")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = cat.name,
-                                            color = VibeMintPalette.CrispWhite,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
-                                        Text(
-                                            text = cat.dataSource,
-                                            color = accent,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                    Text(
-                                        text = "${cat.scorePct}%",
-                                        color = VibeMintPalette.CrispWhite,
-                                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                        contentDescription = if (expanded) "Contraer detalle" else "Expandir detalle",
-                                        tint = VibeMintPalette.MutedIce
-                                    )
-                                }
-                                AnimatedVisibility(visible = expanded) {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = cat.interpretation,
-                                            color = VibeMintPalette.CrispWhite,
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                        Text(
-                                            text = "Metodología: ${cat.methodology}",
-                                            color = VibeMintPalette.MutedIce,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    ReportTab.RECOMMENDATIONS -> {
-                        item {
-                            Text(
-                                text = "Rutas musicales fundamentadas en tus respuestas y preferencias de exploración:",
-                                color = VibeMintPalette.MutedIce,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        items(report.recommendations.size, key = { report.recommendations[it].searchQuery }) { idx ->
-                            val rec = report.recommendations[idx]
-                            val accent = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size]
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(VibeMintPalette.GlassDark)
-                                    .border(1.dp, accent.copy(alpha = 0.48f), RoundedCornerShape(20.dp))
-                                    .padding(16.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = rec.genreTag.uppercase(Locale.ROOT),
-                                        color = accent,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            ReportPanel(title = "${report.year} en cifras confirmadas") {
+                                Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
+                                    VibeMetricRing(report.completionRatePct, "Completas", VibeMintPalette.ElectricBlue, VibeMintPalette.Magenta)
+                                    VibeMetricRing(
+                                        percent = ((report.dataAvailability.recordedMonthsCount / 12f) * 100f).toInt().coerceIn(0, 100),
+                                        label = "Meses c/datos",
+                                        accentStart = VibeMintPalette.VibrantPurple,
+                                        accentEnd = VibeMintPalette.NeonPink
                                     )
                                 }
                                 Text(
-                                    text = rec.title,
+                                    text = "${report.totalPlays} reproducciones · ${report.uniqueSongs} canciones únicas · ${report.uniqueArtists} artistas · ${report.totalPlaybackMinutes} ${if (report.usesMeasuredSeconds) "min reales" else "min estimados"}",
                                     color = VibeMintPalette.CrispWhite,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                                 )
                                 Text(
-                                    text = rec.rationale,
+                                    text = "Días activos: ${report.activeDays} · Racha más larga: ${report.longestStreakDays} días",
                                     color = VibeMintPalette.MutedIce,
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                Button(
-                                    onClick = { onExploreQuery(rec.searchQuery) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accent,
-                                        contentColor = VibeMintPalette.CrispWhite
-                                    ),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("vibemint3_explore_rec_$idx")
-                                ) {
-                                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Explorar en VIBEATS")
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Identidad musical anual") {
+                                Text(report.identityArchetype, color = VibeMintPalette.NeonPink, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
+                                Text(report.identityDescription, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.bodyMedium)
+                                Text(report.declaredFavoritesSummary, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Momentos destacados (${report.year})") {
+                                report.highlightMoments.forEach { m ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White.copy(alpha = 0.05f))
+                                            .clickable {
+                                                m.sampleTrack?.let { onPlayTrack(it, "vibeMINT 3 · ${m.title}") }
+                                                    ?: m.artistToOpen?.let(onOpenArtist)
+                                            }
+                                            .padding(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("${m.chapterTitle} · ${m.badge}", color = VibeMintPalette.ElectricBlue, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                            Text(m.title, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                            Text(m.detail, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        IconButton(onClick = { VibeMintReportStorage.shareHighlightText(context, m, report.year) }) {
+                                            Icon(Icons.Rounded.Share, "Compartir momento", tint = VibeMintPalette.NeonPink)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Disponibilidad e integridad de datos") {
+                                Text(report.dataIntegrityNotice, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+
+                    AnnualReportTab.RANKINGS -> {
+                        item {
+                            ReportPanel(title = "Top Artistas (${report.topArtists.size})") {
+                                if (report.topArtists.isEmpty()) {
+                                    Text("Sin registros de artistas para ${report.year}.", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    report.topArtists.forEach { art ->
+                                        ReportMediaRow(
+                                            rank = art.rank,
+                                            title = art.name,
+                                            subtitle = "${art.plays} plays · ${art.sharePct}%",
+                                            imageUrl = art.coverUrl,
+                                            onClick = { onOpenArtist(art.name) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Top Canciones (${report.topSongs.size})") {
+                                if (report.topSongs.isEmpty()) {
+                                    Text("Sin registros de canciones para ${report.year}.", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    report.topSongs.forEach { song ->
+                                        ReportMediaRow(
+                                            rank = song.rank,
+                                            title = song.title,
+                                            subtitle = "${song.artist} · ${song.plays} plays" + if (song.isFavorite) " ♥" else "",
+                                            imageUrl = song.track.thumbnailUrl,
+                                            onClick = { onPlayTrack(song.track, "vibeMINT 3 · Informe ${report.year}") }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Álbumes Verificados (${report.topAlbums.size})") {
+                                if (report.topAlbums.isEmpty()) {
+                                    Text("No hay álbumes verificados disponibles para ${report.year}.", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    report.topAlbums.forEach { alb ->
+                                        ReportMediaRow(
+                                            rank = alb.rank,
+                                            title = alb.title,
+                                            subtitle = "${alb.artist} · ${alb.plays} plays",
+                                            imageUrl = alb.coverUrl,
+                                            onClick = {
+                                                alb.sampleTrack?.let { onPlayTrack(it, "vibeMINT 3 · ${alb.title}") }
+                                                    ?: onOpenArtist(alb.artist)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    ReportTab.HISTORY -> {
+                    AnnualReportTab.MONTHS -> {
+                        item {
+                            ReportPanel(title = "Actividad mes a mes · ${report.year}") {
+                                VibeMonthlyBarChart(months = report.monthlyBreakdown)
+                                Spacer(Modifier.height(6.dp))
+                                Text(report.evolutionNarrative, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.bodyMedium)
+                                Text(report.habitChangeSummary, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodySmall)
+                                Text(report.dataAvailability.unrecordedMonthsLabel, color = VibeMintPalette.ElectricBlue, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        items(report.monthlyBreakdown.size) { idx ->
+                            val m = report.monthlyBreakdown[idx]
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(VibeMintPalette.GlassDark)
+                                    .border(0.7.dp, VibeMintPalette.SubtleBorder, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(m.fullLabel, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        text = if (m.hasRecords) {
+                                            listOfNotNull(m.topArtist?.let { "Artista: $it" }, m.topGenre?.let { "Género: $it" }).joinToString(" · ")
+                                                .ifBlank { "${m.plays} reproducciones registradas" }
+                                        } else {
+                                            "Sin registros en VIBEATS"
+                                        },
+                                        color = if (m.hasRecords) VibeMintPalette.MutedIce else VibeMintPalette.MutedIce.copy(alpha = 0.55f),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                Text(
+                                    text = if (m.hasRecords) "${m.plays} plays" else "—",
+                                    color = if (m.hasRecords) VibeMintPalette.NeonPink else VibeMintPalette.MutedIce.copy(alpha = 0.45f),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
+
+                    AnnualReportTab.STATS -> {
+                        if (report.topGenres.isNotEmpty()) {
+                            item {
+                                ReportPanel(title = "Distribución de géneros") {
+                                    VibeAnimatedDonutChart(
+                                        items = report.topGenres.map { LabelPercent(it.name, it.sharePct, it.colorIndex) },
+                                        centerValue = "${report.topGenres.size}",
+                                        centerSubtitle = "Géneros"
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Perfil radial de ${report.year}") {
+                                VibeRadarChart(metrics = report.radarProfile)
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Ritmo horario (00h–23h)") {
+                                VibeHourlyPulseChart(hourBuckets = report.hourBuckets)
+                            }
+                        }
+                        item {
+                            ReportPanel(title = "Comparativas estadísticas") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    report.comparativeMetrics.forEach { VibeComparativeBalanceBar(it) }
+                                }
+                            }
+                        }
+                    }
+
+                    AnnualReportTab.SAVED -> {
                         if (savedReports.isEmpty()) {
                             item {
-                                SectionPanel(title = "Informes guardados en este dispositivo") {
-                                    Text(
-                                        text = "Todavía no has guardado informes. Pulsa 'Guardar' abajo para conservar este perfil en tu historial local.",
-                                        color = VibeMintPalette.MutedIce,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
+                                ReportPanel(title = "Historial de informes anuales") {
+                                    Text("Aún no hay informes guardados en este dispositivo. Usa el botón Guardar inferior para conservar esta edición.", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                         } else {
@@ -453,31 +400,15 @@ fun VibeMintReportScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(if (isCurrent) VibeMintPalette.GlassElevated else VibeMintPalette.GlassDark)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isCurrent) VibeMintPalette.Magenta else VibeMintPalette.SubtleBorder,
-                                            shape = RoundedCornerShape(16.dp)
-                                        )
+                                        .border(1.dp, if (isCurrent) VibeMintPalette.Magenta else VibeMintPalette.SubtleBorder, RoundedCornerShape(16.dp))
                                         .clickable { onSelectSavedReport(item) }
                                         .padding(14.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.profileArchetype,
-                                            color = VibeMintPalette.CrispWhite,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                        )
-                                        Text(
-                                            text = "$dateStr · Consistencia ${item.consistencyIndexPct}%",
-                                            color = VibeMintPalette.MutedIce,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
+                                        Text("${item.year} · ${item.identityArchetype}", color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                        Text("$dateStr · ${item.totalPlays} plays", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
                                     }
-                                    Text(
-                                        text = if (isCurrent) "Activo" else "Abrir",
-                                        color = VibeMintPalette.ElectricBlue,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                    )
+                                    Text(if (isCurrent) "Activo" else "Ver", color = VibeMintPalette.ElectricBlue, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
                                 }
                             }
                         }
@@ -485,30 +416,26 @@ fun VibeMintReportScreen(
                 }
             }
 
-            // Bottom Save & Export action bar (48dp touch targets)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(VibeMintPalette.DeepBlack.copy(alpha = 0.92f))
+                    .background(VibeMintPalette.DeepBlack.copy(alpha = 0.94f))
                     .border(0.6.dp, VibeMintPalette.SubtleBorder)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Button(
                     onClick = {
                         onSaveReport(report)
-                        Toast.makeText(context, "Informe vibeMINT 3 guardado", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Resumen anual guardado", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isSaved) VibeMintPalette.IntenseViolet else VibeMintPalette.ElectricBlue,
                         contentColor = VibeMintPalette.CrispWhite
                     ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("vibemint3_save_report_btn")
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("vibemint3_save_report_btn")
                 ) {
-                    Icon(Icons.Rounded.BookmarkAdded, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.BookmarkAdded, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (isSaved) "Guardado" else "Guardar", maxLines = 1)
                 }
@@ -516,28 +443,23 @@ fun VibeMintReportScreen(
                 OutlinedButton(
                     onClick = {
                         VibeMintReportStorage.exportAndShareReport(context, report, asJson = false)
-                            .onFailure { Toast.makeText(context, "No se pudo exportar el informe", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(context, "Error al compartir informe", Toast.LENGTH_SHORT).show() }
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("vibemint3_export_txt_btn")
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("vibemint3_export_txt_btn")
                 ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, tint = VibeMintPalette.CrispWhite, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Share, null, tint = VibeMintPalette.CrispWhite, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Exportar", color = VibeMintPalette.CrispWhite, maxLines = 1)
+                    Text("Compartir", color = VibeMintPalette.CrispWhite, maxLines = 1)
                 }
 
                 OutlinedButton(
                     onClick = {
                         VibeMintReportStorage.exportAndShareReport(context, report, asJson = true)
-                            .onFailure { Toast.makeText(context, "No se pudo exportar JSON", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(context, "Error al exportar JSON", Toast.LENGTH_SHORT).show() }
                     },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("vibemint3_export_json_btn")
+                    modifier = Modifier.height(48.dp).testTag("vibemint3_export_json_btn")
                 ) {
-                    Icon(Icons.Rounded.DataObject, contentDescription = "Exportar JSON", tint = VibeMintPalette.NeonPink, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.DataObject, "Exportar JSON", tint = VibeMintPalette.NeonPink, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -545,92 +467,7 @@ fun VibeMintReportScreen(
 }
 
 @Composable
-private fun ReportHeroCard(
-    report: VibeMintReport,
-    showMethodology: Boolean,
-    onToggleMethodology: () -> Unit
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        VibeMintPalette.ElectricBlue.copy(alpha = 0.22f),
-                        VibeMintPalette.IntenseViolet.copy(alpha = 0.26f),
-                        VibeMintPalette.NeonPink.copy(alpha = 0.20f)
-                    )
-                )
-            )
-            .border(1.dp, VibeMintPalette.Magenta.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
-            .padding(18.dp)
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            VibeConsistencyRing(
-                percent = report.consistencyIndexPct,
-                label = "Consistencia",
-                accentStart = VibeMintPalette.ElectricBlue,
-                accentEnd = VibeMintPalette.Magenta
-            )
-            VibeConsistencyRing(
-                percent = if (report.perceptualMeasuredCount > 0) report.perceptualAccuracyPct else report.overallEngagementPct,
-                label = if (report.perceptualMeasuredCount > 0) "Percepción" else "Participación",
-                accentStart = VibeMintPalette.VibrantPurple,
-                accentEnd = VibeMintPalette.NeonPink
-            )
-            VibeConsistencyRing(
-                percent = if (report.rhythmSyncAccuracyPct > 0) report.rhythmSyncAccuracyPct else report.overallEngagementPct,
-                label = if (report.rhythmSyncAccuracyPct > 0) "Pulso rítmico" else "Progreso MIT",
-                accentStart = VibeMintPalette.Magenta,
-                accentEnd = VibeMintPalette.ElectricBlue
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.Black.copy(alpha = 0.38f))
-                .clickable(onClick = onToggleMethodology)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            Icon(Icons.Rounded.Info, contentDescription = null, tint = VibeMintPalette.ElectricBlue, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "¿Cómo se calculó tu índice de consistencia?",
-                color = VibeMintPalette.CrispWhite,
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = if (showMethodology) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = VibeMintPalette.MutedIce
-            )
-        }
-
-        AnimatedVisibility(visible = showMethodology) {
-            Text(
-                text = report.consistencyExplanation,
-                color = VibeMintPalette.MutedIce,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    }
-}
-
-@Composable
-private fun SectionPanel(
-    title: String,
-    subtitle: String? = null,
-    content: @Composable () -> Unit
-) {
+private fun ReportPanel(title: String, content: @Composable () -> Unit) {
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
@@ -640,39 +477,37 @@ private fun SectionPanel(
             .border(0.8.dp, VibeMintPalette.SubtleBorder, RoundedCornerShape(20.dp))
             .padding(16.dp)
     ) {
-        Text(
-            text = title,
-            color = VibeMintPalette.CrispWhite,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-        )
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                color = VibeMintPalette.MutedIce,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
+        Text(title, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         content()
     }
 }
 
 @Composable
-private fun BulletLine(text: String, bulletColor: Color) {
+private fun ReportMediaRow(
+    rank: Int,
+    title: String,
+    subtitle: String,
+    imageUrl: String?,
+    onClick: () -> Unit
+) {
     Row(
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.04f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .padding(top = 6.dp)
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(bulletColor)
-        )
-        Text(
-            text = text,
-            color = VibeMintPalette.CrispWhite.copy(alpha = 0.92f),
-            style = MaterialTheme.typography.bodyMedium
-        )
+        Text("#$rank", color = VibeMintPalette.NeonPink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold), modifier = Modifier.width(28.dp))
+        if (!imageUrl.isNullOrBlank()) {
+            RemoteCoverImage(url = imageUrl, size = 38.dp, radius = 8.dp, contentDescription = title)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Rounded.PlayArrow, "Abrir", tint = VibeMintPalette.ElectricBlue, modifier = Modifier.size(18.dp))
     }
 }

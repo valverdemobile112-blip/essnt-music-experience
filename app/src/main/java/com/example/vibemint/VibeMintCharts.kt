@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -54,112 +53,111 @@ import kotlin.math.sin
 @Composable
 fun VibeStageVisualCanvas(
     chapter: VibeMintChapter,
+    chapterProgress: Float,
     spectrumBands: List<Float>,
     isPlaying: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val infinite = rememberInfiniteTransition(label = "stageWave")
+    val infinite = rememberInfiniteTransition(label = "vibeStageMotion")
     val phase by infinite.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isPlaying) 3200 else 6400, easing = LinearEasing),
+            animation = tween(durationMillis = if (isPlaying) 3600 else 7200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "wavePhase"
+        label = "vibeWavePhase"
     )
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val cx = w / 2f
-        val cy = h * 0.46f
+        val cx = w * (0.5f + 0.08f * sin(chapterProgress * PI * 2.0).toFloat())
+        val cy = h * 0.44f
 
-        // 1. Deep black ambient depth radial glows using official VIBEATS spectrum
-        drawRect(color = VibeMintPalette.Obsidian)
+        // Deep black canvas with shifting official-spectrum lighting halos
+        drawRect(color = VibeMintPalette.DeepBlack)
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(chapter.accentStart.copy(alpha = 0.30f), Color.Transparent),
-                center = Offset(cx - w * 0.18f, cy - h * 0.08f),
+                colors = listOf(chapter.accentStart.copy(alpha = 0.34f), Color.Transparent),
+                center = Offset(cx - w * 0.22f, cy - h * 0.14f),
+                radius = w * 0.78f
+            ),
+            radius = w * 0.78f,
+            center = Offset(cx - w * 0.22f, cy - h * 0.14f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(chapter.accentEnd.copy(alpha = 0.30f), Color.Transparent),
+                center = Offset(cx + w * 0.24f, cy + h * 0.14f),
                 radius = w * 0.72f
             ),
             radius = w * 0.72f,
-            center = Offset(cx - w * 0.18f, cy - h * 0.08f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(chapter.accentEnd.copy(alpha = 0.26f), Color.Transparent),
-                center = Offset(cx + w * 0.20f, cy + h * 0.10f),
-                radius = w * 0.65f
-            ),
-            radius = w * 0.65f,
-            center = Offset(cx + w * 0.20f, cy + h * 0.10f)
+            center = Offset(cx + w * 0.24f, cy + h * 0.14f)
         )
 
-        // 2. Concentric geometric depth rings
+        // Concentric depth geometry reactive to chapter audio energy
         val avgEnergy = spectrumBands.takeIf { it.isNotEmpty() }?.average()?.toFloat() ?: 0.25f
-        val baseRadius = min(w, h) * 0.26f
-        for (ring in 1..3) {
-            val r = baseRadius * (0.75f + ring * 0.42f + avgEnergy * 0.18f * sin(phase + ring))
+        val baseR = min(w, h) * 0.24f
+        for (ring in 1..4) {
+            val pulseR = baseR * (0.65f + ring * 0.36f + avgEnergy * 0.16f * sin(phase + ring * 0.9f))
             drawCircle(
                 color = VibeMintPalette.BrandSpectrum[(chapter.number + ring) % VibeMintPalette.BrandSpectrum.size]
-                    .copy(alpha = (0.22f / ring).coerceIn(0.05f, 0.25f)),
-                radius = r,
-                center = Offset(cx, cy),
-                style = Stroke(width = (2.4f / ring).dp.toPx())
+                    .copy(alpha = (0.20f / ring).coerceIn(0.04f, 0.22f)),
+                radius = pulseR,
+                center = Offset(w * 0.5f, cy),
+                style = Stroke(width = (2.2f / ring).dp.toPx())
             )
         }
 
-        // 3. Dual synchronized harmonic audio waveforms
-        val wavePathA = Path()
-        val wavePathB = Path()
-        val steps = 72
-        for (s in 0..steps) {
-            val frac = s / steps.toFloat()
+        // Dual aurora ribbon wave lines anchored in official VIBEATS gradient
+        val ribbonA = Path()
+        val ribbonB = Path()
+        val samples = 76
+        for (i in 0..samples) {
+            val frac = i / samples.toFloat()
             val x = frac * w
             val bandIdx = (frac * (spectrumBands.size - 1)).toInt().coerceIn(0, (spectrumBands.size - 1).coerceAtLeast(0))
-            val energy = spectrumBands.getOrElse(bandIdx) { 0.2f }
+            val e = spectrumBands.getOrElse(bandIdx) { 0.2f }
             val env = sin(frac * PI).toFloat()
-            val ampA = (16f + energy * 44f) * env * if (isPlaying) 1f else 0.45f
-            val ampB = (12f + energy * 32f) * env * if (isPlaying) 1f else 0.4f
-            val yA = cy + sin(frac * 10f + phase) * ampA
-            val yB = cy + cos(frac * 8f - phase * 1.3f) * ampB
-            if (s == 0) {
-                wavePathA.moveTo(x, yA)
-                wavePathB.moveTo(x, yB)
+            val ampA = (18f + e * 48f) * env * if (isPlaying) 1f else 0.45f
+            val ampB = (12f + e * 34f) * env * if (isPlaying) 1f else 0.40f
+            val yA = cy + sin(frac * 9f + phase + chapterProgress * 4f) * ampA
+            val yB = cy + cos(frac * 7f - phase * 1.25f) * ampB
+            if (i == 0) {
+                ribbonA.moveTo(x, yA)
+                ribbonB.moveTo(x, yB)
             } else {
-                wavePathA.lineTo(x, yA)
-                wavePathB.lineTo(x, yB)
+                ribbonA.lineTo(x, yA)
+                ribbonB.lineTo(x, yB)
             }
         }
         drawPath(
-            path = wavePathA,
+            path = ribbonA,
             brush = Brush.horizontalGradient(listOf(VibeMintPalette.ElectricBlue, VibeMintPalette.Magenta, VibeMintPalette.NeonPink)),
             style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
         )
         drawPath(
-            path = wavePathB,
-            brush = Brush.horizontalGradient(listOf(VibeMintPalette.VibrantPurple.copy(alpha = 0.7f), VibeMintPalette.ElectricBlue.copy(alpha = 0.7f))),
+            path = ribbonB,
+            brush = Brush.horizontalGradient(listOf(VibeMintPalette.VibrantPurple.copy(alpha = 0.72f), VibeMintPalette.ElectricBlue.copy(alpha = 0.72f))),
             style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        // 4. Bottom 24-band reactive frequency spectrum analyzer
+        // Bottom 24-band live audio spectrum analyzer
         val count = spectrumBands.size.coerceAtLeast(1)
-        val slotW = (w * 0.86f) / count
+        val slotW = (w * 0.88f) / count
         val barW = (slotW * 0.56f).coerceAtLeast(4f)
         val startX = (w - slotW * count) / 2f
-        val baselineY = h - 10.dp.toPx()
-        val maxBarH = h * 0.26f
+        val baselineY = h - 8.dp.toPx()
+        val maxH = h * 0.22f
 
-        spectrumBands.forEachIndexed { idx, value ->
-            val clamped = value.coerceIn(0.06f, 1f)
-            val bh = maxBarH * clamped
+        spectrumBands.forEachIndexed { idx, v ->
+            val bh = maxH * v.coerceIn(0.06f, 1f)
             val x = startX + idx * slotW + (slotW - barW) / 2f
-            val y = baselineY - bh
             val c = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size]
             drawRoundRect(
-                brush = Brush.verticalGradient(listOf(c, c.copy(alpha = 0.35f))),
-                topLeft = Offset(x, y),
+                brush = Brush.verticalGradient(listOf(c, c.copy(alpha = 0.28f))),
+                topLeft = Offset(x, baselineY - bh),
                 size = Size(barW, bh),
                 cornerRadius = CornerRadius(barW / 2f, barW / 2f)
             )
@@ -168,32 +166,26 @@ fun VibeStageVisualCanvas(
 }
 
 @Composable
-fun VibeConsistencyRing(
+fun VibeMetricRing(
     percent: Int,
     label: String,
     accentStart: Color = VibeMintPalette.ElectricBlue,
     accentEnd: Color = VibeMintPalette.NeonPink,
-    size: Dp = 96.dp,
+    size: Dp = 92.dp,
     modifier: Modifier = Modifier
 ) {
     val anim = remember { Animatable(0f) }
     LaunchedEffect(percent) {
-        anim.animateTo(
-            targetValue = (percent.coerceIn(0, 100) / 100f),
-            animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing)
-        )
+        anim.animateTo(percent.coerceIn(0, 100) / 100f, tween(850, easing = FastOutSlowInEasing))
     }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(size)
-        ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(size)) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val strokeW = 9.dp.toPx()
+                val strokeW = 8.5.dp.toPx()
                 val pad = strokeW / 2f
                 val arcSize = Size(this.size.width - strokeW, this.size.height - strokeW)
                 drawArc(
@@ -218,7 +210,7 @@ fun VibeConsistencyRing(
             Text(
                 text = "${(anim.value * 100).toInt()}%",
                 color = VibeMintPalette.CrispWhite,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -239,6 +231,7 @@ fun VibeAnimatedDonutChart(
     centerSubtitle: String,
     modifier: Modifier = Modifier
 ) {
+    if (items.isEmpty()) return
     val progress = remember { Animatable(0f) }
     LaunchedEffect(items) {
         progress.snapTo(0f)
@@ -250,12 +243,9 @@ fun VibeAnimatedDonutChart(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(136.dp)
-        ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(130.dp)) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 20.dp.toPx()
+                val stroke = 19.dp.toPx()
                 val pad = stroke / 2f
                 val arcSize = Size(size.width - stroke, size.height - stroke)
                 val total = items.sumOf { it.percent }.coerceAtLeast(1).toFloat()
@@ -267,7 +257,7 @@ fun VibeAnimatedDonutChart(
                         drawArc(
                             color = color,
                             startAngle = startAngle,
-                            sweepAngle = (sweep - 2.2f).coerceAtLeast(0.5f),
+                            sweepAngle = (sweep - 2f).coerceAtLeast(0.5f),
                             useCenter = false,
                             topLeft = Offset(pad, pad),
                             size = arcSize,
@@ -278,35 +268,16 @@ fun VibeAnimatedDonutChart(
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = centerValue,
-                    color = VibeMintPalette.CrispWhite,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
-                )
-                Text(
-                    text = centerSubtitle,
-                    color = VibeMintPalette.MutedIce,
-                    style = MaterialTheme.typography.labelSmall
-                )
+                Text(centerValue, color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
+                Text(centerSubtitle, color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
             }
         }
 
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.weight(1f)) {
             items.forEachIndexed { idx, entry ->
                 val color = VibeMintPalette.BrandSpectrum[(entry.colorIndex + idx) % VibeMintPalette.BrandSpectrum.size]
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(color)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(color))
                     Text(
                         text = entry.label,
                         color = VibeMintPalette.CrispWhite,
@@ -315,13 +286,118 @@ fun VibeAnimatedDonutChart(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    Text("${entry.percent}%", color = color, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VibeMonthlyBarChart(
+    months: List<MonthlyRecapEntry>,
+    modifier: Modifier = Modifier
+) {
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(months) {
+        anim.snapTo(0f)
+        anim.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+    }
+    val maxPlays = (months.maxOfOrNull { it.plays } ?: 1).coerceAtLeast(1)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.Bottom,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(128.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(VibeMintPalette.GlassDark.copy(alpha = 0.85f))
+                .border(0.8.dp, VibeMintPalette.SubtleBorder, RoundedCornerShape(16.dp))
+                .padding(horizontal = 10.dp, vertical = 12.dp)
+        ) {
+            months.forEachIndexed { idx, m ->
+                val frac = if (m.plays == 0) 0.04f else ((m.plays.toFloat() / maxPlays) * anim.value).coerceIn(0.10f, 1f)
+                val barColor = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size]
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (m.plays > 0) {
+                        Text(
+                            text = "${m.plays}",
+                            color = VibeMintPalette.CrispWhite,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.74f)
+                            .height((74f * frac).dp)
+                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                            .background(
+                                if (m.hasRecords) Brush.verticalGradient(listOf(barColor, barColor.copy(alpha = 0.45f)))
+                                else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.06f)))
+                            )
+                    )
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${entry.percent}%",
-                        color = color,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        text = m.shortLabel.take(1),
+                        color = if (m.hasRecords) VibeMintPalette.CrispWhite else VibeMintPalette.MutedIce.copy(alpha = 0.45f),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun VibeHourlyPulseChart(
+    hourBuckets: List<Int>,
+    modifier: Modifier = Modifier
+) {
+    if (hourBuckets.size < 24) return
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(hourBuckets) {
+        anim.snapTo(0f)
+        anim.animateTo(1f, tween(850, easing = FastOutSlowInEasing))
+    }
+    val maxVal = (hourBuckets.maxOrNull() ?: 1).coerceAtLeast(1)
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(86.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(VibeMintPalette.GlassDark.copy(alpha = 0.85f))
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            val slotW = size.width / 24f
+            val barW = (slotW * 0.62f).coerceAtLeast(3f)
+            hourBuckets.forEachIndexed { hr, cnt ->
+                val norm = if (cnt <= 0) 0.05f else ((cnt.toFloat() / maxVal) * anim.value).coerceIn(0.10f, 1f)
+                val bh = size.height * norm
+                val x = hr * slotW + (slotW - barW) / 2f
+                val c = VibeMintPalette.BrandSpectrum[(hr / 5) % VibeMintPalette.BrandSpectrum.size]
+                drawRoundRect(
+                    color = if (cnt > 0) c else Color.White.copy(alpha = 0.14f),
+                    topLeft = Offset(x, size.height - bh),
+                    size = Size(barW, bh),
+                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text("00h", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
+            Text("06h", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
+            Text("12h", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
+            Text("18h", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
+            Text("23h", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -335,26 +411,17 @@ fun VibeRadarChart(
     val anim = remember { Animatable(0f) }
     LaunchedEffect(metrics) {
         anim.snapTo(0f)
-        anim.animateTo(1f, tween(950, easing = FastOutSlowInEasing))
+        anim.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
     }
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(224.dp)
-        ) {
-            Canvas(modifier = Modifier.size(196.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.fillMaxWidth()) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().height(206.dp)) {
+            Canvas(modifier = Modifier.size(184.dp)) {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
                 val maxR = min(cx, cy) * 0.88f
                 val count = metrics.size
 
-                // Concentric grid polygons
                 for (level in 1..4) {
                     val r = maxR * (level / 4f)
                     val gridPath = Path()
@@ -365,14 +432,8 @@ fun VibeRadarChart(
                         if (i == 0) gridPath.moveTo(x, y) else gridPath.lineTo(x, y)
                     }
                     gridPath.close()
-                    drawPath(
-                        path = gridPath,
-                        color = Color.White.copy(alpha = 0.13f),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
+                    drawPath(gridPath, color = Color.White.copy(alpha = 0.13f), style = Stroke(width = 1.dp.toPx()))
                 }
-
-                // Spokes
                 for (i in 0 until count) {
                     val angle = -PI / 2.0 + (2.0 * PI * i / count)
                     drawLine(
@@ -383,18 +444,16 @@ fun VibeRadarChart(
                     )
                 }
 
-                // Data polygon
                 val polyPath = Path()
                 val pts = mutableListOf<Offset>()
                 metrics.forEachIndexed { idx, m ->
-                    val ratio = (m.percent.coerceIn(10, 100) / 100f) * anim.value
+                    val ratio = (m.percent.coerceIn(6, 100) / 100f) * anim.value
                     val angle = -PI / 2.0 + (2.0 * PI * idx / count)
                     val pt = Offset(cx + (maxR * ratio * cos(angle)).toFloat(), cy + (maxR * ratio * sin(angle)).toFloat())
                     pts.add(pt)
                     if (idx == 0) polyPath.moveTo(pt.x, pt.y) else polyPath.lineTo(pt.x, pt.y)
                 }
                 polyPath.close()
-
                 drawPath(
                     path = polyPath,
                     brush = Brush.linearGradient(
@@ -405,48 +464,28 @@ fun VibeRadarChart(
                         )
                     )
                 )
-                drawPath(
-                    path = polyPath,
-                    brush = VibeMintPalette.BrandGradient,
-                    style = Stroke(width = 2.4.dp.toPx())
-                )
+                drawPath(polyPath, brush = VibeMintPalette.BrandGradient, style = Stroke(width = 2.4.dp.toPx()))
                 pts.forEachIndexed { idx, pt ->
                     drawCircle(
                         color = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size],
-                        radius = 4.5.dp.toPx(),
+                        radius = 4.dp.toPx(),
                         center = pt
                     )
                 }
             }
         }
-
-        // Axis value chips cleanly displayed without overlapping geometry
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            metrics.take(3).forEachIndexed { idx, m ->
-                RadarLegendBadge(m, idx, Modifier.weight(1f))
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            metrics.take(3).forEachIndexed { idx, m -> RadarBadgeChip(m, idx, Modifier.weight(1f)) }
         }
         Spacer(Modifier.height(6.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            metrics.drop(3).take(3).forEachIndexed { idx, m ->
-                RadarLegendBadge(m, idx + 3, Modifier.weight(1f))
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            metrics.drop(3).take(3).forEachIndexed { idx, m -> RadarBadgeChip(m, idx + 3, Modifier.weight(1f)) }
         }
     }
 }
 
 @Composable
-private fun RadarLegendBadge(
-    item: LabelPercent,
-    idx: Int,
-    modifier: Modifier = Modifier
-) {
+private fun RadarBadgeChip(item: LabelPercent, idx: Int, modifier: Modifier = Modifier) {
     val accent = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size]
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +493,7 @@ private fun RadarLegendBadge(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(Color.White.copy(alpha = 0.06f))
-            .border(0.7.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(10.dp))
+            .border(0.7.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(10.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Text(
@@ -465,122 +504,49 @@ private fun RadarLegendBadge(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        Text(
-            text = "${item.percent}%",
-            color = accent,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-        )
-    }
-}
-
-@Composable
-fun VibeHorizontalBarChart(
-    items: List<LabelPercent>,
-    modifier: Modifier = Modifier
-) {
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(items) {
-        anim.snapTo(0f)
-        anim.animateTo(1f, tween(800, easing = FastOutSlowInEasing))
-    }
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        items.forEachIndexed { idx, item ->
-            val startColor = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size]
-            val endColor = VibeMintPalette.BrandSpectrum[(idx + 1) % VibeMintPalette.BrandSpectrum.size]
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = item.label,
-                        color = VibeMintPalette.CrispWhite,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${item.percent}%",
-                        color = endColor,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.09f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth((item.percent.coerceIn(0, 100) / 100f) * anim.value)
-                            .height(10.dp)
-                            .clip(CircleShape)
-                            .background(Brush.horizontalGradient(listOf(startColor, endColor)))
-                    )
-                }
-            }
-        }
+        Text("${item.percent}%", color = accent, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
     }
 }
 
 @Composable
 fun VibeComparativeBalanceBar(
-    dimension: DimensionComparison,
+    metric: HabitComparisonMetric,
     modifier: Modifier = Modifier
 ) {
     val anim = remember { Animatable(0.5f) }
-    LaunchedEffect(dimension.rightPct) {
-        anim.animateTo(dimension.rightPct.coerceIn(5, 95) / 100f, tween(780, easing = FastOutSlowInEasing))
+    LaunchedEffect(metric.rightPct) {
+        anim.animateTo(metric.rightPct.coerceIn(5, 95) / 100f, tween(800, easing = FastOutSlowInEasing))
     }
-    val leftPct = 100 - dimension.rightPct
+    val leftPct = 100 - metric.rightPct
 
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(VibeMintPalette.GlassDark.copy(alpha = 0.85f))
+            .background(VibeMintPalette.GlassDark.copy(alpha = 0.88f))
             .border(0.8.dp, VibeMintPalette.SubtleBorder, RoundedCornerShape(16.dp))
             .padding(14.dp)
     ) {
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = "${dimension.leftLabel} · $leftPct%",
+                text = "${metric.leftLabel} · $leftPct%",
                 color = VibeMintPalette.ElectricBlue,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
             )
             Text(
-                text = "${dimension.rightPct}% · ${dimension.rightLabel}",
+                text = "${metric.rightPct}% · ${metric.rightLabel}",
                 color = VibeMintPalette.NeonPink,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
             )
         }
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(14.dp)
-        ) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(12.dp)) {
             val w = size.width
             val h = size.height
             val splitX = w * anim.value
+            drawRoundRect(color = Color.White.copy(alpha = 0.10f), cornerRadius = CornerRadius(h / 2f, h / 2f), size = Size(w, h))
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.10f),
-                cornerRadius = CornerRadius(h / 2f, h / 2f),
-                size = Size(w, h)
-            )
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    listOf(VibeMintPalette.ElectricBlue, VibeMintPalette.VibrantPurple, VibeMintPalette.NeonPink)
-                ),
+                brush = Brush.horizontalGradient(listOf(VibeMintPalette.ElectricBlue, VibeMintPalette.VibrantPurple, VibeMintPalette.NeonPink)),
                 topLeft = Offset(0f, 0f),
                 size = Size(splitX.coerceAtLeast(h), h),
                 cornerRadius = CornerRadius(h / 2f, h / 2f)
@@ -592,86 +558,9 @@ fun VibeComparativeBalanceBar(
             )
         }
         Text(
-            text = dimension.methodology,
-            color = VibeMintPalette.MutedIce.copy(alpha = 0.82f),
+            text = metric.methodology,
+            color = VibeMintPalette.MutedIce.copy(alpha = 0.85f),
             style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp)
         )
-    }
-}
-
-@Composable
-fun VibeTrendSparkline(
-    points: List<Int>,
-    modifier: Modifier = Modifier
-) {
-    if (points.size < 2) return
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(points) {
-        anim.snapTo(0f)
-        anim.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
-    }
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(110.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            val padY = 12.dp.toPx()
-            val usableH = (h - padY * 2f).coerceAtLeast(10f)
-            val linePath = Path()
-            val fillPath = Path()
-
-            points.forEachIndexed { idx, value ->
-                val x = (idx.toFloat() / (points.size - 1)) * w
-                val norm = (value.coerceIn(0, 100) / 100f) * anim.value
-                val y = padY + usableH * (1f - norm)
-                if (idx == 0) {
-                    linePath.moveTo(x, y)
-                    fillPath.moveTo(x, h)
-                    fillPath.lineTo(x, y)
-                } else {
-                    linePath.lineTo(x, y)
-                    fillPath.lineTo(x, y)
-                }
-                if (idx == points.lastIndex) {
-                    fillPath.lineTo(x, h)
-                    fillPath.close()
-                }
-            }
-
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
-                    listOf(VibeMintPalette.Magenta.copy(alpha = 0.35f), Color.Transparent)
-                )
-            )
-            drawPath(
-                path = linePath,
-                brush = VibeMintPalette.BrandGradient,
-                style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round)
-            )
-            points.forEachIndexed { idx, value ->
-                val x = (idx.toFloat() / (points.size - 1)) * w
-                val norm = (value.coerceIn(0, 100) / 100f) * anim.value
-                val y = padY + usableH * (1f - norm)
-                drawCircle(
-                    color = VibeMintPalette.BrandSpectrum[idx % VibeMintPalette.BrandSpectrum.size],
-                    radius = 3.5.dp.toPx(),
-                    center = Offset(x, y)
-                )
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Cap. 1", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
-            Text("Evolución por capítulo", color = VibeMintPalette.CrispWhite, style = MaterialTheme.typography.labelSmall)
-            Text("Cap. 11", color = VibeMintPalette.MutedIce, style = MaterialTheme.typography.labelSmall)
-        }
     }
 }

@@ -739,12 +739,12 @@ fun EssntApp(
             )
             is Route.VibeMint3 -> VibeMintStageScreen(
                 state = state,
-                onExploreQuery = { query ->
-                    backStack.clear()
-                    backStack.add(Route.Tabs)
-                    currentTab = MainTab.SEARCH
-                    store.updateSearchQuery(query)
-                    store.searchYouTube(query)
+                onPlayTrack = { track, src ->
+                    store.playYouTubeQueue(listOf(track), 0, src)
+                },
+                onOpenArtist = { name ->
+                    store.loadArtistProfile(name)
+                    push(Route.ArtistProfile(name))
                 },
                 onClose = { pop() }
             )

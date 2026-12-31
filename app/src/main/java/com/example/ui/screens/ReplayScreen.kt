@@ -556,12 +556,12 @@ fun ReplayScreen(
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
                                     )
                                     Text(
-                                        text = "Music Intelligence Experience",
+                                        text = "Tu Año en Música · 20:00",
                                         color = Color.White,
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                     )
                                     Text(
-                                        text = "12 capítulos audiovisuales · pruebas auditivas e informe",
+                                        text = "11 capítulos audiovisuales · estadísticas 100 % reales",
                                         color = Color.White.copy(alpha = 0.88f),
                                         style = MaterialTheme.typography.labelSmall
                                     )
@@ -1050,7 +1050,7 @@ fun ReplayScreen(
                                     .testTag("vibemint3_launch_card_end")
                             ) {
                                 Text(
-                                    text = "Abrir vibeMINT 3 · Test Musical Interactivo",
+                                    text = "Abrir vibeMINT 3 · Tu Año en Música (20:00)",
                                     color = Color.White,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     modifier = Modifier.weight(1f)

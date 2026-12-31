@@ -7,16 +7,21 @@ import com.example.data.Catalog
 import com.example.data.ReplayPlay
 import com.example.data.ReplayStats
 import com.example.data.VibeMintCalendar
+import com.example.data.YouTubeTrack
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 object VibeMintEngine {
+
+    private val MonthFullNames = listOf(
+        "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+        "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+    )
 
     private val jsonFormat = Json {
         ignoreUnknownKeys = true
@@ -25,538 +30,671 @@ object VibeMintEngine {
     }
 
     /**
-     * Computes a 100% deterministic, transparent vibeMINT 3 individual report.
-     * Never fabricates metrics and never frames music taste as a psychological diagnosis.
+     * Builds the complete vibeMINT 3 Annual Music Recap exclusively from real VIBEATS data.
+     * Never fabricates plays, timestamps, albums, or metrics when records are unavailable.
      */
-    fun computeReport(
-        responses: Map<String, PromptResponse>,
+    fun buildAnnualRecap(
         replayPlays: List<ReplayPlay>,
-        durationSecCompleted: Int,
+        likedVideos: List<YouTubeTrack> = emptyList(),
+        favoriteGenres: List<String> = emptyList(),
+        favoriteArtists: List<String> = emptyList(),
+        resolvedAlbums: Map<String, Pair<String, String?>> = emptyMap(),
+        artistAvatars: Map<String, String> = emptyMap(),
+        targetYear: Int? = null,
         nowMs: Long = System.currentTimeMillis()
-    ): VibeMintReport {
-        val prompts = VibeMintQuestionBank.buildSessionPrompts(
-            responses = responses,
-            hasRealPlaybackHistory = replayPlays.isNotEmpty()
-        )
-        val answeredCount = responses.size
-        val engagementPct = ((answeredCount.toFloat() / prompts.size.coerceAtLeast(1)) * 100f)
-            .roundToInt()
-            .coerceIn(0, 100)
+    ): VibeMintAnnualReport {
+        val year = targetYear ?: VibeMintCalendar.currentState(nowMs).year
+        val baseSummary = ReplayStats.summarize(replayPlays, year)
+        val yearPlays = replayPlays.filter { ReplayStats.entryYear(it) == year && it.count > 0 }
+        val priorYearPlays = replayPlays.filter { ReplayStats.entryYear(it) < year && it.count > 0 }
+        val likedVideoIds = likedVideos.map { it.videoId }.toHashSet()
 
-        val focusRating = responses["welcome_focus"]?.ratingValue ?: 3
-        val noveltyRating = responses["disc_novelty_scale"]?.ratingValue ?: 3
-        val immersionRating = responses["listen_immersion_scale"]?.ratingValue ?: 3
-        val validationRating = responses["insights_reaction"]?.ratingValue ?: 4
+        val totalPlays = baseSummary.total
+        val totalMinutes = baseSummary.estimatedMinutes
+        val completionRatePct = if (totalPlays > 0) {
+            ((baseSummary.completedPlays.toFloat() / totalPlays) * 100f).roundToInt().coerceIn(0, 100)
+        } else 0
 
-        val discMode = responses["disc_mode"]?.selectedOptionIds?.firstOrNull() ?: "curator"
-        val energyPref = responses["id_pair_energy"]?.selectedOptionIds?.firstOrNull() ?: "dynamic"
-        val emoFocusPref = responses["emo_pair_focus"]?.selectedOptionIds?.firstOrNull() ?: "groove_sound"
-        val selectedGenres = responses["id_genres"]?.selectedOptionIds.orEmpty()
-        val listeningContexts = responses["listen_contexts"]?.selectedOptionIds.orEmpty()
-        val emotionalRoles = responses["emo_roles"]?.selectedOptionIds.orEmpty()
-        val persRoutes = responses["pers_routes"]?.selectedOptionIds.orEmpty()
+        val topArtists = baseSummary.top10Artists.mapIndexed { idx, rank ->
+            val key = rank.name.lowercase(Locale.ROOT)
+            ArtistStatEntry(
+                rank = idx + 1,
+                name = rank.name,
+                plays = rank.count,
+                sharePct = rank.sharePercent,
+                trackedMinutes = (rank.listeningSeconds / 60L).toInt(),
+                coverUrl = artistAvatars[key] ?: rank.track.thumbnailUrl,
+                sampleTrack = rank.track
+            )
+        }
 
-        // 1. Perceptual Accuracy (measured exclusively from real acoustic prompts in Ch 5 & Ch 8)
-        val perceptualResponses = listOfNotNull(
-            responses["perc_tempo"],
-            responses["perc_harmony"],
-            responses["chal_timbre"]
-        )
-        val perceptualCorrect = perceptualResponses.count { it.isPerceptualCorrect == true }
-        val perceptualMeasuredCount = perceptualResponses.size
-        val perceptualAccuracyPct = if (perceptualMeasuredCount > 0) {
-            ((perceptualCorrect.toFloat() / perceptualMeasuredCount) * 100f).roundToInt().coerceIn(0, 100)
+        val topSongs = baseSummary.top10Songs.mapIndexed { idx, rank ->
+            SongStatEntry(
+                rank = idx + 1,
+                title = rank.name,
+                artist = rank.subtitle,
+                plays = rank.count,
+                sharePct = rank.sharePercent,
+                trackedMinutes = (rank.listeningSeconds / 60L).toInt(),
+                isFavorite = rank.track.videoId in likedVideoIds,
+                track = rank.track
+            )
+        }
+
+        // Cross-reference favorite/liked songs played in target year
+        val favoriteMatchedSongs = yearPlays
+            .filter { it.track.videoId in likedVideoIds }
+            .sortedByDescending { it.count }
+            .take(8)
+            .mapIndexed { idx, play ->
+                val cleanTitle = ReplayStats.cleanSongTitle(play.track.title, play.track.channelTitle)
+                val artist = ReplayStats.primaryArtistName(play.track.title, play.track.channelTitle)
+                val share = ((play.count.toFloat() / totalPlays.coerceAtLeast(1)) * 100f).roundToInt().coerceIn(0, 100)
+                SongStatEntry(
+                    rank = idx + 1,
+                    title = cleanTitle,
+                    artist = artist,
+                    plays = play.count,
+                    sharePct = share,
+                    trackedMinutes = (play.totalListeningSec / 60L).toInt(),
+                    isFavorite = true,
+                    track = play.track
+                )
+            }
+
+        // Real albums combining embedded albumName + MusicMetadataApi verified resolution (never invented)
+        val albumGroups = linkedMapOf<String, MutableList<Pair<ReplayPlay, String?>>>()
+        yearPlays.forEach { play ->
+            val resolved = resolvedAlbums[play.track.videoId]
+            val verifiedAlbum = play.albumName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: resolved?.first?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@forEach
+            albumGroups.getOrPut(verifiedAlbum.lowercase(Locale.ROOT)) { mutableListOf() }
+                .add(play to resolved?.second)
+        }
+        val topAlbums = albumGroups.values.mapNotNull { group ->
+            val lead = group.maxByOrNull { it.first.count } ?: return@mapNotNull null
+            val resolved = resolvedAlbums[lead.first.track.videoId]
+            val albumTitle = lead.first.albumName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: resolved?.first?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@mapNotNull null
+            val playsSum = group.sumOf { it.first.count }
+            val share = ((playsSum.toFloat() / totalPlays.coerceAtLeast(1)) * 100f).roundToInt().coerceIn(0, 100)
+            AlbumStatEntry(
+                rank = 0,
+                title = albumTitle,
+                artist = ReplayStats.primaryArtistName(lead.first.track.title, lead.first.track.channelTitle),
+                plays = playsSum,
+                sharePct = share,
+                coverUrl = lead.second ?: lead.first.track.thumbnailUrl,
+                sampleTrack = lead.first.track
+            )
+        }.sortedWith(compareByDescending<AlbumStatEntry> { it.plays }.thenBy { it.title })
+            .take(10)
+            .mapIndexed { idx, entry -> entry.copy(rank = idx + 1) }
+
+        val topGenres = baseSummary.genres.mapIndexed { idx, rank ->
+            GenreShareEntry(
+                name = rank.name,
+                plays = rank.count,
+                sharePct = rank.sharePercent,
+                colorIndex = idx % VibeMintPalette.BrandSpectrum.size
+            )
+        }
+
+        val monthlyBreakdown = baseSummary.monthlyStats.map { ms ->
+            MonthlyRecapEntry(
+                monthIndex = ms.monthIndex,
+                shortLabel = ms.label,
+                fullLabel = MonthFullNames.getOrElse(ms.monthIndex) { ms.label },
+                plays = ms.plays,
+                minutes = ms.minutes,
+                topArtist = ms.topArtist,
+                topSong = ms.topSong,
+                topGenre = ms.topGenre,
+                hasRecords = ms.plays > 0
+            )
+        }
+
+        val discoveredArtists = baseSummary.newlyDiscoveredArtists.mapIndexed { idx, rank ->
+            val key = rank.name.lowercase(Locale.ROOT)
+            ArtistStatEntry(
+                rank = idx + 1,
+                name = rank.name,
+                plays = rank.count,
+                sharePct = rank.sharePercent,
+                trackedMinutes = (rank.listeningSeconds / 60L).toInt(),
+                coverUrl = artistAvatars[key] ?: rank.track.thumbnailUrl,
+                sampleTrack = rank.track
+            )
+        }
+
+        // New songs discovered in target year (not seen in priorYearPlays)
+        val priorVideoIds = priorYearPlays.map { it.track.videoId }.toHashSet()
+        val newSongsSample = yearPlays
+            .filter { it.track.videoId !in priorVideoIds }
+            .sortedWith(compareByDescending<ReplayPlay> { it.firstAt.takeIf { ts -> ts > 0L } ?: it.lastAt }.thenByDescending { it.count })
+            .take(8)
+            .mapIndexed { idx, play ->
+                SongStatEntry(
+                    rank = idx + 1,
+                    title = ReplayStats.cleanSongTitle(play.track.title, play.track.channelTitle),
+                    artist = ReplayStats.primaryArtistName(play.track.title, play.track.channelTitle),
+                    plays = play.count,
+                    sharePct = ((play.count.toFloat() / totalPlays.coerceAtLeast(1)) * 100f).roundToInt().coerceIn(0, 100),
+                    trackedMinutes = (play.totalListeningSec / 60L).toInt(),
+                    isFavorite = play.track.videoId in likedVideoIds,
+                    track = play.track
+                )
+            }
+
+        // Genres present in target year but absent in prior-year plays
+        val priorGenres = priorYearPlays.mapNotNull { ReplayStats.singleGenreName(it.genreId)?.lowercase(Locale.ROOT) }.toHashSet()
+        val discoveredGenres = yearPlays
+            .mapNotNull { ReplayStats.singleGenreName(it.genreId) }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .filter { it.lowercase(Locale.ROOT) !in priorGenres }
+            .take(6)
+
+        val firstSong = baseSummary.firstSong?.let { fs ->
+            SongStatEntry(
+                rank = 1,
+                title = fs.name,
+                artist = fs.subtitle,
+                plays = fs.count,
+                sharePct = fs.sharePercent,
+                trackedMinutes = (fs.listeningSeconds / 60L).toInt(),
+                isFavorite = fs.track.videoId in likedVideoIds,
+                track = fs.track
+            )
+        }
+
+        // Day part distribution normalized across real timestamps
+        val totalDayPartEvents = baseSummary.dayPartCounts.values.sum().coerceAtLeast(1)
+        val dayPartDistribution = if (baseSummary.dayPartCounts.values.sum() > 0) {
+            baseSummary.dayPartCounts.entries.mapIndexed { idx, (label, cnt) ->
+                LabelPercent(
+                    label = label,
+                    percent = ((cnt.toFloat() / totalDayPartEvents) * 100f).roundToInt().coerceIn(0, 100),
+                    colorIndex = idx % VibeMintPalette.BrandSpectrum.size
+                )
+            }
         } else {
-            0
+            emptyList()
         }
 
-        // 2. Rhythmic Sync Accuracy (measured directly from Ch 8 beat tap timestamps against 100 BPM)
-        val rhythmResp = responses["chal_rhythm_tap"]
-        val rhythmSyncPct = computeRhythmAccuracyPct(rhythmResp?.tappedBpm, rhythmResp?.targetBpm ?: 100f)
-
-        // 3. Real Playback Data Context (from VIBEATS ReplayStats, zero fabrication if empty)
-        val currentYear = VibeMintCalendar.currentState(nowMs).year
-        val replaySummary = if (replayPlays.isNotEmpty()) ReplayStats.summarize(replayPlays, currentYear) else null
-        val realPlaybackSummary = if (replaySummary != null && replaySummary.total > 0) {
-            val topArtist = replaySummary.top10Artists.firstOrNull()?.name ?: "varios artistas"
-            val topGenre = replaySummary.genres.firstOrNull()?.name ?: "mixto"
-            "Datos reales en VIBEATS ($currentYear): ${replaySummary.total} reproducciones, " +
-                "${replaySummary.unique} temas únicos (${replaySummary.estimatedMinutes} min), " +
-                "artista líder $topArtist y género más escuchado $topGenre."
-        } else {
-            "Sin historial previo en VIBEATS para contrastar en este dispositivo: todas las métricas de este informe provienen directamente de tus respuestas y pruebas auditivas de esta sesión."
-        }
-
-        // 4. Consistency Index (0..100%): checks logical alignment across declared choices
-        val consistencyPairs = mutableListOf<Pair<Int, String>>()
-        // Pair A: Discovery mode vs Novelty tolerance scale
-        val noveltyMatch = when (discMode) {
-            "explorer" -> if (noveltyRating >= 3) 94 else 56
-            "loyalist" -> if (noveltyRating <= 3) 92 else 58
-            "curator" -> if (noveltyRating in 2..4) 90 else 70
-            else -> 82
-        }
-        consistencyPairs.add(noveltyMatch to "Coherencia entre tu estilo de descubrimiento y tu tolerancia a la novedad")
-
-        // Pair B: Analytical focus vs Immersion continuity
-        val immersionMatch = (100 - abs(focusRating - immersionRating) * 14).coerceIn(45, 100)
-        consistencyPairs.add(immersionMatch to "Relación entre atención técnica declarada y escucha continua")
-
-        // Pair C: Energy preference vs selected emotional roles / genre tags
-        val hasHighEnergyRole = emotionalRoles.any { it == "euphoria" || it == "catharsis" } ||
-            selectedGenres.any { it == "electronic" || it == "urban" || it == "hiphop" }
-        val energyMatch = when {
-            energyPref == "dynamic" && hasHighEnergyRole -> 94
-            energyPref == "intimate" && !hasHighEnergyRole -> 92
-            else -> 72
-        }
-        consistencyPairs.add(energyMatch to "Afinidad entre carácter sonoro elegido y roles expresivos")
-
-        // Pair D: Validation self-rating if answered
-        if (responses["insights_reaction"] != null) {
-            consistencyPairs.add(((validationRating * 18) + 10).coerceIn(40, 100) to "Validación directa de tus primeros resultados")
-        }
-
-        val consistencyPct = consistencyPairs.map { it.first }.average().roundToInt().coerceIn(0, 100)
-        val consistencyExplanation =
-            "Calculado comparando ${consistencyPairs.size} pares cruzados de tus respuestas (descubrimiento vs novedad, atención vs continuidad y energía vs identidad). No es un test psicométrico, sino una medida de coherencia interna."
-
-        // 5. Dominant Genres distribution (derived purely from user's Ch 3 picks + optional Replay real genre boost)
-        val dominantGenres = buildGenreDistribution(selectedGenres, replaySummary?.genres.orEmpty())
-
-        // 6. Dimensions (Left vs Right percentage splits)
-        val explorationRightPct = when (discMode) {
-            "explorer" -> (55 + noveltyRating * 8).coerceIn(60, 96)
-            "loyalist" -> (18 + noveltyRating * 6).coerceIn(15, 52)
-            "curator" -> (42 + noveltyRating * 7).coerceIn(35, 80)
-            else -> (38 + noveltyRating * 8).coerceIn(35, 82)
-        }
-        val energyRightPct = when {
-            energyPref == "dynamic" && hasHighEnergyRole -> 78
-            energyPref == "dynamic" -> 66
-            hasHighEnergyRole -> 52
-            else -> 28
-        }
-        val melodyVsRhythmPct = computeRhythmVsMelodyPct(selectedGenres, emoFocusPref)
-        val analyticalRightPct = ((focusRating * 16) + (if (perceptualMeasuredCount > 0) perceptualAccuracyPct / 5 else 10)).coerceIn(20, 95)
-
-        val dimensions = listOf(
-            DimensionComparison(
-                id = "dim_exploration",
-                leftLabel = "Familiaridad",
-                rightLabel = "Exploración",
-                rightPct = explorationRightPct,
-                methodology = "Combina tu patrón de rotación en el Cap. 4 y tu escala de apertura experimental (1-5)."
-            ),
-            DimensionComparison(
-                id = "dim_energy",
-                leftLabel = "Calma y matiz",
-                rightLabel = "Energía e impulso",
-                rightPct = energyRightPct,
-                methodology = "Cruza tu comparativa de atmósfera del Cap. 3 con las familias de géneros y roles expresivos."
-            ),
-            DimensionComparison(
-                id = "dim_focus",
-                leftLabel = "Melodía y letra",
-                rightLabel = "Ritmo y pulso",
-                rightPct = melodyVsRhythmPct,
-                methodology = "Pondera si priorizas voz/atmósfera o groove percusivo entre Cap. 3 y Cap. 7."
-            ),
-            DimensionComparison(
-                id = "dim_analysis",
-                leftLabel = "Escucha intuitiva",
-                rightLabel = "Oído analítico",
-                rightPct = analyticalRightPct,
-                methodology = "Integra tu puntuación de análisis técnico (Cap. 2) con tu precisión real en las pruebas auditivas."
-            )
+        // Comparative deep metrics derived purely from real records
+        val comparativeMetrics = buildComparativeMetrics(
+            totalPlays = totalPlays,
+            uniqueSongs = baseSummary.unique,
+            topArtists = topArtists,
+            monthlyBreakdown = monthlyBreakdown,
+            hourBuckets = baseSummary.hourBuckets
         )
 
-        // 7. Category Scores
-        val identityPct = (55 + selectedGenres.size * 10).coerceIn(45, 95)
-        val discoveryPct = explorationRightPct
-        val immersionPct = (immersionRating * 20).coerceIn(20, 100)
-        val emotionalPct = (46 + emotionalRoles.size * 16).coerceIn(40, 96)
-        val perceptualDisplayPct = if (perceptualMeasuredCount > 0) perceptualAccuracyPct else 0
+        val radarProfile = buildRadarProfile(
+            totalPlays = totalPlays,
+            uniqueSongs = baseSummary.unique,
+            uniqueArtists = baseSummary.records?.uniqueArtistsCount ?: topArtists.size,
+            completionRatePct = completionRatePct,
+            activeDays = baseSummary.activeDays,
+            recordedMonths = monthlyBreakdown.count { it.hasRecords },
+            genreCount = topGenres.size
+        )
 
-        val categoryScores = listOf(
-            CategoryScore(
-                id = "cat_identity",
-                name = "Identidad Musical",
-                scorePct = identityPct,
-                dataSource = "Respuestas directas (Cap. 3)",
-                methodology = "Refleja amplitud y definición de tus familias sonoras elegidas (${selectedGenres.size} seleccionadas).",
-                interpretation = if (selectedGenres.size >= 3) "Identidad multifacética con cruce entre varios lenguajes sonoros." else "Preferencia focalizada en un núcleo sonoro claro."
-            ),
-            CategoryScore(
-                id = "cat_discovery",
-                name = "Impulso de Descubrimiento",
-                scorePct = discoveryPct,
-                dataSource = "Respuestas directas (Cap. 4)",
-                methodology = "Calculado a partir de tu estilo de rotación (${discMode}) y escala de sorpresa armónica ($noveltyRating/5).",
-                interpretation = if (discoveryPct >= 65) "Alta disposición a incorporar artistas y sonoridades poco familiares." else "Curaduría selectiva que privilegia solidez y cercanía estética."
-            ),
-            CategoryScore(
-                id = "cat_perception",
-                name = "Percepción Auditiva",
-                scorePct = perceptualDisplayPct,
-                dataSource = if (perceptualMeasuredCount > 0) "Pruebas auditivas reales (Cap. 5 y 8)" else "Sin pruebas completadas",
-                methodology = "Porcentaje exacto de aciertos ($perceptualCorrect/$perceptualMeasuredCount) en tempo, consonancia y brillo tímbrico.",
-                interpretation = when {
-                    perceptualMeasuredCount == 0 -> "No se completaron pruebas auditivas en esta sesión."
-                    perceptualDisplayPct >= 80 -> "Alta agudeza auditiva para discriminar cambios sutiles de pulso, armonía y timbre."
-                    perceptualDisplayPct >= 50 -> "Buena sensibilidad perceptiva general con margen para entrenar detalle tímbrico."
-                    else -> "Las pruebas acústicas sirven como punto de partida para explorar escucha crítica."
+        // Data availability audit (explicit distinction: confirmed vs unrecorded)
+        val unrecordedMonths = monthlyBreakdown.filter { !it.hasRecords }.map { it.shortLabel }
+        val recordedMonthsCount = 12 - unrecordedMonths.size
+        val unrecordedLabel = when {
+            unrecordedMonths.isEmpty() -> "Actividad registrada en los 12 meses de $year."
+            recordedMonthsCount == 0 -> "Sin marcas de tiempo mensuales registradas en este dispositivo durante $year."
+            else -> "Meses sin registros en VIBEATS: ${unrecordedMonths.joinToString(", ")} (no implica ausencia de escucha musical)."
+        }
+
+        val dataAvailability = DataAvailabilityStatus(
+            hasYearPlays = totalPlays > 0,
+            hasDetailedTimestamps = baseSummary.hasDetailedTimestamps,
+            hasTrackedDurationSec = baseSummary.usesTrackedDuration,
+            hasVerifiedAlbums = topAlbums.isNotEmpty(),
+            hasGenreTags = topGenres.isNotEmpty(),
+            hasPriorYearBaseline = priorYearPlays.isNotEmpty(),
+            hasLikedSongs = likedVideos.isNotEmpty(),
+            recordedMonthsCount = recordedMonthsCount,
+            unrecordedMonthsLabel = unrecordedLabel
+        )
+
+        val habitChangeSummary = buildHabitChangeSummary(monthlyBreakdown, baseSummary.dayPartCounts, baseSummary.records?.longestStreakDays ?: 0)
+        val evolutionNarrative = baseSummary.evolution?.summary
+            ?: if (recordedMonthsCount == 1) {
+                val activeMonth = monthlyBreakdown.firstOrNull { it.hasRecords }
+                "Tus registros confirmados de $year se concentran en ${activeMonth?.fullLabel ?: "un período"} con ${activeMonth?.plays ?: totalPlays} reproducciones."
+            } else {
+                "Aún no hay suficientes meses distintos con marcas de tiempo para comparar la evolución entre períodos de $year."
+            }
+
+        val declaredFavsSummary = buildString {
+            val parts = mutableListOf<String>()
+            if (favoriteGenres.isNotEmpty()) parts.add("Géneros declarados: ${favoriteGenres.take(4).joinToString(", ")}")
+            if (favoriteArtists.isNotEmpty()) parts.add("Artistas seguidos: ${favoriteArtists.take(4).joinToString(", ")}")
+            if (likedVideos.isNotEmpty()) parts.add("${likedVideos.size} canciones marcadas como Me Gusta")
+            if (parts.isEmpty()) append("Sin preferencias declaradas registradas aparte del historial de reproducción.")
+            else append(parts.joinToString(" · "))
+        }
+
+        val highlightMoments = buildHighlights(
+            year = year,
+            totalPlays = totalPlays,
+            totalMinutes = totalMinutes,
+            topArtists = topArtists,
+            topSongs = topSongs,
+            topAlbums = topAlbums,
+            topGenres = topGenres,
+            peakMonthLabel = baseSummary.records?.peakMonthLabel,
+            peakMonthPlays = baseSummary.records?.peakMonthPlays ?: 0,
+            peakDayLabel = baseSummary.records?.peakDayLabel,
+            peakDayPlays = baseSummary.records?.peakDayPlays ?: 0,
+            firstSong = firstSong
+        )
+
+        val dataIntegrityNotice = buildString {
+            append("Resumen generado exclusivamente con datos reales guardados en VIBEATS para $year. ")
+            if (!dataAvailability.hasYearPlays) {
+                append("Todavía no hay reproducciones de $year en este dispositivo; los contadores muestran 0 sin simular actividad. ")
+            } else {
+                if (!dataAvailability.hasTrackedDurationSec) {
+                    append("Los minutos totales se estiman a partir de tus $totalPlays reproducciones al no haber segundos acumulados suficientes. ")
                 }
-            ),
-            CategoryScore(
-                id = "cat_rhythm",
-                name = "Sincronización Rítmica",
-                scorePct = rhythmSyncPct,
-                dataSource = if (rhythmResp?.tappedBpm != null) "Medición interactiva de toques (Cap. 8)" else "Sin medición de pulso",
-                methodology = if (rhythmResp?.tappedBpm != null) {
-                    "Tu pulso medio medido fue ${rhythmResp.tappedBpm.roundToInt()} BPM frente a la referencia de 100 BPM."
-                } else {
-                    "Completa el desafío interactivo de toques en el Cap. 8 para obtener una medición real."
-                },
-                interpretation = if (rhythmSyncPct >= 75) "Estabilidad rítmica sólida siguiendo el metrónomo de referencia." else "Referencia base medida en tiempo real dentro del desafío."
-            ),
-            CategoryScore(
-                id = "cat_habits",
-                name = "Inmersión y Hábitos",
-                scorePct = immersionPct,
-                dataSource = "Hábitos declarados (Cap. 6)",
-                methodology = "Derivado de tu escala de escucha continua ($immersionRating/5) y ${listeningContexts.size} contextos activos.",
-                interpretation = if (immersionRating >= 4) "Sueles sostener sesiones largas de inmersión sin interrupciones frecuentes." else "Escucha dinámica orientada a momentos puntuales del día."
-            ),
-            CategoryScore(
-                id = "cat_emotion",
-                name = "Resonancia Expresiva",
-                scorePct = emotionalPct,
-                dataSource = "Respuestas directas (Cap. 7)",
-                methodology = "Basado en las funciones musicales elegidas (${emotionalRoles.size}) y tu prioridad entre letra o textura sonora.",
-                interpretation = if (emoFocusPref == "lyrics_story") "El relato vocal y la letra anclan tu vínculo principal con cada tema." else "La arquitectura instrumental, melodía y atmósfera guían tu conexión."
-            )
-        )
-
-        // 8. Emotional & Habit distributions (normalized to sum cleanly)
-        val emotionalProfile = buildDistributionFromSelection(
-            selected = emotionalRoles,
-            labels = mapOf(
-                "euphoria" to "Activación y energía",
-                "calm" to "Calma y enfoque",
-                "nostalgia" to "Memoria y relato",
-                "catharsis" to "Intensidad expresiva",
-                "flow" to "Estado de flujo"
-            ),
-            fallbackOrder = listOf("flow", "euphoria", "calm")
-        )
-        val listeningHabits = buildDistributionFromSelection(
-            selected = listeningContexts,
-            labels = mapOf(
-                "focus" to "Concentración",
-                "movement" to "Movimiento",
-                "commute" to "Trayectos",
-                "unwind" to "Descanso nocturno",
-                "social" to "Entorno social"
-            ),
-            fallbackOrder = listOf("focus", "commute", "unwind")
-        )
-
-        // 9. Radar chart axes (6 dimensions)
-        val radarMetrics = listOf(
-            LabelPercent("Identidad", identityPct, 0),
-            LabelPercent("Exploración", discoveryPct, 1),
-            LabelPercent("Percepción", if (perceptualMeasuredCount > 0) perceptualDisplayPct else 50, 2),
-            LabelPercent("Inmersión", immersionPct, 3),
-            LabelPercent("Expresión", emotionalPct, 4),
-            LabelPercent("Consistencia", consistencyPct, 0)
-        )
-
-        // 10. Trend curve across chapters 1..11 (progress of participation + perceptual strength)
-        val trendPoints = (0..10).map { chIdx ->
-            val chResponses = prompts.filter { it.chapterIndex == chIdx }
-            val answeredInCh = chResponses.count { responses.containsKey(it.id) }
-            val baseRatio = if (chResponses.isEmpty()) 100 else ((answeredInCh.toFloat() / chResponses.size) * 100f).roundToInt()
-            val bonus = chResponses.mapNotNull { responses[it.id]?.ratingValue?.times(4) }.firstOrNull() ?: 0
-            (baseRatio * 0.8f + bonus).roundToInt().coerceIn(20, 100)
-        }
-
-        // 11. Archetype (purely musical descriptor, zero psychological claims)
-        val archetype = when {
-            perceptualDisplayPct >= 75 && focusRating >= 4 -> "Arquitecto Sonoro Analítico"
-            explorationRightPct >= 70 && hasHighEnergyRole -> "Explorador de Alta Energía"
-            emoFocusPref == "lyrics_story" && immersionRating >= 4 -> "Oyente Narrativo Profundo"
-            melodyVsRhythmPct >= 62 -> "Radar Rítmico Contemporáneo"
-            else -> "Curador Musical Equilibrado"
-        }
-
-        val observedPatterns = buildList {
-            val topGenreName = dominantGenres.firstOrNull()?.label ?: "múltiples escenas"
-            add("Tu núcleo estético gravita alrededor de $topGenreName con un índice de coherencia interna del $consistencyPct%.")
-            if (perceptualMeasuredCount > 0) {
-                add("En las pruebas auditivas reales obtuviste $perceptualCorrect de $perceptualMeasuredCount aciertos ($perceptualDisplayPct%), destacando tu atención activa en tiempo real.")
-            }
-            if (rhythmResp?.tappedBpm != null) {
-                add("En el desafío rítmico marcaste ${rhythmResp.tappedBpm.roundToInt()} BPM frente a los 100 BPM de guía ($rhythmSyncPct% de precisión).")
-            }
-            add(
-                if (emoFocusPref == "lyrics_story") {
-                    "Priorizas la narrativa vocal y la letra por encima de la base instrumental."
-                } else {
-                    "Las capas armónicas, el diseño sonoro y el groove instrumental lideran tu atención."
+                if (!dataAvailability.hasPriorYearBaseline) {
+                    append("Al no haber historial previo a $year en el dispositivo, todos los artistas reproducidos aparecen como descubiertos en $year. ")
                 }
-            )
-            if (replaySummary != null && replaySummary.total > 0) {
-                add(realPlaybackSummary)
             }
+            append(unrecordedLabel)
         }
-
-        val conclusions = listOf(
-            "Tu perfil \"$archetype\" combina ${dimensions[0].rightLabel.lowercase(Locale.ROOT)} (${dimensions[0].rightPct}%) con un nivel de análisis técnico de $focusRating/5.",
-            "Todas las métricas de este informe se calcularon exclusivamente con tus $answeredCount interacciones registradas en sesión" +
-                if (replaySummary != null && replaySummary.total > 0) " y tus ${replaySummary.total} reproducciones reales en VIBEATS." else ".",
-            "Este resultado describe afinidades sonoras, percepción auditiva y hábitos declarados dentro de VIBEATS; no constituye evaluación médica ni psicológica."
-        )
-
-        val recommendations = buildGroundedRecommendations(
-            selectedGenres = selectedGenres,
-            persRoutes = persRoutes,
-            energyPref = energyPref,
-            emoFocusPref = emoFocusPref
-        )
 
         val dateId = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(nowMs))
-        return VibeMintReport(
-            id = "vm3_$dateId",
+        return VibeMintAnnualReport(
+            id = "vm3_${year}_$dateId",
+            year = year,
             generatedAtMs = nowMs,
-            durationSecCompleted = durationSecCompleted.coerceAtLeast(1),
-            summaryHeadline = "$archetype · $consistencyPct% consistencia",
-            profileArchetype = archetype,
-            methodologyDisclaimer = "Informe musical interactivo generado con datos reales de tu sesión vibeMINT 3" +
-                if (replaySummary != null && replaySummary.total > 0) " y tu historial real en VIBEATS." else ". No representa un diagnóstico psicológico ni clínico.",
-            overallEngagementPct = engagementPct,
-            consistencyIndexPct = consistencyPct,
-            consistencyExplanation = consistencyExplanation,
-            perceptualAccuracyPct = perceptualDisplayPct,
-            perceptualMeasuredCount = perceptualMeasuredCount,
-            rhythmSyncAccuracyPct = rhythmSyncPct,
-            dominantGenres = dominantGenres,
-            categoryScores = categoryScores,
-            dimensions = dimensions,
-            emotionalProfile = emotionalProfile,
-            listeningHabits = listeningHabits,
-            radarMetrics = radarMetrics,
-            trendPoints = trendPoints,
-            realPlaybackSummary = realPlaybackSummary,
-            observedPatterns = observedPatterns,
-            conclusions = conclusions,
-            recommendations = recommendations
+            totalPlays = totalPlays,
+            uniqueSongs = baseSummary.unique,
+            uniqueArtists = baseSummary.records?.uniqueArtistsCount ?: topArtists.size,
+            completedPlays = baseSummary.completedPlays,
+            completionRatePct = completionRatePct,
+            totalPlaybackMinutes = totalMinutes,
+            usesMeasuredSeconds = baseSummary.usesTrackedDuration,
+            activeDays = baseSummary.activeDays,
+            longestStreakDays = baseSummary.records?.longestStreakDays ?: 0,
+            topArtists = topArtists,
+            topSongs = topSongs,
+            favoriteMatchedSongs = favoriteMatchedSongs,
+            topAlbums = topAlbums,
+            topGenres = topGenres,
+            monthlyBreakdown = monthlyBreakdown,
+            discoveredArtists = discoveredArtists,
+            newSongsSample = newSongsSample,
+            discoveredGenres = discoveredGenres,
+            firstSongOfYear = firstSong,
+            peakMonthLabel = baseSummary.records?.peakMonthLabel,
+            peakMonthPlays = baseSummary.records?.peakMonthPlays ?: 0,
+            peakDayLabel = baseSummary.records?.peakDayLabel,
+            peakDayPlays = baseSummary.records?.peakDayPlays ?: 0,
+            peakDayPart = baseSummary.peakDayPart,
+            hourBuckets = baseSummary.hourBuckets,
+            dayPartDistribution = dayPartDistribution,
+            comparativeMetrics = comparativeMetrics,
+            radarProfile = radarProfile,
+            evolutionNarrative = evolutionNarrative,
+            habitChangeSummary = habitChangeSummary,
+            identityArchetype = baseSummary.personality.archetype,
+            identityHeadline = baseSummary.personality.headline,
+            identityDescription = baseSummary.personality.description,
+            identityTraits = baseSummary.personality.traits,
+            declaredFavoritesSummary = declaredFavsSummary,
+            dataAvailability = dataAvailability,
+            highlightMoments = highlightMoments,
+            dataIntegrityNotice = dataIntegrityNotice
         )
     }
 
-    fun computeRhythmAccuracyPct(tappedBpm: Float?, targetBpm: Float = 100f): Int {
-        if (tappedBpm == null || tappedBpm <= 0f || targetBpm <= 0f) return 0
-        val errorRatio = abs(tappedBpm - targetBpm) / targetBpm
-        return ((1f - errorRatio * 1.6f) * 100f).roundToInt().coerceIn(0, 100)
+    /**
+     * Generates chapter-specific narrative lines synchronized to real annual metrics.
+     * Adapts gracefully when datasets are sparse without inventing numbers.
+     */
+    fun buildChapterScript(chapter: VibeMintChapter, report: VibeMintAnnualReport): List<NarrativeSegment> {
+        val noPlays = report.totalPlays == 0
+        return when (chapter) {
+            VibeMintChapter.INTRODUCTION -> listOf(
+                NarrativeSegment(0.00f, "APERTURA", "Bienvenido a vibeMINT 3 · Tu historia musical de ${report.year} en 20 minutos."),
+                NarrativeSegment(0.42f, "DATOS REALES", if (noPlays) "Analizamos tu historial en VIBEATS. Cada métrica mostrada aquí se basa únicamente en registros confirmados." else "${report.totalPlays} reproducciones reales y ${report.uniqueSongs} canciones únicas dan forma a este recorrido."),
+                NarrativeSegment(0.75f, "TU VIAJE", "Puedes pausar, explorar artistas o reproducir cualquier canción destacada sin alterar la duración de 20:00.")
+            )
+            VibeMintChapter.YOUR_YEAR_IN_MUSIC -> listOf(
+                NarrativeSegment(0.00f, "PANORAMA", if (noPlays) "Aún no hay reproducciones registradas en ${report.year} en este dispositivo." else "Acumulaste ${report.totalPlays} reproducciones en ${report.uniqueSongs} temas únicos y ${report.uniqueArtists} artistas distintos."),
+                NarrativeSegment(0.48f, "TIEMPO DE ESCUCHA", if (noPlays) "Cuando reproduzcas música en VIBEATS, aquí verás tus minutos y días activos reales." else "${report.totalPlaybackMinutes} ${if (report.usesMeasuredSeconds) "minutos reales medidos" else "minutos estimados por conteo"} a lo largo de ${report.activeDays} días activos."),
+                NarrativeSegment(0.78f, "CONSTANCIA", if (noPlays) "Tus preferencias declaradas siguen disponibles para orientar tu panorama." else "${report.completedPlays} escuchas completas (${report.completionRatePct}%) y una racha máxima de ${report.longestStreakDays} días seguidos.")
+            )
+            VibeMintChapter.YOUR_TOP_ARTISTS -> {
+                val top1 = report.topArtists.firstOrNull()
+                listOf(
+                    NarrativeSegment(0.00f, "PODIO DE ARTISTAS", if (top1 == null) "Todavía no hay artistas con reproducciones registradas en ${report.year}." else "${top1.name} encabezó tu año con ${top1.plays} reproducciones (${top1.sharePct}% de tu actividad)."),
+                    NarrativeSegment(0.50f, "RANKING COMPLETO", if (report.topArtists.size > 1) "Tu Top ${report.topArtists.size} reúne a tus voces más constantes. Toca cualquiera para abrir su perfil completo en VIBEATS." else "Cada artista que escuches se sumará automáticamente a este ranking.")
+                )
+            }
+            VibeMintChapter.YOUR_TOP_SONGS -> {
+                val top1 = report.topSongs.firstOrNull()
+                listOf(
+                    NarrativeSegment(0.00f, "TU HIMNO #1", if (top1 == null) "Sin canciones registradas todavía durante ${report.year}." else "\"${top1.title}\" de ${top1.artist} fue tu canción más repetida con ${top1.plays} reproducciones."),
+                    NarrativeSegment(0.50f, "FAVORITAS Y RANKING", if (report.favoriteMatchedSongs.isNotEmpty()) "${report.favoriteMatchedSongs.size} de tus canciones con Me Gusta también formaron parte de tu rotación real de ${report.year}." else "Explora tu Top ${report.topSongs.size} y reproduce cualquier tema directamente en VIBEATS.")
+                )
+            }
+            VibeMintChapter.YOUR_ALBUMS -> {
+                val alb1 = report.topAlbums.firstOrNull()
+                listOf(
+                    NarrativeSegment(0.00f, "ÁLBUMES REALES", if (alb1 == null) "No hay suficientes discos verificados todavía para este período." else "\"${alb1.title}\" de ${alb1.artist} lideró tus escuchas de álbum con ${alb1.plays} reproducciones."),
+                    NarrativeSegment(0.52f, "CURADURÍA VERIFICADA", if (alb1 == null) "Solo mostramos álbumes reales verificados en metadatos o etiquetas, sin inventar discos ni portadas." else "${report.topAlbums.size} álbumes verificados integran tu colección predominante de ${report.year}.")
+                )
+            }
+            VibeMintChapter.YOUR_MUSICAL_TASTE -> {
+                val g1 = report.topGenres.firstOrNull()
+                listOf(
+                    NarrativeSegment(0.00f, "GÉNEROS PREDOMINANTES", if (g1 == null) "Sin etiquetas de género en reproducciones de ${report.year}. ${report.declaredFavoritesSummary}" else "${g1.name} concentró el ${g1.sharePct}% de tus escuchas etiquetadas este año."),
+                    NarrativeSegment(0.52f, "DISTRIBUCIÓN REAL", "Contrastamos tus géneros reproducidos con tu variedad sonora (${report.uniqueSongs} temas en ${report.totalPlays} plays).")
+                )
+            }
+            VibeMintChapter.YOUR_MUSIC_THROUGH_THE_MONTHS -> listOf(
+                NarrativeSegment(0.00f, "EVOLUCIÓN MENSUAL", report.evolutionNarrative),
+                NarrativeSegment(0.45f, "CAMBIOS DE HÁBITO", report.habitChangeSummary),
+                NarrativeSegment(0.78f, "REGISTROS DEL CALENDARIO", report.dataAvailability.unrecordedMonthsLabel)
+            )
+            VibeMintChapter.YOUR_DISCOVERIES -> {
+                val d1 = report.discoveredArtists.firstOrNull()
+                listOf(
+                    NarrativeSegment(0.00f, "NUEVOS SONIDOS", if (d1 == null) "Aún no se registraron nuevos descubrimientos en ${report.year}." else "${report.discoveredArtists.size} artistas destacaron entre tus incorporaciones de ${report.year}, incluyendo a ${d1.name}."),
+                    NarrativeSegment(0.50f, "PRIMER TEMA Y GÉNEROS", report.firstSongOfYear?.let { "Tu primer registro del año fue \"${it.title}\" de ${it.artist}." } ?: "Tus primeras reproducciones quedarán marcadas aquí cronológicamente.")
+                )
+            }
+            VibeMintChapter.ADVANCED_MUSIC_STATISTICS -> listOf(
+                NarrativeSegment(0.00f, "MÉTRICAS COMPARATIVAS", if (report.peakDayLabel != null) "Tu día récord fue el ${report.peakDayLabel} (${report.peakDayPlays} plays) y tu horario dominante fue ${report.peakDayPart ?: "variado"}." else "Analizamos distribución horaria, variedad frente a repetición y concentración de escucha."),
+                NarrativeSegment(0.52f, "TRANSPARENCIA ESTADÍSTICA", "Cada barra comparativa muestra la proporción exacta calculada sobre tu actividad confirmada en VIBEATS.")
+            )
+            VibeMintChapter.YOUR_MUSIC_IDENTITY -> listOf(
+                NarrativeSegment(0.00f, report.identityArchetype.uppercase(Locale.ROOT), report.identityHeadline),
+                NarrativeSegment(0.50f, "PERFIL ANUAL", report.identityDescription)
+            )
+            VibeMintChapter.THE_FINAL_RECAP -> listOf(
+                NarrativeSegment(0.00f, "CIERRE DE ${report.year}", "Estos fueron los momentos esenciales de tu año musical en VIBEATS."),
+                NarrativeSegment(0.52f, "INFORME Y COMPARTIR", "Guarda tu resumen anual completo, compártelo o vuelve a cualquier capítulo cuando quieras.")
+            )
+        }
     }
 
-    private fun computeRhythmVsMelodyPct(selectedGenres: List<String>, emoFocusPref: String): Int {
-        var score = if (emoFocusPref == "lyrics_story") 38 else 56
-        if ("electronic" in selectedGenres || "urban" in selectedGenres || "hiphop" in selectedGenres) score += 18
-        if ("classical" in selectedGenres || "rnb" in selectedGenres || "indie" in selectedGenres) score -= 12
-        return score.coerceIn(15, 90)
+    private fun buildComparativeMetrics(
+        totalPlays: Int,
+        uniqueSongs: Int,
+        topArtists: List<ArtistStatEntry>,
+        monthlyBreakdown: List<MonthlyRecapEntry>,
+        hourBuckets: List<Int>
+    ): List<HabitComparisonMetric> {
+        val varietyPct = if (totalPlays > 0) ((uniqueSongs.toFloat() / totalPlays) * 100f).roundToInt().coerceIn(5, 100) else 50
+        val h1Plays = monthlyBreakdown.take(6).sumOf { it.plays }
+        val h2Plays = monthlyBreakdown.drop(6).sumOf { it.plays }
+        val hTotal = (h1Plays + h2Plays).coerceAtLeast(1)
+        val h2Pct = if (h1Plays + h2Plays > 0) ((h2Plays.toFloat() / hTotal) * 100f).roundToInt().coerceIn(0, 100) else 50
+
+        val dayEvents = (6..18).sumOf { hourBuckets.getOrElse(it) { 0 } }
+        val nightEvents = ((0..5) + (19..23)).sumOf { hourBuckets.getOrElse(it) { 0 } }
+        val dnTotal = (dayEvents + nightEvents).coerceAtLeast(1)
+        val nightPct = if (dayEvents + nightEvents > 0) ((nightEvents.toFloat() / dnTotal) * 100f).roundToInt().coerceIn(0, 100) else 50
+
+        val top3ArtistShare = topArtists.take(3).sumOf { it.sharePct }.coerceIn(0, 100)
+
+        return listOf(
+            HabitComparisonMetric(
+                id = "cmp_variety",
+                leftLabel = "Repetición de himnos",
+                rightLabel = "Variedad de temas",
+                rightPct = varietyPct,
+                methodology = "$uniqueSongs canciones únicas divididas entre $totalPlays reproducciones registradas."
+            ),
+            HabitComparisonMetric(
+                id = "cmp_semester",
+                leftLabel = "Ene–Jun ($h1Plays)",
+                rightLabel = "Jul–Dic ($h2Plays)",
+                rightPct = h2Pct,
+                methodology = "Distribución real de reproducciones entre la primera y segunda mitad del año."
+            ),
+            HabitComparisonMetric(
+                id = "cmp_daynight",
+                leftLabel = "Escucha diurna",
+                rightLabel = "Escucha nocturna",
+                rightPct = nightPct,
+                methodology = "Proporción de marcas horarias entre 06:00–18:59 frente a 19:00–05:59."
+            ),
+            HabitComparisonMetric(
+                id = "cmp_top3",
+                leftLabel = "Resto del catálogo",
+                rightLabel = "Concentración Top 3 Artistas",
+                rightPct = top3ArtistShare,
+                methodology = "Porcentaje real de tus reproducciones concentradas en tus 3 artistas principales."
+            )
+        )
     }
 
-    private fun buildGenreDistribution(
-        selectedGenres: List<String>,
-        realReplayGenres: List<com.example.data.ReplayRank>
+    private fun buildRadarProfile(
+        totalPlays: Int,
+        uniqueSongs: Int,
+        uniqueArtists: Int,
+        completionRatePct: Int,
+        activeDays: Int,
+        recordedMonths: Int,
+        genreCount: Int
     ): List<LabelPercent> {
-        val labelMap = VibeMintQuestionBank.availableGenres.associate { it.id to it.label }
-        if (selectedGenres.isEmpty() && realReplayGenres.isEmpty()) {
-            return listOf(LabelPercent("Selección abierta", 100, 0))
+        if (totalPlays == 0) {
+            return listOf(
+                LabelPercent("Volumen", 0, 0),
+                LabelPercent("Variedad", 0, 1),
+                LabelPercent("Constancia", 0, 2),
+                LabelPercent("Descubrimiento", 0, 3),
+                LabelPercent("Finalización", 0, 4),
+                LabelPercent("Amplitud", 0, 0)
+            )
         }
-        val weights = linkedMapOf<String, Int>()
-        selectedGenres.forEachIndexed { idx, id ->
-            val name = labelMap[id] ?: id
-            weights[name] = (weights[name] ?: 0) + (40 - idx * 6).coerceAtLeast(18)
-        }
-        realReplayGenres.take(3).forEach { g ->
-            val cleanName = g.name.ifBlank { return@forEach }
-            weights[cleanName] = (weights[cleanName] ?: 0) + (g.count * 3).coerceIn(10, 28)
-        }
-        val total = weights.values.sum().coerceAtLeast(1)
-        val rawEntries = weights.entries.sortedByDescending { it.value }.take(5)
-        var remainder = 100
-        return rawEntries.mapIndexed { index, entry ->
-            val pct = if (index == rawEntries.lastIndex) {
-                remainder.coerceAtLeast(0)
-            } else {
-                val p = ((entry.value.toFloat() / total) * 100f).roundToInt().coerceIn(5, remainder)
-                remainder -= p
-                p
+        val volumeScore = ((totalPlays / 120f) * 100f).roundToInt().coerceIn(12, 100)
+        val varietyScore = ((uniqueSongs.toFloat() / totalPlays) * 100f).roundToInt().coerceIn(12, 100)
+        val consistencyScore = ((recordedMonths / 12f) * 65f + (activeDays.coerceAtMost(60) / 60f) * 35f).roundToInt().coerceIn(10, 100)
+        val discoveryScore = ((uniqueArtists / 25f) * 100f).roundToInt().coerceIn(12, 100)
+        val completionScore = completionRatePct.coerceIn(if (completionRatePct > 0) 15 else 10, 100)
+        val genreAmplitude = ((genreCount / 5f) * 100f).roundToInt().coerceIn(15, 100)
+
+        return listOf(
+            LabelPercent("Volumen", volumeScore, 0),
+            LabelPercent("Variedad", varietyScore, 1),
+            LabelPercent("Constancia", consistencyScore, 2),
+            LabelPercent("Descubrimiento", discoveryScore, 3),
+            LabelPercent("Finalización", completionScore, 4),
+            LabelPercent("Amplitud", genreAmplitude, 0)
+        )
+    }
+
+    private fun buildHabitChangeSummary(
+        monthly: List<MonthlyRecapEntry>,
+        dayParts: Map<String, Int>,
+        longestStreak: Int
+    ): String {
+        val active = monthly.filter { it.hasRecords }
+        val peak = active.maxByOrNull { it.plays }
+        val dominantPart = dayParts.entries.maxByOrNull { it.value }?.takeIf { it.value > 0 }?.key
+        return buildString {
+            if (peak != null) {
+                append("Tu mayor pico de intensidad ocurrió en ${peak.fullLabel} (${peak.plays} plays). ")
             }
-            LabelPercent(entry.key, pct, index % VibeMintPalette.BrandSpectrum.size)
+            if (dominantPart != null) {
+                append("Tu franja horaria favorita fue $dominantPart. ")
+            }
+            if (longestStreak > 1) {
+                append("Lograste una racha activa de $longestStreak días consecutivos.")
+            } else if (active.isEmpty()) {
+                append("Sin datos horarios ni mensuales suficientes en este período.")
+            }
+        }.trim()
+    }
+
+    private fun buildHighlights(
+        year: Int,
+        totalPlays: Int,
+        totalMinutes: Int,
+        topArtists: List<ArtistStatEntry>,
+        topSongs: List<SongStatEntry>,
+        topAlbums: List<AlbumStatEntry>,
+        topGenres: List<GenreShareEntry>,
+        peakMonthLabel: String?,
+        peakMonthPlays: Int,
+        peakDayLabel: String?,
+        peakDayPlays: Int,
+        firstSong: SongStatEntry?
+    ): List<HighlightMoment> = buildList {
+        if (totalPlays == 0) {
+            add(
+                HighlightMoment(
+                    chapterTitle = "TU HISTORIA $year",
+                    badge = "INICIO LIMPIO",
+                    title = "Listo para registrar tu banda sonora",
+                    detail = "Reproduce tus primeros temas en VIBEATS para poblar automáticamente tus rankings reales."
+                )
+            )
+            return@buildList
+        }
+        topArtists.firstOrNull()?.let { a ->
+            add(
+                HighlightMoment(
+                    chapterTitle = "ARTISTA #1 DEL AÑO",
+                    badge = "${a.plays} PLAYS",
+                    title = a.name,
+                    detail = "Concentró el ${a.sharePct}% de tus reproducciones anuales en VIBEATS.",
+                    sampleTrack = a.sampleTrack,
+                    artistToOpen = a.name
+                )
+            )
+        }
+        topSongs.firstOrNull()?.let { s ->
+            add(
+                HighlightMoment(
+                    chapterTitle = "HIMNO #1 DE $year",
+                    badge = "${s.plays} REPRODUCCIONES",
+                    title = s.title,
+                    detail = "De ${s.artist} · ${if (s.isFavorite) "En tus Favoritas" else "Líder absoluto del ranking"}.",
+                    sampleTrack = s.track,
+                    artistToOpen = s.artist
+                )
+            )
+        }
+        topAlbums.firstOrNull()?.let { alb ->
+            add(
+                HighlightMoment(
+                    chapterTitle = "ÁLBUM LÍDER",
+                    badge = "${alb.plays} PLAYS",
+                    title = alb.title,
+                    detail = "Por ${alb.artist} (${alb.sharePct}% de participación verificada).",
+                    sampleTrack = alb.sampleTrack,
+                    artistToOpen = alb.artist
+                )
+            )
+        }
+        if (peakMonthLabel != null && peakMonthPlays > 0) {
+            add(
+                HighlightMoment(
+                    chapterTitle = "MES DE MAYOR ACTIVIDAD",
+                    badge = "$peakMonthPlays PLAYS",
+                    title = peakMonthLabel,
+                    detail = peakDayLabel?.let { "Incluyó tu día récord ($it con $peakDayPlays reproducciones)." }
+                        ?: "Tu período más intenso durante $year."
+                )
+            )
+        }
+        firstSong?.let { fs ->
+            add(
+                HighlightMoment(
+                    chapterTitle = "PRIMER REGISTRO DE $year",
+                    badge = "INICIO",
+                    title = fs.title,
+                    detail = "Con ${fs.artist} comenzó tu historial musical de este año.",
+                    sampleTrack = fs.track,
+                    artistToOpen = fs.artist
+                )
+            )
+        }
+        topGenres.firstOrNull()?.let { g ->
+            add(
+                HighlightMoment(
+                    chapterTitle = "GÉNERO DOMINANTE",
+                    badge = "${g.sharePct}%",
+                    title = g.name,
+                    detail = "Encabezó tu año con $totalMinutes minutos totales de escucha en VIBEATS."
+                )
+            )
         }
     }
 
-    private fun buildDistributionFromSelection(
-        selected: List<String>,
-        labels: Map<String, String>,
-        fallbackOrder: List<String>
-    ): List<LabelPercent> {
-        val active = selected.ifEmpty { fallbackOrder }
-        val totalWeight = active.indices.sumOf { (active.size - it) * 10 + 15 }.coerceAtLeast(1)
-        var rem = 100
-        return active.mapIndexed { index, key ->
-            val w = (active.size - index) * 10 + 15
-            val pct = if (index == active.lastIndex) {
-                rem.coerceAtLeast(0)
-            } else {
-                val p = ((w.toFloat() / totalWeight) * 100f).roundToInt().coerceIn(8, rem)
-                rem -= p
-                p
-            }
-            LabelPercent(labels[key] ?: key, pct, index % VibeMintPalette.BrandSpectrum.size)
-        }
-    }
-
-    private fun buildGroundedRecommendations(
-        selectedGenres: List<String>,
-        persRoutes: List<String>,
-        energyPref: String,
-        emoFocusPref: String
-    ): List<GroundedRecommendation> {
-        val recs = mutableListOf<GroundedRecommendation>()
-        val catalogGenres = Catalog.genres
-
-        selectedGenres.take(2).forEach { id ->
-            val opt = VibeMintQuestionBank.availableGenres.firstOrNull { it.id == id }
-            val matchedCatalog = catalogGenres.firstOrNull { g ->
-                opt?.label?.contains(g.name, ignoreCase = true) == true || g.id.equals(id, ignoreCase = true)
-            }
-            val label = matchedCatalog?.name ?: opt?.label ?: id
-            recs.add(
-                GroundedRecommendation(
-                    title = "Exploración en $label",
-                    rationale = "Basada directamente en tu selección de identidad sonora en el Cap. 3.",
-                    searchQuery = "$label official audio",
-                    genreTag = label
-                )
-            )
-        }
-
-        if ("route_deep_focus" in persRoutes || energyPref == "intimate") {
-            recs.add(
-                GroundedRecommendation(
-                    title = "Sesión Instrumental y Atmósferas",
-                    rationale = "Coincide con tu preferencia de detalle sutil y contexto de concentración.",
-                    searchQuery = "ambient instrumental electronic session official audio",
-                    genreTag = "Atmosférico"
-                )
-            )
-        }
-        if ("route_fresh_pulse" in persRoutes || energyPref == "dynamic") {
-            recs.add(
-                GroundedRecommendation(
-                    title = "Selección Rítmica de Alta Energía",
-                    rationale = "Alineada con tu inclinación hacia pulso expansivo y dinámica intensa.",
-                    searchQuery = "electronic dance house hits official audio",
-                    genreTag = "Energía Alta"
-                )
-            )
-        }
-        if ("route_organic_live" in persRoutes || emoFocusPref == "lyrics_story") {
-            recs.add(
-                GroundedRecommendation(
-                    title = "Acústico Orgánico y Sesiones En Vivo",
-                    rationale = "Prioriza interpretación vocal clara e instrumentación viva según tu elección emocional.",
-                    searchQuery = "acoustic live session official audio",
-                    genreTag = "Orgánico"
-                )
-            )
-        }
-        if ("route_hybrid_fusion" in persRoutes || recs.size < 3) {
-            recs.add(
-                GroundedRecommendation(
-                    title = "Fusiones Contemporáneas R&B / Indie",
-                    rationale = "Cruce equilibrado entre melodía expresiva y producción moderna.",
-                    searchQuery = "alternative rnb indie electronic official audio",
-                    genreTag = "Fusión"
-                )
-            )
-        }
-        return recs.distinctBy { it.searchQuery }.take(4)
-    }
-
-    fun formatReadableReportText(report: VibeMintReport): String {
+    fun formatReadableAnnualReport(report: VibeMintAnnualReport): String {
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(report.generatedAtMs))
         return buildString {
             appendLine("====================================================")
-            appendLine("VIBEATS · vibeMINT 3 — INFORME INDIVIDUAL")
+            appendLine("VIBEATS · vibeMINT 3 — TU AÑO EN MÚSICA (${report.year})")
             appendLine("====================================================")
-            appendLine("ID: ${report.id}")
-            appendLine("Fecha: $dateStr")
-            appendLine("Perfil musical: ${report.profileArchetype}")
-            appendLine("Índice de consistencia: ${report.consistencyIndexPct}%")
-            appendLine("Participación: ${report.overallEngagementPct}%")
-            if (report.perceptualMeasuredCount > 0) {
-                appendLine("Precisión auditiva: ${report.perceptualAccuracyPct}% (${report.perceptualMeasuredCount} pruebas)")
-            }
-            if (report.rhythmSyncAccuracyPct > 0) {
-                appendLine("Sincronización rítmica: ${report.rhythmSyncAccuracyPct}%")
-            }
+            appendLine("Generado: $dateStr")
+            appendLine("Perfil anual: ${report.identityArchetype} — ${report.identityHeadline}")
+            appendLine("Reproducciones totales: ${report.totalPlays}")
+            appendLine("Canciones únicas: ${report.uniqueSongs} | Artistas únicos: ${report.uniqueArtists}")
+            appendLine("Tiempo total (${if (report.usesMeasuredSeconds) "real" else "estimado"}): ${report.totalPlaybackMinutes} min")
+            appendLine("Días activos: ${report.activeDays} | Racha máxima: ${report.longestStreakDays} días")
             appendLine()
-            appendLine("NOTA METODOLÓGICA:")
-            appendLine(report.methodologyDisclaimer)
-            appendLine(report.consistencyExplanation)
+            appendLine("TOP ARTISTAS:")
+            if (report.topArtists.isEmpty()) appendLine("- Sin registros en ${report.year}")
+            else report.topArtists.forEach { appendLine("${it.rank}. ${it.name} — ${it.plays} plays (${it.sharePct}%)") }
             appendLine()
-            appendLine("RESULTADOS POR SECCIÓN:")
-            report.categoryScores.forEach { cat ->
-                appendLine("- ${cat.name}: ${cat.scorePct}% [${cat.dataSource}]")
-                appendLine("  ${cat.interpretation}")
-            }
+            appendLine("TOP CANCIONES:")
+            if (report.topSongs.isEmpty()) appendLine("- Sin registros en ${report.year}")
+            else report.topSongs.forEach { appendLine("${it.rank}. ${it.title} · ${it.artist} — ${it.plays} plays (${it.sharePct}%)") }
             appendLine()
-            appendLine("COMPARACIONES ENTRE DIMENSIONES:")
-            report.dimensions.forEach { dim ->
-                appendLine("- ${dim.leftLabel} (${100 - dim.rightPct}%) <-> ${dim.rightLabel} (${dim.rightPct}%)")
-            }
+            appendLine("ÁLBUMES VERIFICADOS:")
+            if (report.topAlbums.isEmpty()) appendLine("- Sin álbumes verificados registrados")
+            else report.topAlbums.forEach { appendLine("${it.rank}. ${it.title} · ${it.artist} — ${it.plays} plays") }
             appendLine()
-            appendLine("PATRONES OBSERVADOS:")
-            report.observedPatterns.forEach { appendLine("• $it") }
+            appendLine("GÉNEROS PREDOMINANTES:")
+            if (report.topGenres.isEmpty()) appendLine("- Sin etiquetas de género registradas")
+            else report.topGenres.forEach { appendLine("- ${it.name}: ${it.sharePct}% (${it.plays} plays)") }
             appendLine()
-            appendLine("CONCLUSIONES:")
-            report.conclusions.forEach { appendLine("• $it") }
-            appendLine()
-            appendLine("RECOMENDACIONES MUSICALES FUNDAMENTADAS:")
-            report.recommendations.forEach { rec ->
-                appendLine("• ${rec.title} (${rec.genreTag}) -> ${rec.rationale}")
-            }
+            appendLine("EVOLUCIÓN Y DISPONIBILIDAD DE DATOS:")
+            appendLine(report.evolutionNarrative)
+            appendLine(report.habitChangeSummary)
+            appendLine(report.dataIntegrityNotice)
         }
     }
 
-    fun exportReportJson(report: VibeMintReport): String = jsonFormat.encodeToString(report)
+    fun exportReportJson(report: VibeMintAnnualReport): String = jsonFormat.encodeToString(report)
 }
 
 object VibeMintReportStorage {
-    private const val FILE_NAME = "vibemint3_reports.json"
+    private const val FILE_NAME = "vibemint3_annual_reports.json"
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
         encodeDefaults = true
     }
 
-    fun loadSavedReports(context: Context): List<VibeMintReport> {
+    fun loadSavedReports(context: Context): List<VibeMintAnnualReport> {
         return runCatching {
             val file = File(context.filesDir, FILE_NAME)
             if (!file.exists()) return emptyList()
-            json.decodeFromString<List<VibeMintReport>>(file.readText())
+            json.decodeFromString<List<VibeMintAnnualReport>>(file.readText())
                 .sortedByDescending { it.generatedAtMs }
         }.getOrDefault(emptyList())
     }
 
-    fun saveReport(context: Context, report: VibeMintReport): List<VibeMintReport> {
+    fun saveReport(context: Context, report: VibeMintAnnualReport): List<VibeMintAnnualReport> {
         val current = loadSavedReports(context).filterNot { it.id == report.id }
-        val updated = (listOf(report) + current).take(20)
+        val updated = (listOf(report) + current).take(12)
         runCatching {
             val file = File(context.filesDir, FILE_NAME)
             file.writeText(json.encodeToString(updated))
@@ -564,12 +702,12 @@ object VibeMintReportStorage {
         return updated
     }
 
-    fun exportAndShareReport(context: Context, report: VibeMintReport, asJson: Boolean): Result<File> {
+    fun exportAndShareReport(context: Context, report: VibeMintAnnualReport, asJson: Boolean): Result<File> {
         return runCatching {
             val dir = File(context.cacheDir, "vibemint_reports").apply { mkdirs() }
             val ext = if (asJson) "json" else "txt"
-            val outFile = File(dir, "VIBEATS_vibeMINT3_${report.id}.$ext")
-            val content = if (asJson) VibeMintEngine.exportReportJson(report) else VibeMintEngine.formatReadableReportText(report)
+            val outFile = File(dir, "VIBEATS_vibeMINT3_${report.year}_${report.id}.$ext")
+            val content = if (asJson) VibeMintEngine.exportReportJson(report) else VibeMintEngine.formatReadableAnnualReport(report)
             outFile.writeText(content)
 
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
@@ -577,15 +715,36 @@ object VibeMintReportStorage {
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "Mi informe vibeMINT 3 · VIBEATS")
-                putExtra(Intent.EXTRA_TEXT, "${report.profileArchetype} (${report.consistencyIndexPct}% consistencia)")
+                putExtra(Intent.EXTRA_SUBJECT, "Mi Resumen Anual VIBEATS ${report.year} · vibeMINT 3")
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "Mi año musical ${report.year} en VIBEATS · ${report.identityArchetype}: ${report.totalPlays} reproducciones, ${report.uniqueSongs} canciones únicas."
+                )
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(shareIntent, "Exportar informe vibeMINT 3").apply {
+            val chooser = Intent.createChooser(shareIntent, "Compartir informe vibeMINT 3").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
             outFile
         }
+    }
+
+    fun shareHighlightText(context: Context, moment: HighlightMoment, year: Int) {
+        val text = buildString {
+            appendLine("VIBEATS · vibeMINT 3 ($year)")
+            appendLine("${moment.chapterTitle} · ${moment.badge}")
+            appendLine(moment.title)
+            append(moment.detail)
+        }
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Momento destacado vibeMINT 3 · $year")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Compartir momento vibeMINT 3").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }
 }

@@ -3,135 +3,146 @@ package com.example
 import com.example.data.ReplayPlay
 import com.example.data.YouTubeTrack
 import com.example.vibemint.AmbientPreset
-import com.example.vibemint.PerceptualStimulusId
-import com.example.vibemint.PromptResponse
+import com.example.vibemint.VibeMintAnnualReport
 import com.example.vibemint.VibeMintChapter
 import com.example.vibemint.VibeMintDsp
 import com.example.vibemint.VibeMintEngine
-import com.example.vibemint.VibeMintPromptType
-import com.example.vibemint.VibeMintQuestionBank
-import com.example.vibemint.VibeMintReport
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
 
 class VibeMint3Test {
 
+    private val testJson = Json { ignoreUnknownKeys = true }
+
     @Test
-    fun twelveChaptersTargetFifteenMinuteAudiovisualExperience() {
+    fun elevenChaptersSumToExactlyTwentyMinutesWithContinuousTimeWindows() {
         val chapters = VibeMintChapter.entries
-        assertEquals(12, chapters.size)
+        assertEquals(11, chapters.size)
         assertEquals(VibeMintChapter.INTRODUCTION, chapters.first())
-        assertEquals(VibeMintChapter.FINAL_REPORT, chapters.last())
-        assertEquals(900, VibeMintChapter.totalDurationSec) // Exact 15:00 within 10-20 min target
-        assertTrue(chapters.all { it.narrationCues.isNotEmpty() })
-        assertTrue(chapters.all { it.durationSec in 45..120 })
-    }
+        assertEquals(VibeMintChapter.THE_FINAL_RECAP, chapters.last())
+        assertEquals(0, chapters.first().startSec)
+        assertEquals(1200, chapters.last().endSec)
+        assertEquals(1200, VibeMintChapter.TOTAL_DURATION_SEC)
+        assertEquals(1200, chapters.sumOf { it.durationSec })
 
-    @Test
-    fun adaptiveQuestionBankAvoidsDuplicatesAndBranchesOnUserInput() {
-        val basePrompts = VibeMintQuestionBank.buildSessionPrompts(emptyMap(), hasRealPlaybackHistory = false)
-        assertEquals(basePrompts.size, basePrompts.map { it.id }.distinct().size)
-        assertTrue(basePrompts.size >= 14)
-
-        val explorerResponses = mapOf(
-            "welcome_focus" to PromptResponse("welcome_focus", 1, VibeMintPromptType.RATING_SCALE, ratingValue = 5),
-            "id_genres" to PromptResponse("id_genres", 2, VibeMintPromptType.GENRE_SELECTION, selectedOptionIds = listOf("electronic", "indie")),
-            "id_pair_energy" to PromptResponse("id_pair_energy", 2, VibeMintPromptType.PAIRWISE_COMPARISON, selectedOptionIds = listOf("dynamic")),
-            "disc_mode" to PromptResponse("disc_mode", 3, VibeMintPromptType.SINGLE_CHOICE, selectedOptionIds = listOf("explorer"))
-        )
-        val adaptedPrompts = VibeMintQuestionBank.buildSessionPrompts(explorerResponses, hasRealPlaybackHistory = true)
-        val ch4Prompt = adaptedPrompts.first { it.id == "disc_mode" }
-        val ch11Prompt = adaptedPrompts.first { it.id == "pers_routes" }
-        assertNotNull(ch4Prompt.adaptiveReason)
-        assertTrue(ch11Prompt.adaptiveReason?.contains("Explorador") == true)
-    }
-
-    @Test
-    fun dspGeneratorsProduceValidAudioAndSpectrumSnapshots() {
-        PerceptualStimulusId.entries.forEach { stimulus ->
-            val pcm = VibeMintDsp.generateStimulusPcm(stimulus)
-            assertTrue("Stimulus $stimulus should not be empty", pcm.isNotEmpty())
-            val rms = VibeMintDsp.rmsEnergy(pcm)
-            assertTrue("Stimulus $stimulus should have audible energy ($rms)", rms > 0.03f)
+        // Verify contiguous non-overlapping boundaries across all 11 chapters
+        for (i in 1 until chapters.size) {
+            assertEquals(chapters[i - 1].endSec, chapters[i].startSec)
         }
-
-        val bands = VibeMintDsp.computeSpectrumSnapshot(
-            preset = AmbientPreset.IDENTITY_SYNTH,
-            timeSec = 2.5,
-            intensity = 0.8f,
-            activeGain = 0.6f,
-            bandCount = 24
-        )
-        assertEquals(24, bands.size)
-        assertTrue(bands.all { it in 0.05f..1f })
+        assertEquals(VibeMintChapter.INTRODUCTION, VibeMintChapter.forSecond(0f))
+        assertEquals(VibeMintChapter.YOUR_YEAR_IN_MUSIC, VibeMintChapter.forSecond(60f))
+        assertEquals(VibeMintChapter.ADVANCED_MUSIC_STATISTICS, VibeMintChapter.forSecond(810f))
+        assertEquals(VibeMintChapter.THE_FINAL_RECAP, VibeMintChapter.forSecond(1199f))
     }
 
     @Test
-    fun reportComputationIsDeterministicTransparentAndNonClinical() {
-        val responses = mapOf(
-            "intro_goal" to PromptResponse("intro_goal", 0, VibeMintPromptType.SINGLE_CHOICE, listOf("full_exp")),
-            "welcome_focus" to PromptResponse("welcome_focus", 1, VibeMintPromptType.RATING_SCALE, ratingValue = 4),
-            "id_genres" to PromptResponse("id_genres", 2, VibeMintPromptType.GENRE_SELECTION, listOf("electronic", "rnb", "indie")),
-            "id_pair_energy" to PromptResponse("id_pair_energy", 2, VibeMintPromptType.PAIRWISE_COMPARISON, listOf("dynamic")),
-            "disc_mode" to PromptResponse("disc_mode", 3, VibeMintPromptType.SINGLE_CHOICE, listOf("explorer")),
-            "disc_novelty_scale" to PromptResponse("disc_novelty_scale", 3, VibeMintPromptType.RATING_SCALE, ratingValue = 5),
-            "perc_tempo" to PromptResponse("perc_tempo", 4, VibeMintPromptType.PERCEPTUAL_AUDIO_TEST, listOf("b_faster"), isPerceptualCorrect = true),
-            "perc_harmony" to PromptResponse("perc_harmony", 4, VibeMintPromptType.PERCEPTUAL_AUDIO_TEST, listOf("a_consonant"), isPerceptualCorrect = true),
-            "listen_contexts" to PromptResponse("listen_contexts", 5, VibeMintPromptType.MULTI_SELECT, listOf("focus", "movement")),
-            "listen_immersion_scale" to PromptResponse("listen_immersion_scale", 5, VibeMintPromptType.RATING_SCALE, ratingValue = 4),
-            "emo_roles" to PromptResponse("emo_roles", 6, VibeMintPromptType.MULTI_SELECT, listOf("euphoria", "flow")),
-            "emo_pair_focus" to PromptResponse("emo_pair_focus", 6, VibeMintPromptType.PAIRWISE_COMPARISON, listOf("groove_sound")),
-            "chal_timbre" to PromptResponse("chal_timbre", 7, VibeMintPromptType.PERCEPTUAL_AUDIO_TEST, listOf("b_bright"), isPerceptualCorrect = false),
-            "chal_rhythm_tap" to PromptResponse("chal_rhythm_tap", 7, VibeMintPromptType.RHYTHMIC_CHALLENGE, tappedBpm = 98f, targetBpm = 100f),
-            "adv_lens" to PromptResponse("adv_lens", 8, VibeMintPromptType.SINGLE_CHOICE, listOf("balance")),
-            "insights_reaction" to PromptResponse("insights_reaction", 9, VibeMintPromptType.RATING_SCALE, ratingValue = 5),
-            "pers_routes" to PromptResponse("pers_routes", 10, VibeMintPromptType.MULTI_SELECT, listOf("route_fresh_pulse", "route_hybrid_fusion"))
-        )
-
-        val reportEmptyHistory = VibeMintEngine.computeReport(
-            responses = responses,
+    fun sparseOrEmptyHistoryNeverFabricatesStatsAndPreservesTwentyMinuteNarrative() {
+        val emptyReport = VibeMintEngine.buildAnnualRecap(
             replayPlays = emptyList(),
-            durationSecCompleted = 890,
-            nowMs = 1_798_700_000_000L
+            likedVideos = emptyList(),
+            favoriteGenres = listOf("Electrónica"),
+            targetYear = 2026
         )
-        assertEquals(67, reportEmptyHistory.perceptualAccuracyPct) // 2/3 exact
-        assertEquals(3, reportEmptyHistory.perceptualMeasuredCount)
-        assertTrue(reportEmptyHistory.rhythmSyncAccuracyPct >= 90)
-        assertTrue(reportEmptyHistory.consistencyIndexPct in 75..100)
-        assertEquals(100, reportEmptyHistory.dominantGenres.sumOf { it.percent })
-        assertEquals(6, reportEmptyHistory.radarMetrics.size)
-        assertTrue(reportEmptyHistory.recommendations.isNotEmpty())
-        assertTrue(reportEmptyHistory.realPlaybackSummary.contains("Sin historial previo"))
-        assertFalse(reportEmptyHistory.methodologyDisclaimer.contains("diagnóstico psicológico válido", ignoreCase = true))
 
-        // Verify with real VIBEATS playback record
-        val sampleNowMs = 1_798_700_000_000L
-        val calYear = com.example.data.VibeMintCalendar.currentState(sampleNowMs).year
-        val realPlays = listOf(
+        assertEquals(0, emptyReport.totalPlays)
+        assertEquals(0, emptyReport.uniqueSongs)
+        assertTrue(emptyReport.topArtists.isEmpty())
+        assertTrue(emptyReport.topSongs.isEmpty())
+        assertTrue(emptyReport.topAlbums.isEmpty())
+        assertFalse(emptyReport.dataAvailability.hasYearPlays)
+        assertEquals(0, emptyReport.dataAvailability.recordedMonthsCount)
+        assertTrue(emptyReport.dataIntegrityNotice.contains("no hay reproducciones", ignoreCase = true))
+
+        VibeMintChapter.entries.forEach { chapter ->
+            val cues = VibeMintEngine.buildChapterScript(chapter, emptyReport)
+            assertTrue("Chapter $chapter must remain populated over 20:00", cues.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun fullAnnualRecapBuildsRealRankingsDiscoveriesAlbumsAndJsonExport() {
+        val janCal = Calendar.getInstance().apply { clear(); set(2026, Calendar.JANUARY, 12, 21, 30) }
+        val augCal = Calendar.getInstance().apply { clear(); set(2026, Calendar.AUGUST, 18, 14, 15) }
+        val priorCal = Calendar.getInstance().apply { clear(); set(2025, Calendar.OCTOBER, 5, 19, 0) }
+
+        val t1 = YouTubeTrack("v1", "Artist A - Anthem One (Official Audio)", "Artist A", null, "https://youtube.com/watch?v=v1")
+        val t2 = YouTubeTrack("v2", "Artist B - Neon Drift", "Artist B", null, "https://youtube.com/watch?v=v2")
+
+        val plays = listOf(
             ReplayPlay(
-                track = YouTubeTrack("vid1", "Artist A - Midnight Pulse", "Artist A", null, "https://youtube.com/watch?v=vid1"),
-                count = 7,
-                lastAt = sampleNowMs,
-                genreId = "electronic",
-                year = calYear,
-                totalListeningSec = 1400L
+                track = t1,
+                count = 14,
+                lastAt = augCal.timeInMillis,
+                genreId = "electronica",
+                year = 2026,
+                albumName = "Pulse Album",
+                firstAt = janCal.timeInMillis,
+                playTimestamps = listOf(janCal.timeInMillis, augCal.timeInMillis),
+                totalListeningSec = 2800L,
+                completedCount = 12
+            ),
+            ReplayPlay(
+                track = t2,
+                count = 6,
+                lastAt = augCal.timeInMillis,
+                genreId = "pop",
+                year = 2026,
+                firstAt = augCal.timeInMillis,
+                playTimestamps = listOf(augCal.timeInMillis),
+                totalListeningSec = 1100L,
+                completedCount = 5
+            ),
+            ReplayPlay(
+                track = t2,
+                count = 3,
+                lastAt = priorCal.timeInMillis,
+                genreId = "pop",
+                year = 2025
             )
         )
-        val reportWithHistory = VibeMintEngine.computeReport(responses, realPlays, 890, sampleNowMs)
-        assertTrue(reportWithHistory.realPlaybackSummary.contains("Datos reales en VIBEATS"))
 
-        // Verify JSON & text export roundtrip
-        val json = VibeMintEngine.exportReportJson(reportWithHistory)
-        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<VibeMintReport>(json)
-        assertEquals(reportWithHistory.id, decoded.id)
-        assertEquals(reportWithHistory.consistencyIndexPct, decoded.consistencyIndexPct)
+        val report = VibeMintEngine.buildAnnualRecap(
+            replayPlays = plays,
+            likedVideos = listOf(t1),
+            favoriteGenres = listOf("Electrónica", "Pop"),
+            favoriteArtists = listOf("Artist A"),
+            targetYear = 2026,
+            nowMs = augCal.timeInMillis
+        )
 
-        val readable = VibeMintEngine.formatReadableReportText(reportWithHistory)
-        assertTrue(readable.contains("vibeMINT 3"))
-        assertTrue(readable.contains("RESULTADOS POR SECCIÓN"))
+        assertEquals(20, report.totalPlays)
+        assertEquals(2, report.uniqueSongs)
+        assertEquals(17, report.completedPlays)
+        assertTrue(report.usesMeasuredSeconds)
+        assertEquals("Artist A", report.topArtists.first().name)
+        assertEquals("Anthem One", report.topSongs.first().title)
+        assertTrue(report.topSongs.first().isFavorite)
+        assertEquals(1, report.favoriteMatchedSongs.size)
+        assertEquals("Pulse Album", report.topAlbums.first().title)
+        assertTrue(report.discoveredArtists.any { it.name == "Artist A" })
+        assertTrue(report.dataAvailability.hasPriorYearBaseline)
+        assertTrue(report.discoveredGenres.any { it.contains("Electr", ignoreCase = true) })
+        assertTrue(report.dataAvailability.unrecordedMonthsLabel.contains("Feb"))
+        assertEquals(4, report.comparativeMetrics.size)
+        assertEquals(6, report.radarProfile.size)
+
+        // Verify JSON & readable text export
+        val jsonStr = VibeMintEngine.exportReportJson(report)
+        val decoded = testJson.decodeFromString<VibeMintAnnualReport>(jsonStr)
+        assertEquals(report.id, decoded.id)
+        assertEquals(report.totalPlays, decoded.totalPlays)
+
+        val readable = VibeMintEngine.formatReadableAnnualReport(report)
+        assertTrue(readable.contains("TU AÑO EN MÚSICA (2026)"))
+        assertTrue(readable.contains("Artist A"))
+
+        // Verify DSP spectrum continuity
+        val spectrum = VibeMintDsp.computeSpectrumSnapshot(AmbientPreset.GRAND_FINALE, 4.2, 0.8f, 0.6f)
+        assertEquals(24, spectrum.size)
+        assertTrue(spectrum.all { it in 0.05f..1f })
     }
 }

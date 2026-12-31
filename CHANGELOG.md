@@ -1,5 +1,14 @@
 # Changelog — VIBEATS
 
+## [19.0.0] — 2026-12-31 (versionCode 1900 · Lanzamiento Público Global)
+### VIBEATS 19.0.0 — THE YEAR IN MUSIC (vibeMINT 3 · Resumen Anual Audiovisual de 20 Minutos)
+- **Rediseño total de vibeMINT 3 (cero encuestas, cero cuestionarios, cero exámenes):**
+  - **Experiencia audiovisual personalizada de exactamente 20:00 minutos (`1200 s`)** dividida en 11 capítulos continuos con marcas exactas: *01 Introduction (00:00–01:00)*, *02 Your Year in Music (01:00–02:30)*, *03 Your Top Artists (02:30–04:30)*, *04 Your Top Songs (04:30–06:30)*, *05 Your Albums (06:30–08:00)*, *06 Your Musical Taste (08:00–10:00)*, *07 Your Music Through the Months (10:00–12:00)*, *08 Your Discoveries (12:00–13:30)*, *09 Advanced Music Statistics (13:30–16:00)*, *10 Your Music Identity (16:00–18:00)* y *11 The Final Recap (18:00–20:00)*.
+  - **100 % datos reales de VIBEATS (`VibeMintEngine.kt`):** cálculo real de Top 10 Artistas, Top 10 Canciones, canciones favoritas en rotación, álbumes verificados (`albumName` + enriquecimiento `MusicMetadataApi`), géneros predominantes, tiempo total medido vs. estimado, actividad mensual, evolución entre períodos, cambios de hábitos por horario, descubrimientos (artistas, canciones y géneros), comparativas anuales e identidad musical.
+  - **Auditoría explícita de disponibilidad e integridad:** distingue datos confirmados de períodos sin registros en VIBEATS sin inventar estadísticas ni asumir ausencia de escucha musical, conservando la duración completa de `20:00` incluso con historiales reducidos.
+  - **Video interactivo y música integrada (`VibeMintStageScreen.kt`, `VibeMintChapterViews.kt`, `VibeMintAudioEngine.kt`):** controles de pausar/reanudar, línea temporal global `00:00–20:00`, salto entre los 11 capítulos, narrador opcional (`TextToSpeech`), banda sonora adaptativa por capítulo aislada del reproductor principal, apertura directa de artistas y canciones en VIBEATS, compartición de momentos destacados e informe anual completo exportable a `.txt` y `.json`.
+- **Conservación de los pilares 18.0.0:** se mantienen intactos la optimización global de rendimiento y el filtro estricto de contenido exclusivamente musical (`MusicContentFilter.kt`), así como el reproductor principal de VIBEATS sin modificaciones.
+
 ## [18.0.0] — 2026-12-31 (versionCode 1800 · Lanzamiento Público Global)
 ### VIBEATS 18.0.0 — THE NEXT EVOLUTION (vibeMINT 3 · Optimización Global · Filtro Estricto Musical)
 - **Pilar 01 · vibeMINT 3 (`app/src/main/java/com/example/vibemint/`, acceso directo en `ReplayScreen` y ruta aislada `Route.VibeMint3`):**
