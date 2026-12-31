@@ -77,10 +77,10 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK (release):** `lanzamientos/VIBEATS-v17.2.0.apk`
-- **Versión:** `17.2.0` (`versionCode = 1720`)
+- **Archivo APK (personal debug):** `lanzamientos/VIBEATS-v17.3.0-debug.apk`
+- **Versión:** `17.3.0` (`versionCode = 1730`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
-- **Verificación SHA-256:** `lanzamientos/VIBEATS-v17.2.0.apk.sha256`
+- **Verificación SHA-256:** `lanzamientos/VIBEATS-v17.3.0-debug.apk.sha256`
 
 ### Compilar desde código fuente
 ```sh
