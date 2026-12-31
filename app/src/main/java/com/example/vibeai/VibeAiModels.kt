@@ -187,6 +187,13 @@ data class VibeAiActionChip(
 )
 
 @Serializable
+data class VibeAiProgressStage(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val status: String = "pending" // "pending", "in_progress", "completed", "failed"
+)
+
+@Serializable
 data class VibeAiMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String, // "user" or "assistant"
@@ -195,6 +202,7 @@ data class VibeAiMessage(
     val attachments: List<VibeAiAttachment> = emptyList(),
     val musicCards: List<VibeAiMusicCard> = emptyList(),
     val actions: List<VibeAiActionChip> = emptyList(),
+    val progressStages: List<VibeAiProgressStage> = emptyList(),
     val isError: Boolean = false,
     val modelUsed: String? = null
 )

@@ -556,6 +556,9 @@ private fun VibeAiMessageItem(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
+            if (message.progressStages.isNotEmpty()) {
+                VibeAiProgressCard(stages = message.progressStages)
+            }
             VibeAiMarkdownText(markdown = message.text)
 
             if (message.actions.isNotEmpty()) {

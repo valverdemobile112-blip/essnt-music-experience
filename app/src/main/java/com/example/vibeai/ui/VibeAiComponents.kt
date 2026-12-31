@@ -50,6 +50,8 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddToQueue
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Close
@@ -99,6 +101,7 @@ import com.example.ui.components.rememberRemoteBitmap
 import com.example.vibeai.VibeAiAttachment
 import com.example.vibeai.VibeAiAttachmentKind
 import com.example.vibeai.VibeAiMusicCard
+import com.example.vibeai.VibeAiProgressStage
 import com.example.vibeai.VibeAiTab
 
 enum class VibeAiMenuTool(
@@ -958,3 +961,74 @@ fun VibeAiMusicCardRow(
         }
     }
 }
+
+@Composable
+fun VibeAiProgressCard(
+    stages: List<VibeAiProgressStage>,
+    modifier: Modifier = Modifier
+) {
+    val c = rememberVibeAiColors()
+    if (stages.isEmpty()) return
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(6.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.glassSurfaceStrong)
+            .border(0.8.dp, c.glassBorder, RoundedCornerShape(20.dp))
+            .padding(14.dp)
+    ) {
+        Text(
+            text = "PROGRESO DE VIBE AI",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+            color = c.accentViolet
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        stages.forEach { stage ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when (stage.status) {
+                                "completed" -> c.accentViolet.copy(alpha = 0.18f)
+                                "in_progress" -> c.accentPink.copy(alpha = 0.18f)
+                                else -> c.toolCircleBg
+                            }
+                        )
+                ) {
+                    Icon(
+                        imageVector = when (stage.status) {
+                            "completed" -> Icons.Rounded.CheckCircle
+                            else -> Icons.Rounded.AutoAwesome
+                        },
+                        contentDescription = null,
+                        tint = when (stage.status) {
+                            "completed" -> c.accentViolet
+                            "in_progress" -> c.accentPink
+                            else -> c.inkSecondary
+                        },
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Text(
+                    text = stage.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (stage.status == "in_progress") FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 13.5.sp
+                    ),
+                    color = if (stage.status == "pending") c.inkSecondary else c.inkPrimary
+                )
+            }
+        }
+    }
+}
+
