@@ -1,9 +1,12 @@
 package com.example.data
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -63,19 +66,56 @@ object MusicMetadataApi {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DynamicArtistProfile>?): Boolean = size > 24
     }
 
+    private val CLEAN_TITLE_PARENS_REGEX = Regex(
+        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|remastered|remix|versión|version)[^)\]]*[\)\]]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CLEAN_FEAT_REGEX = Regex("""\s*[\(\[]?(feat\.?|ft\.?|with)\s+[^)\]|]+[\)\]]?""", RegexOption.IGNORE_CASE)
+    private val CLEAN_PIPE2_REGEX = Regex("""\|\|.*$""")
+    private val CLEAN_PIPE_REGEX = Regex("""\s*[\|•].*$""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+    private val VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+    private val CHANNEL_OFFICIAL_REGEX = Regex("""\s*(Official|Oficial|Music|Canal Oficial)$""", RegexOption.IGNORE_CASE)
+    private val SINGLE_SUFFIX_REGEX = Regex("""\s*-\s*Single$""", RegexOption.IGNORE_CASE)
+    private val GOOGLE_IMG_S_REGEX = Regex("=s\\d+.*$")
+    private val GOOGLE_IMG_W_REGEX = Regex("=w\\d+.*$")
+
+    private val inFlightMutex = Mutex()
+    private val inFlightStringLookups = HashMap<String, CompletableDeferred<String?>>()
+
+    private suspend fun dedupStringLookup(key: String, block: suspend () -> String?): String? {
+        val (deferred, isOwner) = inFlightMutex.withLock {
+            val existing = inFlightStringLookups[key]
+            if (existing != null) existing to false
+            else CompletableDeferred<String?>().also { inFlightStringLookups[key] = it } to true
+        }
+        if (!isOwner) return deferred.await()
+        return try {
+            val res = block()
+            deferred.complete(res)
+            res
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightMutex.withLock { inFlightStringLookups.remove(key) }
+        }
+    }
+
     fun cleanTrackQuery(rawTitle: String, rawChannel: String): Pair<String, String> {
         val (extractedArtist, extractedTitle) = YouTubeApi.extractArtistAndTitle(rawTitle, rawChannel)
         val cleanTitle = extractedTitle
-            .replace(Regex("""\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|remastered|remix|versión|version)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[\(\[]?(feat\.?|ft\.?|with)\s+[^)\]|]+[\)\]]?""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\|\|.*$"""), "")
-            .replace(Regex("""\s*[\|•].*$"""), "")
-            .replace(Regex("""\s+"""), " ")
+            .replace(CLEAN_TITLE_PARENS_REGEX, "")
+            .replace(CLEAN_FEAT_REGEX, "")
+            .replace(CLEAN_PIPE2_REGEX, "")
+            .replace(CLEAN_PIPE_REGEX, "")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         val cleanArtist = extractedArtist
-            .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*(Official|Oficial|Music|Canal Oficial)$""", RegexOption.IGNORE_CASE), "")
+            .replace(TOPIC_SUFFIX_REGEX, "")
+            .replace(VEVO_SUFFIX_REGEX, "")
+            .replace(CHANNEL_OFFICIAL_REGEX, "")
             .split(",", "&", "/", " x ", " X ")
             .firstOrNull()?.trim().orEmpty()
         return cleanArtist to cleanTitle.ifBlank { rawTitle.trim() }
@@ -176,7 +216,7 @@ object MusicMetadataApi {
                         if (score > bestScore) {
                             bestScore = score
                             val cleanAlbum = collection
-                                .replace(Regex("""\s*-\s*Single$""", RegexOption.IGNORE_CASE), "")
+                                .replace(SINGLE_SUFFIX_REGEX, "")
                                 .trim()
                                 .ifBlank { collection }
                             best = cleanAlbum to art
@@ -202,21 +242,26 @@ object MusicMetadataApi {
         synchronized(artistAvatarCache) {
             artistAvatarCache[key]?.let { return@withContext it.ifEmpty { null } }
         }
-        val avatar = networkSemaphore.withPermit {
-            runCatching {
-                val enc = URLEncoder.encode(clean, "UTF-8")
-                val (code, body) = httpGet("https://itunes.apple.com/search?term=$enc&media=music&entity=album&limit=1")
-                if (code !in 200..299) return@runCatching null
-                val results = jsonParser.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@runCatching null
-                (results.firstOrNull() as? JsonObject)
-                    ?.get("artworkUrl100")?.jsonPrimitive?.contentOrNull
-                    ?.replace("100x100bb", "300x300bb")
-            }.getOrNull()
+        dedupStringLookup("portrait::$key") {
+            synchronized(artistAvatarCache) {
+                artistAvatarCache[key]?.let { return@dedupStringLookup it.ifEmpty { null } }
+            }
+            val avatar = networkSemaphore.withPermit {
+                runCatching {
+                    val enc = URLEncoder.encode(clean, "UTF-8")
+                    val (code, body) = httpGet("https://itunes.apple.com/search?term=$enc&media=music&entity=album&limit=1")
+                    if (code !in 200..299) return@runCatching null
+                    val results = jsonParser.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return@runCatching null
+                    (results.firstOrNull() as? JsonObject)
+                        ?.get("artworkUrl100")?.jsonPrimitive?.contentOrNull
+                        ?.replace("100x100bb", "300x300bb")
+                }.getOrNull()
+            }
+            if (!avatar.isNullOrBlank()) {
+                synchronized(artistAvatarCache) { artistAvatarCache[key] = avatar }
+            }
+            avatar
         }
-        if (!avatar.isNullOrBlank()) {
-            synchronized(artistAvatarCache) { artistAvatarCache[key] = avatar }
-        }
-        avatar
     }
 
     /**
@@ -249,8 +294,8 @@ object MusicMetadataApi {
     suspend fun fetchArtistProfile(artistName: String): Result<DynamicArtistProfile> =
         withContext(Dispatchers.IO) {
             val cleanName = artistName
-                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+                .replace(TOPIC_SUFFIX_REGEX, "")
+                .replace(VEVO_SUFFIX_REGEX, "")
                 .trim()
             if (cleanName.isBlank()) return@withContext Result.failure(IllegalArgumentException("Nombre de artista vacío"))
 
@@ -438,9 +483,9 @@ object MusicMetadataApi {
         val normalized = normalizeProtocol(url)
         return when {
             normalized.contains("=s") && normalized.contains("googleusercontent.com") ->
-                normalized.replace(Regex("=s\\d+.*$"), "=s$width-c-k-c0x00ffffff-no-rj")
+                normalized.replace(GOOGLE_IMG_S_REGEX, "=s$width-c-k-c0x00ffffff-no-rj")
             normalized.contains("=w") && normalized.contains("googleusercontent.com") ->
-                normalized.replace(Regex("=w\\d+.*$"), "=w$width-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj")
+                normalized.replace(GOOGLE_IMG_W_REGEX, "=w$width-fcrop64=1,00005a57ffffa5a8-k-c0xffffffff-no-nd-rj")
             else -> normalized
         }
     }

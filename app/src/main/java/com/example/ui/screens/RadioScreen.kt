@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +61,14 @@ fun RadioScreen(
 ) {
     val visuals = LocalEssntVisuals.current
     val charts = state.homeCharts
+    val mixes = remember(charts) {
+        if (charts.isEmpty()) emptyList()
+        else listOf(
+            Triple("Éxitos de hoy", "Lo más escuchado en YouTube", charts),
+            Triple("Modo aleatorio", "Rotación continua de tendencias", charts.shuffled()),
+            Triple("Descubrimiento", "Canciones destacadas de la semana", charts.reversed())
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -92,12 +101,7 @@ fun RadioScreen(
         item {
             SectionTitle(title = "Mixes destacados")
         }
-        if (charts.isNotEmpty()) {
-            val mixes = listOf(
-                Triple("Éxitos de hoy", "Lo más escuchado en YouTube", charts),
-                Triple("Modo aleatorio", "Rotación continua de tendencias", charts.shuffled()),
-                Triple("Descubrimiento", "Canciones destacadas de la semana", charts.reversed())
-            )
+        if (mixes.isNotEmpty()) {
             item {
                 ShelfRow(items = mixes) { (title, subtitle, list) ->
                     val coverTrack = list.first()
@@ -205,7 +209,7 @@ fun RadioScreen(
         item {
             SectionTitle(title = "Radios por género")
             ShelfRow(items = Catalog.genres) { genre ->
-                val tint = parseHexColor(genre.tintHex)
+                val tint = remember(genre.tintHex) { parseHexColor(genre.tintHex) }
                 Column(
                     modifier = Modifier
                         .width(164.dp)

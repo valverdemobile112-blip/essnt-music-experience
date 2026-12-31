@@ -1,7 +1,10 @@
 package com.example.data
 
 import com.example.BuildConfig
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -31,7 +34,8 @@ data class YouTubeTrack(
 internal data class CandidateTrack(
     val track: YouTubeTrack,
     val durationSec: Int? = null,
-    val isLive: Boolean = false
+    val isLive: Boolean = false,
+    val categoryId: String? = null
 )
 
 /**
@@ -57,6 +61,15 @@ object YouTubeApi {
     private val EXTRACT_DASH_SPLIT_REGEX = Regex("""\s+[-–—]\s+""")
     private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
     private val VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val FEAT_WORD_REGEX = Regex("""\b(feat\.?|ft\.?|con|with)\b""", RegexOption.IGNORE_CASE)
+    private val SEARCH_SYMBOLS_REGEX = Regex("""[|•·()\[\]"']""")
+    private val CANONICAL_TITLE_NOISE_REGEX = Regex("""\b(official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|mv|remastered)\b""")
+    private val CANONICAL_ARTIST_NOISE_REGEX = Regex("""\b(topic|vevo|official|oficial|music)\b""")
+    private val DIACRITICS_REGEX = Regex("""\p{InCombiningDiacriticalMarks}+""")
+    private val NON_ALNUM_REGEX = Regex("""[^a-z0-9\s]+""")
+    private val HTML_DEC_ENTITY_REGEX = Regex("""&#(\d+);""")
+    private val HTML_HEX_ENTITY_REGEX = Regex("""&#x([0-9a-fA-F]+);""")
 
     val LEGACY_BROKEN_VIDEO_IDS = setOf(
         "WbVngWauZJ0",
@@ -187,17 +200,48 @@ object YouTubeApi {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<YouTubeTrack>>?): Boolean = size > 56
     }
 
-    suspend fun searchOfficialAudio(query: String, maxResults: Int = 35): Result<List<YouTubeTrack>> =
-        withContext(Dispatchers.IO) {
-            val cleanQuery = query.trim().replace(Regex("""\s+"""), " ")
-            if (cleanQuery.isEmpty()) return@withContext Result.success(emptyList())
-            val desired = maxResults.coerceIn(1, 100)
+    private val inFlightMutex = Mutex()
+    private val inFlightSearches = HashMap<String, CompletableDeferred<Result<List<YouTubeTrack>>>>()
 
-            val cacheKey = "search_v2::${normalizeText(cleanQuery)}::$desired"
-            synchronized(searchCache) {
-                searchCache[cacheKey]?.let { return@withContext Result.success(it) }
+    suspend fun searchOfficialAudio(query: String, maxResults: Int = 35): Result<List<YouTubeTrack>> {
+        val cleanQuery = query.trim().replace(WHITESPACE_REGEX, " ")
+        if (cleanQuery.isEmpty()) return Result.success(emptyList())
+        val desired = maxResults.coerceIn(1, 100)
+        val cacheKey = "search_v2::${normalizeText(cleanQuery)}::$desired"
+        synchronized(searchCache) {
+            searchCache[cacheKey]?.let { return Result.success(it) }
+        }
+
+        val (deferred, isOwner) = inFlightMutex.withLock {
+            val existing = inFlightSearches[cacheKey]
+            if (existing != null) {
+                existing to false
+            } else {
+                val created = CompletableDeferred<Result<List<YouTubeTrack>>>()
+                inFlightSearches[cacheKey] = created
+                created to true
             }
+        }
+        if (!isOwner) return deferred.await()
 
+        return try {
+            val res = executeSearchOfficialAudio(cleanQuery, desired, cacheKey)
+            deferred.complete(res)
+            res
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightMutex.withLock { inFlightSearches.remove(cacheKey) }
+        }
+    }
+
+    private suspend fun executeSearchOfficialAudio(
+        cleanQuery: String,
+        desired: Int,
+        cacheKey: String
+    ): Result<List<YouTubeTrack>> =
+        withContext(Dispatchers.IO) {
             val queryPlan = buildProgressiveQueries(cleanQuery)
 
             // 1. Official YouTube Data API v3 with progressive fallback (up to 2 pages per top query)
@@ -226,7 +270,7 @@ object YouTubeApi {
                         val pageResult = runCatching {
                             val (code, body) = httpGet(endpoint)
                             if (code in 200..299) {
-                                parseSearchItems(body).map { CandidateTrack(it) } to extractNextPageToken(body)
+                                parseSearchItems(body).map { CandidateTrack(it, categoryId = "10") } to extractNextPageToken(body)
                             } else {
                                 emptyList<CandidateTrack>() to null
                             }
@@ -266,7 +310,7 @@ object YouTubeApi {
                     Result.success(rankedWeb)
                 } else {
                     val normQ = normalizeText(cleanQuery)
-                    val localMatches = DEFAULT_LICENSED_TRACKS.filter {
+                    val localMatches = MusicContentFilter.filterTracks(DEFAULT_LICENSED_TRACKS, trustedMusicCatalog = true).filter {
                         normalizeText(it.title).contains(normQ) || normalizeText(it.channelTitle).contains(normQ)
                     }
                     Result.success(localMatches)
@@ -281,13 +325,13 @@ object YouTubeApi {
      * allowing indie uploads, Topic tracks, alternate spellings, acoustic, remix, and live versions.
      */
     internal fun buildProgressiveQueries(rawQuery: String): List<String> {
-        val clean = rawQuery.trim().replace(Regex("""\s+"""), " ")
+        val clean = rawQuery.trim().replace(WHITESPACE_REGEX, " ")
         val stripped = stripDiacritics(clean)
         val simplified = clean
-            .replace(Regex("""\b(feat\.?|ft\.?|con|with)\b""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""[|•·()\[\]"']"""), " ")
-            .replace(Regex("""\s+[-–—]\s+"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(FEAT_WORD_REGEX, " ")
+            .replace(SEARCH_SYMBOLS_REGEX, " ")
+            .replace(EXTRACT_DASH_SPLIT_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         val normClean = normalizeText(clean)
         val hasMusicHint = normClean.contains("official") || normClean.contains("audio") ||
@@ -328,7 +372,15 @@ object YouTubeApi {
         val wantsLongForm = LONG_FORM_INTENT.any { normQuery.contains(it) }
 
         val valid = candidates
-            .filter { isPlayableCandidate(it.track) }
+            .filter {
+                isPlayableCandidate(it.track) &&
+                    MusicContentFilter.isMusicTrack(
+                        track = it.track,
+                        durationSec = it.durationSec,
+                        isLive = it.isLive,
+                        categoryId = it.categoryId
+                    )
+            }
             .distinctBy { it.track.videoId }
 
         val scored = valid.map { cand ->
@@ -357,18 +409,19 @@ object YouTubeApi {
         return true
     }
 
-    private fun canonicalTrackKey(track: YouTubeTrack): String {
+    private fun canonicalTrackKey(track: YouTubeTrack, preNormalizedTitle: String? = null): String {
         val (artist, title) = extractArtistAndTitle(track.title, track.channelTitle)
         val normTitle = normalizeText(title)
-            .replace(Regex("""\b(official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|mv|remastered)\b"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(CANONICAL_TITLE_NOISE_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         val normArtist = normalizeText(artist)
-            .replace(Regex("""\b(topic|vevo|official|oficial|music)\b"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(CANONICAL_ARTIST_NOISE_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
+        val fullNormTitle = preNormalizedTitle ?: normalizeText(track.title)
         // Keep meaningful variants distinct (remix vs original vs live vs acoustic)
-        val variantTag = VARIANT_KEYWORDS.firstOrNull { normalizeText(track.title).contains(it) }.orEmpty()
+        val variantTag = VARIANT_KEYWORDS.firstOrNull { fullNormTitle.contains(it) }.orEmpty()
         return "$normArtist::$normTitle::$variantTag"
     }
 
@@ -439,14 +492,38 @@ object YouTubeApi {
      * Fetches popular music videos from YouTube Data API v3 (up to 100 via pagination)
      * or live multi-query YouTube Music search (up to ~60 unique tracks).
      */
-    suspend fun fetchPopularMusic(maxResults: Int = 50): Result<List<YouTubeTrack>> =
+    suspend fun fetchPopularMusic(maxResults: Int = 50): Result<List<YouTubeTrack>> {
+        val desired = maxResults.coerceIn(1, 100)
+        val region = Locale.getDefault().country.uppercase().takeIf { it.length == 2 } ?: "US"
+        val cacheKey = "chart::$region::$desired"
+        synchronized(searchCache) {
+            searchCache[cacheKey]?.let { return Result.success(it) }
+        }
+        val (deferred, isOwner) = inFlightMutex.withLock {
+            val existing = inFlightSearches[cacheKey]
+            if (existing != null) existing to false
+            else CompletableDeferred<Result<List<YouTubeTrack>>>().also { inFlightSearches[cacheKey] = it } to true
+        }
+        if (!isOwner) return deferred.await()
+
+        return try {
+            val res = executeFetchPopularMusic(desired, region, cacheKey)
+            deferred.complete(res)
+            res
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightMutex.withLock { inFlightSearches.remove(cacheKey) }
+        }
+    }
+
+    private suspend fun executeFetchPopularMusic(
+        desired: Int,
+        region: String,
+        cacheKey: String
+    ): Result<List<YouTubeTrack>> =
         withContext(Dispatchers.IO) {
-            val desired = maxResults.coerceIn(1, 100)
-            val region = Locale.getDefault().country.uppercase().takeIf { it.length == 2 } ?: "US"
-            val cacheKey = "chart::$region::$desired"
-            synchronized(searchCache) {
-                searchCache[cacheKey]?.let { return@withContext Result.success(it) }
-            }
 
             if (hasRealApiKey) {
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
@@ -478,7 +555,10 @@ object YouTubeApi {
                         pages++
                         if (pageToken.isNullOrBlank() || page.first.isEmpty()) break
                     }
-                    return out.filter { isPlayableCandidate(it) }.distinctBy { it.videoId }.take(desired)
+                    return out
+                        .filter { isPlayableCandidate(it) && MusicContentFilter.isMusicTrack(it, categoryId = "10") }
+                        .distinctBy { it.videoId }
+                        .take(desired)
                 }
 
                 val apiTracks = fetchChartRegion(region).ifEmpty { fetchChartRegion("US") }
@@ -501,11 +581,19 @@ object YouTubeApi {
                     collected.addAll(page)
                 }
                 val finalTracks = collected
-                    .filter { isPlayableCandidate(it.track) }
+                    .filter {
+                        isPlayableCandidate(it.track) &&
+                            MusicContentFilter.isMusicTrack(
+                                track = it.track,
+                                durationSec = it.durationSec,
+                                isLive = it.isLive,
+                                categoryId = it.categoryId
+                            )
+                    }
                     .distinctBy { it.track.videoId }
                     .map { it.track }
                     .take(desired)
-                    .ifEmpty { DEFAULT_LICENSED_TRACKS }
+                    .ifEmpty { MusicContentFilter.filterTracks(DEFAULT_LICENSED_TRACKS, trustedMusicCatalog = true) }
                 synchronized(searchCache) { searchCache[cacheKey] = finalTracks }
                 Result.success(finalTracks)
             } catch (_: Exception) {
@@ -565,7 +653,17 @@ object YouTubeApi {
         }
         val html = try {
             if (conn.responseCode !in 200..299) return emptyList()
-            conn.inputStream.bufferedReader().use { it.readText() }
+            val maxChars = 1_600_000
+            conn.inputStream.bufferedReader().use { reader ->
+                val sb = StringBuilder(64 * 1024)
+                val buf = CharArray(8192)
+                while (sb.length < maxChars) {
+                    val read = reader.read(buf)
+                    if (read <= 0) break
+                    sb.append(buf, 0, minOf(read, maxChars - sb.length))
+                }
+                sb.toString()
+            }
         } finally {
             conn.disconnect()
         }
@@ -748,14 +846,14 @@ object YouTubeApi {
 
     private fun stripDiacritics(input: String): String {
         val normalized = Normalizer.normalize(input, Normalizer.Form.NFD)
-        return normalized.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return normalized.replace(DIACRITICS_REGEX, "")
     }
 
     private fun normalizeText(input: String): String {
         return stripDiacritics(input)
             .lowercase(Locale.ROOT)
-            .replace(Regex("""[^a-z0-9\s]+"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(NON_ALNUM_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
     }
 
@@ -772,10 +870,10 @@ object YouTubeApi {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&nbsp;", " ")
-        out = Regex("""&#(\d+);""").replace(out) { m ->
+        out = HTML_DEC_ENTITY_REGEX.replace(out) { m ->
             m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
         }
-        out = Regex("""&#x([0-9a-fA-F]+);""").replace(out) { m ->
+        out = HTML_HEX_ENTITY_REGEX.replace(out) { m ->
             m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
         }
         return out

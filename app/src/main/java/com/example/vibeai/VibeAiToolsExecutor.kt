@@ -3,6 +3,7 @@ package com.example.vibeai
 import android.util.Log
 import com.example.data.Catalog
 import com.example.data.EssntStore
+import com.example.data.MusicContentFilter
 import com.example.data.ReplayStats
 import com.example.data.Track
 import com.example.data.YouTubeApi
@@ -167,17 +168,19 @@ class VibeAiToolsExecutor(
                 (Catalog.albumOf(tr)?.title?.lowercase(Locale.ROOT)?.contains(q) == true)
         }.take(limit)
 
-        val ytMatches = withContext(Dispatchers.IO) {
-            runCatching {
-                YouTubeApi.searchOfficialAudio(clean, limit).getOrElse { err ->
-                    VibeAiErrorLog.record("youtube_search", "Query '$clean' failed: ${err.message}")
+        val ytMatches = MusicContentFilter.filterTracks(
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    YouTubeApi.searchOfficialAudio(clean, limit).getOrElse { err ->
+                        VibeAiErrorLog.record("youtube_search", "Query '$clean' failed: ${err.message}")
+                        emptyList()
+                    }
+                }.getOrElse { err ->
+                    VibeAiErrorLog.record("youtube_search", "Query '$clean' threw: ${err.message}")
                     emptyList()
                 }
-            }.getOrElse { err ->
-                VibeAiErrorLog.record("youtube_search", "Query '$clean' threw: ${err.message}")
-                emptyList()
             }
-        }.take(limit)
+        ).take(limit)
         ytMatches.forEach { ytCacheById[it.videoId] = it }
         return localMatches to ytMatches
     }

@@ -293,6 +293,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var unifiedCrossfadeJob: Job? = null
     private var preCueJob: Job? = null
     private var artistProfileJob: Job? = null
+    private var lastStorageRefreshElapsedMs: Long = 0L
     private var mediaPlayer: MediaPlayer? = null
     private var outgoingPlayer: MediaPlayer? = null
     private val extremeAudioEngine = com.example.audio.ExtremeAudioEngine()
@@ -587,7 +588,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     prefs.edit().putString("state_json", encoded).apply()
                 }
             }
-            refreshStorageStats()
+            val nowMs = SystemClock.elapsedRealtime()
+            if (nowMs - lastStorageRefreshElapsedMs >= 12_000L) {
+                lastStorageRefreshElapsedMs = nowMs
+                refreshStorageStats()
+            }
         }
     }
 
@@ -1162,7 +1167,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             }
             result
                 .onSuccess { list ->
-                    val finalCharts = if (list.isNotEmpty()) list.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
+                    val filtered = MusicContentFilter.filterTracks(list)
+                    val finalCharts = if (filtered.isNotEmpty()) filtered.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
                     _state.update {
                         it.copy(
                             homeChartsLoading = false,
@@ -1199,7 +1205,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(genreTracksLoading = true, genreTracksError = null) }
             YouTubeApi.fetchGenreMusic(genreName, maxResults = 36)
                 .onSuccess { list ->
-                    val tracks = if (list.isNotEmpty()) list.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
+                    val filtered = MusicContentFilter.filterTracks(list)
+                    val tracks = if (filtered.isNotEmpty()) filtered.distinctBy { t -> t.videoId } else YouTubeApi.DEFAULT_LICENSED_TRACKS
                     _state.update {
                         it.copy(
                             genreTracksLoading = false,
@@ -2417,7 +2424,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         YouTubeApi.searchOfficialAudio(clean, maxResults = 35)
             .onSuccess { tracks ->
                 if (_state.value.searchQuery.trim() != clean) return@onSuccess
-                val finalTracks = if (tracks.isNotEmpty()) tracks.distinctBy { t -> t.videoId } else {
+                val filtered = MusicContentFilter.filterTracks(tracks)
+                val finalTracks = if (filtered.isNotEmpty()) filtered.distinctBy { t -> t.videoId } else {
                     YouTubeApi.DEFAULT_LICENSED_TRACKS.filter {
                         it.title.contains(clean, ignoreCase = true) || it.channelTitle.contains(clean, ignoreCase = true)
                     }
@@ -2841,15 +2849,18 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 YouTubeAccountApi.fetchPublicPlaylistItems(playlist.id)
             }
 
+            var usedPublicSource = currentTokens == null || currentTokens.accessToken.isBlank()
             // If Data API failed (e.g. accessNotConfigured) or returned error, try keyless public playlist fetch
             if (res.isFailure) {
                 val publicRes = YouTubeAccountApi.fetchPublicPlaylistItems(playlist.id)
                 if (publicRes.isSuccess && !publicRes.getOrNull().isNullOrEmpty()) {
                     res = publicRes
+                    usedPublicSource = true
                 }
             }
 
-            res.onSuccess { tracks ->
+            res.onSuccess { rawTracks ->
+                val tracks = if (usedPublicSource) MusicContentFilter.filterTracks(rawTracks) else rawTracks
                 _state.update { it.copy(selectedYtPlaylistItems = tracks, selectedYtPlaylistLoading = false, ytAccountError = null) }
             }.onFailure { err ->
                 if (offlineFallback.isNotEmpty()) {
@@ -3327,9 +3338,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     } else {
                         Result.failure(Exception("Conecta tu cuenta de YouTube para importar listas completas."))
                     }
-                    itemsResult.onSuccess { ytTracks ->
+                    itemsResult.onSuccess { rawTracks ->
+                        val ytTracks = MusicContentFilter.filterTracks(rawTracks)
                         if (ytTracks.isEmpty()) {
-                            showToast("La playlist está vacía o es privada")
+                            showToast("La playlist no contiene música verificable o es privada")
                             return@onSuccess
                         }
                         val owner = _state.value.ytProfile?.title ?: _state.value.displayUserName
@@ -3346,7 +3358,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                         if (runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
                             cloudRepo.upsertPlaylist(pl)
                         }
-                        showToast("Playlist importada (${ytTracks.size} canciones)")
+                        showToast("Playlist musical importada (${ytTracks.size} canciones)")
                     }.onFailure { err ->
                         showToast(err.message ?: "No se pudo importar la playlist de YouTube")
                     }

@@ -71,6 +71,9 @@ import com.example.ui.components.YouTubeTrackRow
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
 
+private val HOME_TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+private val HOME_VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+
 @Composable
 fun HomeScreen(
     state: EssntUiState,
@@ -108,8 +111,8 @@ fun HomeScreen(
             .mapNotNull { yt ->
                 val (parsedArtist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
                 val clean = parsedArtist
-                    .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-                    .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+                    .replace(HOME_TOPIC_SUFFIX_REGEX, "")
+                    .replace(HOME_VEVO_SUFFIX_REGEX, "")
                     .split(",", "&", "/", " x ", " X ")
                     .firstOrNull()?.trim().orEmpty()
                 if (clean.length in 2..32) clean to (yt.thumbnailUrl ?: "https://i.ytimg.com/vi/${yt.videoId}/hqdefault.jpg")

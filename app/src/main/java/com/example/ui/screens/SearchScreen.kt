@@ -79,6 +79,9 @@ import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
 import com.example.ui.theme.parseHexColor
 
+private val SEARCH_TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+private val SEARCH_VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+
 @Composable
 fun SearchScreen(
     state: EssntUiState,
@@ -124,8 +127,8 @@ fun SearchScreen(
         ytUnique.mapNotNull { yt ->
             val (artist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
             val clean = artist
-                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
+                .replace(SEARCH_TOPIC_SUFFIX_REGEX, "")
+                .replace(SEARCH_VEVO_SUFFIX_REGEX, "")
                 .trim()
             if (clean.length >= 2) clean to yt.thumbnailUrl else null
         }.distinctBy { it.first.lowercase() }.take(8)

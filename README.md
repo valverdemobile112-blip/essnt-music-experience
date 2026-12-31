@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v17.3.0
+  # VIBEATS · v18.0.0
 
-  **Reproductor y plataforma musical nativa para Android con nueva identidad v2, intro animada de 2,8 s, asistente oficial VIBE AI (Google Gemini) con diagnóstico real de App Check y soporte personal Debug App Check, configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
+  **Reproductor y plataforma musical nativa para Android con identidad oficial v2, experiencia audiovisual interactiva vibeMINT 3 (12 capítulos, ~15 min), filtro estricto de contenido 100 % musical, optimización global de rendimiento, asistente oficial VIBE AI (Google Gemini), configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v17.3.0%20(build%201730)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v18.0.0%20(build%201800)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,7 +21,15 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v17.3.0)
+## Características destacadas (v18.0.0)
+
+### vibeMINT 3 · Music Intelligence Experience
+- **Recorrido audiovisual interactivo (~15 minutos · 12 capítulos):** integración de narración sincronizada (`TextToSpeech` opcional), teleprompter, analizador espectral de 24 bandas y música ambiental adaptativa aislada (`VibeMintAudioEngine`), con pausas automáticas al responder.
+- **Pruebas auditivas reales y análisis transparente:** discriminación de tempo, consonancia armónica, timbre y desafío rítmico interactivo en pantalla, además de gráficos animados (dona, radar, barras comparativas, anillos de consistencia y tendencia), historial guardado en dispositivo y exportación en `.txt` / `.json`.
+
+### Optimización Global y Filtro Estricto Musical
+- **Rendimiento técnico optimizado:** deduplicación single-flight en búsquedas y metadatos, `LruCache` acotado por bytes para portadas (`<= 24 MB` con submuestreo adaptativo) y mejora de `2.10x` en el *hot-path* de clasificación y deduplicación de pistas.
+- **Contenido estrictamente musical (`MusicContentFilter`):** exclusión previa a visualización de vlogs, reacciones, retos, humor, reseñas, podcasts, gameplays y videos no musicales.
 
 ### VIBE AI · Asistente inteligente oficial (`VIBE ASISTEMT`)
 - **Acceso rápido y diagnóstico real de Firebase AI Logic / App Check:** selector de modelo (`gemini-3.5-flash-lite` por defecto, `gemini-4-hydrogen` y `gemini-3.8-flash`), renovación controlada de token App Check, redacción automática de secretos y panel de diagnóstico en vivo en *Conectores* y *Acerca de*.
@@ -77,10 +85,10 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK (personal debug):** `lanzamientos/VIBEATS-v17.3.0-debug.apk`
-- **Versión:** `17.3.0` (`versionCode = 1730`)
+- **Archivo APK:** `lanzamientos/VIBEATS-v18.0.0.apk`
+- **Versión:** `18.0.0` (`versionCode = 1800`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
-- **Verificación SHA-256:** `lanzamientos/VIBEATS-v17.3.0-debug.apk.sha256`
+- **Verificación SHA-256:** `lanzamientos/VIBEATS-v18.0.0.apk.sha256`
 
 ### Compilar desde código fuente
 ```sh

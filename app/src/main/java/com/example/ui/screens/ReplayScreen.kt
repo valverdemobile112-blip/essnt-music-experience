@@ -165,7 +165,8 @@ fun ReplayScreen(
     state: EssntUiState,
     onClose: () -> Unit,
     onPlayYouTube: (List<YouTubeTrack>, Int) -> Unit,
-    onOpenArtistProfile: (String) -> Unit = {}
+    onOpenArtistProfile: (String) -> Unit = {},
+    onOpenVibeMint3: () -> Unit = {}
 ) {
     BackHandler { onClose() }
     val context = LocalContext.current
@@ -525,6 +526,48 @@ fun ReplayScreen(
                                 color = Color.White.copy(alpha = 0.78f),
                                 style = MaterialTheme.typography.bodySmall
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color(0xFF2979FF),
+                                                Color(0xFF6D28D9),
+                                                Color(0xFFD946EF),
+                                                Color(0xFFFF1EB8)
+                                            )
+                                        )
+                                    )
+                                    .clickable {
+                                        isHolding = true
+                                        onOpenVibeMint3()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .testTag("vibemint3_launch_card")
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "NUEVO · vibeMINT 3",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                                    )
+                                    Text(
+                                        text = "Music Intelligence Experience",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = "12 capítulos audiovisuales · pruebas auditivas e informe",
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                Icon(Icons.Rounded.PlayArrow, "Iniciar vibeMINT 3", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
                         }
 
                         // 1: Tu año en números
@@ -990,6 +1033,29 @@ fun ReplayScreen(
                                     Icon(Icons.Rounded.Replay, null, tint = Color.White, modifier = Modifier.size(18.dp))
                                     Text("Ver de nuevo", color = Color.White, style = MaterialTheme.typography.labelLarge)
                                 }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xFF2979FF), Color(0xFF9333EA), Color(0xFFFF1EB8))
+                                        )
+                                    )
+                                    .clickable { onOpenVibeMint3() }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .testTag("vibemint3_launch_card_end")
+                            ) {
+                                Text(
+                                    text = "Abrir vibeMINT 3 · Test Musical Interactivo",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(Icons.Rounded.PlayArrow, "Abrir vibeMINT 3", tint = Color.White, modifier = Modifier.size(22.dp))
                             }
                         }
                     }

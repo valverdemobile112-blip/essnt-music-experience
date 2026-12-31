@@ -21,6 +21,15 @@ object LyricsApi {
 
     private val multiTimeRegex = Regex("""\[(\d+):(\d+(?:[.:]\d+)?)\]""")
     private val offsetRegex = Regex("""^\[offset:\s*([+-]?\d+)\s*\]$""", RegexOption.IGNORE_CASE)
+    private val cleanTagRegex = Regex(
+        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|version|remastered|remix|prod\.?|visualizer)[^)\]]*[\)\]]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val cleanFeatRegex = Regex("""\s*[\(\[]?(feat\.?|ft\.?|with)\s+[^)\]|]+[\)\]]?""", RegexOption.IGNORE_CASE)
+    private val cleanPipeRegex = Regex("""\s*[\|•].*$""")
+    private val cleanTopicRegex = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
+    private val cleanVevoRegex = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+    private val whitespaceRegex = Regex("""\s+""")
 
     fun parseLrc(lrc: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
@@ -50,12 +59,12 @@ object LyricsApi {
 
     private fun cleanForLyrics(raw: String): String {
         return raw
-            .replace(Regex("""\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|version|remastered|remix|prod\.?|visualizer)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[\(\[]?(feat\.?|ft\.?|with)\s+[^)\]|]+[\)\]]?""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s*[\|•].*$"""), "")
-            .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""VEVO$""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\s+"""), " ")
+            .replace(cleanTagRegex, "")
+            .replace(cleanFeatRegex, "")
+            .replace(cleanPipeRegex, "")
+            .replace(cleanTopicRegex, "")
+            .replace(cleanVevoRegex, "")
+            .replace(whitespaceRegex, " ")
             .trim()
     }
 
@@ -271,7 +280,9 @@ object LyricsApi {
             }
         }
 
-    private val albumCache = HashMap<String, String>()
+    private val albumCache = object : LinkedHashMap<String, String>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 160
+    }
 
     /**
      * Album name for a song, read from the same LRCLIB record that holds its lyrics.
@@ -306,6 +317,7 @@ object LyricsApi {
 
     fun clearCache() {
         synchronized(cache) { cache.clear() }
+        synchronized(albumCache) { albumCache.clear() }
     }
 
     private fun httpGet(urlString: String): Pair<Int, String> {

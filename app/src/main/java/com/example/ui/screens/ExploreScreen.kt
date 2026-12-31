@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -117,17 +118,18 @@ fun ExploreScreen(
         // Genres Grid (2 columns) — tapping loads real YouTube Music tracks for that genre
         item {
             SectionTitle(title = "Géneros y categorías")
+            val genreChunks = remember { Catalog.genres.chunked(2) }
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(horizontal = 20.dp)
             ) {
-                Catalog.genres.chunked(2).forEach { pair ->
+                genreChunks.forEach { pair ->
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         pair.forEach { g ->
-                            val tint = parseHexColor(g.tintHex)
+                            val tint = remember(g.tintHex) { parseHexColor(g.tintHex) }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)

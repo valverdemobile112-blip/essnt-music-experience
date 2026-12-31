@@ -157,6 +157,7 @@ import com.example.ui.theme.extractAmbientCoverColors
 import com.example.ui.theme.parseHexColor
 import com.example.vibeai.VibeAiNavigationBridge
 import com.example.vibeai.ui.VibeAiHostScreen
+import com.example.vibemint.VibeMintStageScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -211,6 +212,7 @@ sealed class Route {
     data object SettingsLibraryHub : Route()
     data object SettingsAccountHub : Route()
     data object VibeAi : Route()
+    data object VibeMint3 : Route()
 }
 
 @Composable
@@ -364,6 +366,7 @@ fun EssntApp(
     val showBottomBar = currentRoute is Route.Tabs
     val canShowMiniPlayer = (state.currentTrack != null || state.activeYouTubeTrack != null) &&
         currentRoute !is Route.Replay &&
+        currentRoute !is Route.VibeMint3 &&
         currentRoute !is Route.Login &&
         currentRoute !is Route.PlaylistEdit &&
         !isSettingsOrAdminRoute
@@ -731,7 +734,19 @@ fun EssntApp(
                 onOpenArtistProfile = { name ->
                     store.loadArtistProfile(name)
                     push(Route.ArtistProfile(name))
-                }
+                },
+                onOpenVibeMint3 = { push(Route.VibeMint3) }
+            )
+            is Route.VibeMint3 -> VibeMintStageScreen(
+                state = state,
+                onExploreQuery = { query ->
+                    backStack.clear()
+                    backStack.add(Route.Tabs)
+                    currentTab = MainTab.SEARCH
+                    store.updateSearchQuery(query)
+                    store.searchYouTube(query)
+                },
+                onClose = { pop() }
             )
             is Route.Login -> LoginScreen(
                 state = state,

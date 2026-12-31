@@ -327,8 +327,10 @@ private fun CollectionTemplate(
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
-    val tint = parseHexColor(tintHex)
-    val ground = if (visuals.isDark) mixColor(tint, Color(0xFF050506), 0.78f) else mixColor(tint, Color.White, 0.86f)
+    val tint = remember(tintHex) { parseHexColor(tintHex) }
+    val ground = remember(tint, visuals.isDark) {
+        if (visuals.isDark) mixColor(tint, Color(0xFF050506), 0.78f) else mixColor(tint, Color.White, 0.86f)
+    }
     val hasAnyItems = tracks.isNotEmpty() || ytTracks.isNotEmpty()
 
     Box(modifier = Modifier.fillMaxSize().background(ground)) {

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,16 +46,28 @@ import androidx.compose.ui.unit.dp
 import com.example.data.YouTubeTrack
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
-private val sharedImageCache = object : LinkedHashMap<String, Bitmap>(48, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 96
+private val sharedImageCacheMaxBytes = minOf(
+    (Runtime.getRuntime().maxMemory() / 8L).toInt().coerceAtLeast(8 * 1024 * 1024),
+    24 * 1024 * 1024
+)
+
+private val sharedImageCache = object : LruCache<String, Bitmap>(sharedImageCacheMaxBytes) {
+    override fun sizeOf(key: String, value: Bitmap): Int =
+        value.allocationByteCount.coerceAtLeast(1)
 }
+
+private val imageFetchMutex = Mutex()
+private val inFlightImages = HashMap<String, CompletableDeferred<Bitmap?>>()
 
 private fun decodeSampledStream(input: InputStream, maxDimPx: Int): Bitmap? {
     val buffer = ByteArrayOutputStream(16 * 1024)
@@ -92,66 +105,102 @@ fun rememberRemoteBitmap(
     url: String?,
     highResVideoId: String? = null,
     @Suppress("UNUSED_PARAMETER") trackTitle: String? = null,
-    @Suppress("UNUSED_PARAMETER") artistName: String? = null
+    @Suppress("UNUSED_PARAMETER") artistName: String? = null,
+    maxDimPx: Int = 960
 ): Bitmap? {
-    val key = highResVideoId ?: url
-    val cachedInitial = remember(key) {
-        if (key == null) null else synchronized(sharedImageCache) { sharedImageCache[key] }
+    val baseKey = highResVideoId ?: url
+    val bucket = if (maxDimPx <= 384) 360 else 960
+    val cacheKey = baseKey?.let { "$it@$bucket" }
+    val hiKey = baseKey?.let { "$it@960" }
+    val cachedInitial = remember(cacheKey) {
+        if (cacheKey == null) null
+        else synchronized(sharedImageCache) {
+            sharedImageCache.get(cacheKey) ?: hiKey?.let { sharedImageCache.get(it) }
+        }
     }
     val bitmap by produceState<Bitmap?>(
         initialValue = cachedInitial,
-        key1 = key,
+        key1 = cacheKey,
         key2 = url
     ) {
-        if (key == null) {
+        if (cacheKey == null) {
             value = null
             return@produceState
         }
-        synchronized(sharedImageCache) { sharedImageCache[key] }?.let {
+        synchronized(sharedImageCache) {
+            sharedImageCache.get(cacheKey) ?: hiKey?.let { sharedImageCache.get(it) }
+        }?.let {
             value = it
             return@produceState
         }
 
-        val candidates = buildList {
-            if (!highResVideoId.isNullOrBlank()) {
-                add("https://i.ytimg.com/vi/$highResVideoId/maxresdefault.jpg")
-                add("https://i.ytimg.com/vi/$highResVideoId/sddefault.jpg")
-                add("https://i.ytimg.com/vi/$highResVideoId/hqdefault.jpg")
-                add("https://i.ytimg.com/vi/$highResVideoId/mqdefault.jpg")
-            }
-            if (!url.isNullOrBlank()) add(url)
-        }.distinct()
+        val (deferred, isOwner) = imageFetchMutex.withLock {
+            val existing = inFlightImages[cacheKey]
+            if (existing != null) existing to false
+            else CompletableDeferred<Bitmap?>().also { inFlightImages[cacheKey] = it } to true
+        }
 
-        val loaded = withContext(Dispatchers.IO) {
-            for ((index, candidate) in candidates.withIndex()) {
-                val bmp = runCatching {
-                    val conn = (URL(candidate).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 5500
-                        readTimeout = 5500
-                        instanceFollowRedirects = true
-                        setRequestProperty(
-                            "User-Agent",
-                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
-                        )
+        val loaded = if (!isOwner) {
+            deferred.await()
+        } else {
+            try {
+                val candidates = buildList {
+                    if (!highResVideoId.isNullOrBlank()) {
+                        if (bucket <= 360) {
+                            add("https://i.ytimg.com/vi/$highResVideoId/hqdefault.jpg")
+                            add("https://i.ytimg.com/vi/$highResVideoId/mqdefault.jpg")
+                        } else {
+                            add("https://i.ytimg.com/vi/$highResVideoId/maxresdefault.jpg")
+                            add("https://i.ytimg.com/vi/$highResVideoId/sddefault.jpg")
+                            add("https://i.ytimg.com/vi/$highResVideoId/hqdefault.jpg")
+                            add("https://i.ytimg.com/vi/$highResVideoId/mqdefault.jpg")
+                        }
                     }
-                    try {
-                        if (conn.responseCode in 200..299) {
-                            conn.inputStream.use { decodeSampledStream(it, maxDimPx = 960) }
-                        } else null
-                    } finally {
-                        conn.disconnect()
+                    if (!url.isNullOrBlank()) add(url)
+                }.distinct()
+
+                val fetched = withContext(Dispatchers.IO) {
+                    for ((index, candidate) in candidates.withIndex()) {
+                        val bmp = runCatching {
+                            val conn = (URL(candidate).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 5500
+                                readTimeout = 5500
+                                instanceFollowRedirects = true
+                                useCaches = true
+                                setRequestProperty(
+                                    "User-Agent",
+                                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+                                )
+                            }
+                            try {
+                                if (conn.responseCode in 200..299) {
+                                    conn.inputStream.use { decodeSampledStream(it, maxDimPx = bucket) }
+                                } else null
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }.getOrNull()
+                        val isYtThumb = candidate.contains("ytimg.com")
+                        val isPlaceholderThumb = isYtThumb && index < candidates.lastIndex && bmp != null && bmp.width < 200
+                        if (bmp != null && !isPlaceholderThumb) {
+                            return@withContext bmp
+                        }
                     }
-                }.getOrNull()
-                val isYtThumb = candidate.contains("ytimg.com")
-                val isPlaceholderThumb = isYtThumb && index < candidates.lastIndex && bmp != null && bmp.width < 200
-                if (bmp != null && !isPlaceholderThumb) {
-                    return@withContext bmp
+                    null
                 }
+                if (fetched != null) {
+                    synchronized(sharedImageCache) { sharedImageCache.put(cacheKey, fetched) }
+                }
+                deferred.complete(fetched)
+                fetched
+            } catch (t: Throwable) {
+                deferred.complete(null)
+                null
+            } finally {
+                imageFetchMutex.withLock { inFlightImages.remove(cacheKey) }
             }
-            null
         }
         if (loaded != null) {
-            synchronized(sharedImageCache) { sharedImageCache[key] = loaded }
             value = loaded
         }
     }
@@ -170,11 +219,13 @@ fun RemoteCoverImage(
     modifier: Modifier = Modifier
 ) {
     val visuals = LocalEssntVisuals.current
+    val targetDim = if (size != null && size <= 80.dp) 360 else 960
     val bmp = rememberRemoteBitmap(
         url = url,
         highResVideoId = highResVideoId,
         trackTitle = trackTitle,
-        artistName = artistName
+        artistName = artistName,
+        maxDimPx = targetDim
     )
     val sizedMod = if (size != null) modifier.size(size) else modifier
 

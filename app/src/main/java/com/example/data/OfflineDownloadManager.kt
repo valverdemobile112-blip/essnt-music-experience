@@ -19,6 +19,9 @@ import java.net.URL
  */
 class OfflineDownloadManager(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private companion object {
+        val SAFE_ID_REGEX = Regex("[^A-Za-z0-9._-]")
+    }
 
     private val downloadsRoot: File
         get() = File(context.filesDir, "vibeats_downloads").apply {
@@ -182,17 +185,25 @@ class OfflineDownloadManager(private val context: Context) {
     suspend fun measureStorageBreakdown(
         inMemoryLyricsCount: Int = 0
     ): AppStorageBreakdown = withContext(Dispatchers.IO) {
-        val downloadsBytes = directoryBytes(downloadsRoot)
+        var downloadsBytes = 0L
+        var lyricsBytes = 0L
+        if (downloadsRoot.exists()) {
+            runCatching {
+                downloadsRoot.walkBottomUp().forEach { f ->
+                    if (f.isFile) {
+                        val len = f.length()
+                        downloadsBytes += len
+                        if (f.parentFile?.name == "lyrics") lyricsBytes += len
+                    }
+                }
+            }
+        }
         val imageDir = File(context.cacheDir, "image_cache")
         val coilDir = File(context.cacheDir, "coil3_disk_cache")
         val imageCacheBytes = directoryBytes(imageDir) + directoryBytes(coilDir)
         val tempFilesBytes = (directoryBytes(context.cacheDir) - imageCacheBytes).coerceAtLeast(0L) +
             directoryBytes(context.codeCacheDir)
 
-        var lyricsBytes = 0L
-        downloadsRoot.walkBottomUp().filter { it.isFile && it.parentFile?.name == "lyrics" }.forEach {
-            lyricsBytes += it.length()
-        }
         val memLyricsApprox = inMemoryLyricsCount.coerceAtLeast(0) * 2048L
         val lyricsCacheBytes = lyricsBytes + memLyricsApprox
 
@@ -325,5 +336,5 @@ class OfflineDownloadManager(private val context: Context) {
     }
 
     private fun sanitizeId(raw: String): String =
-        raw.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "playlist" }
+        raw.replace(SAFE_ID_REGEX, "_").ifBlank { "playlist" }
 }
