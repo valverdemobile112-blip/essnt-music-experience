@@ -1,6 +1,15 @@
 package com.example.vibeai.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -52,6 +61,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Close
@@ -67,17 +79,25 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleFilled
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -254,10 +274,25 @@ fun VibeAiComposerBar(
     onRemoveAttachment: (String) -> Unit,
     onSend: () -> Unit,
     onQuickVoice: () -> Unit,
+    onCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val c = rememberVibeAiColors()
     val canSend = (inputText.isNotBlank() || pendingAttachments.isNotEmpty()) && !isSending
+    val actionBgColor by animateColorAsState(
+        targetValue = when {
+            isSending -> c.accentPink
+            canSend -> c.sendActiveBg
+            else -> c.sendInactiveBg
+        },
+        animationSpec = tween(180),
+        label = "composer_action_bg"
+    )
+    val actionScale by animateFloatAsState(
+        targetValue = if (canSend || isSending) 1f else 0.94f,
+        animationSpec = tween(160),
+        label = "composer_action_scale"
+    )
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -377,10 +412,11 @@ fun VibeAiComposerBar(
                         onValueChange = onInputChange,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = c.inkPrimary,
-                            fontSize = 15.sp
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp
                         ),
                         cursorBrush = SolidColor(c.accentViolet),
-                        maxLines = 4,
+                        maxLines = 5,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
                         modifier = Modifier
@@ -408,27 +444,31 @@ fun VibeAiComposerBar(
                     }
                 }
 
-                // Send arrow circle button (black active circle like Panel 1 / muted like Panel 5)
+                // Send arrow or Stop circle button while generating
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = canSend, onClick = onSend)
-                        .testTag("vibe_ai_send_button")
+                        .clickable(
+                            enabled = isSending || canSend,
+                            onClick = { if (isSending) onCancel() else onSend() }
+                        )
+                        .testTag(if (isSending) "vibe_ai_stop_button" else "vibe_ai_send_button")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .scale(actionScale)
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (canSend) c.sendActiveBg else c.sendInactiveBg)
+                            .background(actionBgColor)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "Enviar mensaje",
-                            tint = c.sendActiveIcon,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = if (isSending) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                            contentDescription = if (isSending) "Detener generación" else "Enviar mensaje",
+                            tint = if (isSending) Color.White else c.sendActiveIcon,
+                            modifier = Modifier.size(if (isSending) 19.dp else 20.dp)
                         )
                     }
                 }
@@ -963,72 +1003,244 @@ fun VibeAiMusicCardRow(
 }
 
 @Composable
-fun VibeAiProgressCard(
-    stages: List<VibeAiProgressStage>,
+fun VibeAiThinkingIndicator(
+    label: String = "VIBE AI está pensando",
     modifier: Modifier = Modifier
 ) {
     val c = rememberVibeAiColors()
-    if (stages.isEmpty()) return
+    val transition = rememberInfiniteTransition(label = "vibe_ai_thinking")
+    val dot1 by transition.animateFloat(
+        initialValue = 0.25f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "dot1"
+    )
+    val dot2 by transition.animateFloat(
+        initialValue = 0.25f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520, delayMillis = 160, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "dot2"
+    )
+    val dot3 by transition.animateFloat(
+        initialValue = 0.25f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520, delayMillis = 320, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "dot3"
+    )
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
-            .fillMaxWidth()
-            .shadow(6.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.08f))
-            .clip(RoundedCornerShape(20.dp))
-            .background(c.glassSurfaceStrong)
-            .border(0.8.dp, c.glassBorder, RoundedCornerShape(20.dp))
-            .padding(14.dp)
+            .padding(vertical = 4.dp)
+            .testTag("vibe_ai_thinking_indicator")
     ) {
-        Text(
-            text = "PROGRESO DE VIBE AI",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
-            color = c.accentViolet
+        Icon(
+            imageVector = Icons.Rounded.AutoAwesome,
+            contentDescription = null,
+            tint = c.accentViolet,
+            modifier = Modifier
+                .size(16.dp)
+                .scale(0.9f + dot2 * 0.18f)
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        stages.forEach { stage ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+            color = c.inkSecondary
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf(dot1, dot2, dot3).forEach { alpha ->
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(5.dp)
+                        .alpha(alpha)
                         .clip(CircleShape)
-                        .background(
-                            when (stage.status) {
-                                "completed" -> c.accentViolet.copy(alpha = 0.18f)
-                                "in_progress" -> c.accentPink.copy(alpha = 0.18f)
-                                else -> c.toolCircleBg
-                            }
-                        )
-                ) {
-                    Icon(
-                        imageVector = when (stage.status) {
-                            "completed" -> Icons.Rounded.CheckCircle
-                            else -> Icons.Rounded.AutoAwesome
-                        },
-                        contentDescription = null,
-                        tint = when (stage.status) {
-                            "completed" -> c.accentViolet
-                            "in_progress" -> c.accentPink
-                            else -> c.inkSecondary
-                        },
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                Text(
-                    text = stage.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = if (stage.status == "in_progress") FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 13.5.sp
-                    ),
-                    color = if (stage.status == "pending") c.inkSecondary else c.inkPrimary
+                        .background(c.accentViolet)
                 )
             }
         }
     }
 }
+
+@Composable
+fun VibeAiProgressCard(
+    stages: List<VibeAiProgressStage>,
+    modifier: Modifier = Modifier,
+    defaultExpanded: Boolean = true
+) {
+    val c = rememberVibeAiColors()
+    if (stages.isEmpty()) return
+
+    val completedCount = stages.count { it.status == VibeAiProgressStage.STATUS_COMPLETED }
+    val failedCount = stages.count { it.status == VibeAiProgressStage.STATUS_FAILED }
+    val isRunning = stages.any { it.status == VibeAiProgressStage.STATUS_IN_PROGRESS }
+    val allFinished = !isRunning && stages.all {
+        it.status == VibeAiProgressStage.STATUS_COMPLETED || it.status == VibeAiProgressStage.STATUS_FAILED
+    }
+
+    var expanded by remember(defaultExpanded, isRunning) {
+        mutableStateOf(if (isRunning) true else defaultExpanded)
+    }
+
+    val fractionTarget = (completedCount.toFloat() / stages.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = if (isRunning && fractionTarget < 0.15f) 0.15f else fractionTarget,
+        animationSpec = tween(300, easing = FastOutSlowInEasing),
+        label = "vibe_ai_progress_fraction"
+    )
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(240, easing = FastOutSlowInEasing))
+            .shadow(6.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.glassSurfaceStrong)
+            .border(
+                width = 0.8.dp,
+                color = if (failedCount > 0) Color(0xFFD63851).copy(alpha = 0.45f) else c.glassBorder,
+                shape = RoundedCornerShape(20.dp)
+            )
+            .padding(14.dp)
+            .testTag("vibe_ai_progress_card")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = allFinished) { expanded = !expanded }
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (isRunning) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = c.accentViolet,
+                        modifier = Modifier.size(14.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (failedCount > 0) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = if (failedCount > 0) Color(0xFFD63851) else c.accentViolet,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    text = when {
+                        isRunning -> "EJECUTANDO · $completedCount/${stages.size}"
+                        failedCount > 0 -> "COMPLETADO CON AVISOS · $completedCount/${stages.size}"
+                        else -> "PROGRESO COMPLETADO · $completedCount/${stages.size}"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.55.sp
+                    ),
+                    color = if (failedCount > 0) Color(0xFFD63851) else c.accentViolet
+                )
+            }
+            if (allFinished) {
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Contraer progreso" else "Ver detalles",
+                    tint = c.inkSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        LinearProgressIndicator(
+            progress = { animatedFraction },
+            color = if (failedCount > 0) Color(0xFFD63851) else c.accentViolet,
+            trackColor = c.chipBg,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.5.dp)
+                .clip(CircleShape)
+        )
+
+        AnimatedVisibility(visible = expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                stages.forEach { stage ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when (stage.status) {
+                                        VibeAiProgressStage.STATUS_COMPLETED -> c.accentViolet.copy(alpha = 0.16f)
+                                        VibeAiProgressStage.STATUS_IN_PROGRESS -> c.accentPink.copy(alpha = 0.16f)
+                                        VibeAiProgressStage.STATUS_FAILED -> Color(0xFFD63851).copy(alpha = 0.16f)
+                                        else -> c.toolCircleBg
+                                    }
+                                )
+                        ) {
+                            when (stage.status) {
+                                VibeAiProgressStage.STATUS_IN_PROGRESS -> {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 1.8.dp,
+                                        color = c.accentPink,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                VibeAiProgressStage.STATUS_COMPLETED -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = c.accentViolet,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                VibeAiProgressStage.STATUS_FAILED -> {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD63851),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(c.inkSecondary.copy(alpha = 0.45f))
+                                    )
+                                }
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stage.title,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = if (stage.status == VibeAiProgressStage.STATUS_IN_PROGRESS) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 13.5.sp
+                                ),
+                                color = if (stage.status == VibeAiProgressStage.STATUS_PENDING) c.inkSecondary else c.inkPrimary
+                            )
+                            if (stage.detail.isNotBlank()) {
+                                Text(
+                                    text = stage.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (stage.status == VibeAiProgressStage.STATUS_FAILED) Color(0xFFD63851) else c.inkSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

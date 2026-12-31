@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 
 /**
- * The official ESSNT MUSIC v7.0.0 isotipo: vibrant liquid glass pill waves.
+ * Official VIBEATS v2 isotipo (exact trimmed proportions: 1024×637 from vibeats-logo-sin-fondo).
  */
 @Composable
 fun EssntLogo(
@@ -23,7 +23,7 @@ fun EssntLogo(
     pearlescent: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val width = size * 1.514f
+    val width = size * (1024f / 637f)
     Image(
         painter = painterResource(R.drawable.ic_essnt_logo_v7),
         contentDescription = "VIBEATS",

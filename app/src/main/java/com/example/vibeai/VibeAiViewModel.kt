@@ -32,8 +32,10 @@ data class VibeAiUiState(
     val autoSpeakRepliesInVoiceMode: Boolean = true,
     val voiceLanguageTag: String = "es-ES",
     val pendingAttachments: List<VibeAiAttachment> = emptyList(),
+    val draftText: String = "",
     val isSending: Boolean = false,
     val streamingReplyText: String = "",
+    val activeProgressStages: List<VibeAiProgressStage> = emptyList(),
     val historySearchQuery: String = "",
     val isDrawerOpen: Boolean = false,
     val isAttachmentBubbleOpen: Boolean = false
@@ -66,6 +68,8 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
     private var toolsExecutor: VibeAiToolsExecutor? = null
     private var geminiEngine: VibeAiGeminiEngine? = null
     private var activeSendJob: Job? = null
+    private var lastSendSignature: String = ""
+    private var lastSendTimestampMs: Long = 0L
 
     fun bind(store: EssntStore, navBridge: VibeAiNavigationBridge) {
         if (storeRef === store && toolsExecutor != null) return
@@ -79,10 +83,19 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
                     s.copy(memory = transform(s.memory))
                 }
                 persistCurrentState()
+            },
+            onProgressUpdate = { stages ->
+                _uiState.update { s ->
+                    if (s.isSending) s.copy(activeProgressStages = stages) else s
+                }
             }
         )
         toolsExecutor = exec
         geminiEngine = VibeAiGeminiEngine(exec)
+    }
+
+    fun updateDraftText(text: String) {
+        _uiState.update { it.copy(draftText = text) }
     }
 
     private fun persistCurrentState() {
@@ -144,12 +157,14 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startNewConversation(enterConversationScreen: Boolean = false) {
         activeSendJob?.cancel()
+        activeSendJob = null
         _uiState.update {
             it.copy(
                 activeConversationId = null,
                 pendingAttachments = emptyList(),
                 isSending = false,
                 streamingReplyText = "",
+                activeProgressStages = emptyList(),
                 isAttachmentBubbleOpen = false,
                 isDrawerOpen = false,
                 selectedTab = if (enterConversationScreen) it.selectedTab else VibeAiTab.HOME,
@@ -389,15 +404,89 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun cancelActiveGeneration() {
+        val job = activeSendJob ?: return
+        activeSendJob = null
+        val convId = _uiState.value.activeConversationId
+        val partial = _uiState.value.streamingReplyText.trim()
+        val stages = _uiState.value.activeProgressStages.map { st ->
+            if (st.status == VibeAiProgressStage.STATUS_IN_PROGRESS) {
+                st.copy(status = VibeAiProgressStage.STATUS_FAILED, detail = "Cancelado por el usuario")
+            } else st
+        }
+        job.cancel()
+        voiceController.pauseAll()
+        if (convId != null) {
+            val cancelMsg = VibeAiMessage(
+                role = "assistant",
+                text = if (partial.isNotBlank()) "$partial\n\n_(Respuesta detenida por el usuario)_" else "Solicitud cancelada por el usuario.",
+                progressStages = stages,
+                isCancelled = true,
+                modelUsed = _uiState.value.selectedModelId
+            )
+            appendAssistantMessage(convId, cancelMsg)
+        } else {
+            _uiState.update {
+                it.copy(
+                    isSending = false,
+                    streamingReplyText = "",
+                    activeProgressStages = emptyList()
+                )
+            }
+        }
+    }
+
+    fun retryMessage(errorMsg: VibeAiMessage) {
+        val prompt = errorMsg.retryPrompt?.trim().orEmpty()
+        val convId = _uiState.value.activeConversationId ?: return
+        if (prompt.isBlank() || _uiState.value.isSending) return
+        // Remove the failed assistant message and re-run against the preserved prior history
+        val currentConv = _uiState.value.conversations.firstOrNull { it.id == convId } ?: return
+        val withoutErr = currentConv.messages.filterNot { it.id == errorMsg.id }
+        val priorWithoutLastUser = if (withoutErr.isNotEmpty() && withoutErr.last().role == "user") {
+            withoutErr.dropLast(1)
+        } else {
+            withoutErr
+        }
+        _uiState.update { s ->
+            s.copy(
+                conversations = s.conversations.map { c ->
+                    if (c.id == convId) c.copy(messages = withoutErr, updatedAtMs = System.currentTimeMillis()) else c
+                }
+            )
+        }
+        dispatchTurn(
+            convId = convId,
+            priorMessages = priorWithoutLastUser,
+            text = prompt,
+            attachments = emptyList(),
+            fromVoiceMode = false
+        )
+    }
+
     fun sendMessage(rawText: String, fromVoiceMode: Boolean = false) {
         val text = rawText.trim()
         val atts = _uiState.value.pendingAttachments
         if (text.isBlank() && atts.isEmpty()) return
 
-        val store = storeRef ?: return
-        val engine = geminiEngine ?: return
-
+        // Guard against rapid duplicate sends (e.g., double tap)
         val now = System.currentTimeMillis()
+        val sig = "$text|${atts.joinToString(",") { it.id }}"
+        if (sig == lastSendSignature && (now - lastSendTimestampMs) < 1_200L) {
+            return
+        }
+        lastSendSignature = sig
+        lastSendTimestampMs = now
+
+        val store = storeRef ?: run {
+            VibeAiErrorLog.record("viewmodel", "sendMessage called before bind()")
+            return
+        }
+        if (geminiEngine == null) {
+            VibeAiErrorLog.record("viewmodel", "geminiEngine is null in sendMessage()")
+            return
+        }
+
         val existingId = _uiState.value.activeConversationId
         val existingConv = _uiState.value.conversations.firstOrNull { it.id == existingId }
         val convId = existingConv?.id ?: UUID.randomUUID().toString()
@@ -434,8 +523,7 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
                 activeConversationId = convId,
                 conversations = listOf(updatedConv) + rest,
                 pendingAttachments = emptyList(),
-                isSending = true,
-                streamingReplyText = "",
+                draftText = "",
                 isAttachmentBubbleOpen = false,
                 isDrawerOpen = false,
                 screenMode = if (fromVoiceMode) VibeAiScreenMode.VOICE else VibeAiScreenMode.CONVERSATION
@@ -447,26 +535,58 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
             voiceController.setProcessing(userMsg.text)
         }
 
+        dispatchTurn(
+            convId = convId,
+            priorMessages = priorMessages,
+            text = text,
+            attachments = atts,
+            fromVoiceMode = fromVoiceMode
+        )
+    }
+
+    private fun dispatchTurn(
+        convId: String,
+        priorMessages: List<VibeAiMessage>,
+        text: String,
+        attachments: List<VibeAiAttachment>,
+        fromVoiceMode: Boolean
+    ) {
+        val store = storeRef ?: return
+        val engine = geminiEngine ?: return
+
         activeSendJob?.cancel()
-        activeSendJob = viewModelScope.launch {
+        _uiState.update {
+            it.copy(
+                isSending = true,
+                streamingReplyText = "",
+                activeProgressStages = emptyList()
+            )
+        }
+
+        val thisJob = viewModelScope.launch {
             try {
                 val appState = store.state.value
                 val outcome = engine.sendTurn(
                     preferredModelId = _uiState.value.selectedModelId,
                     priorMessages = priorMessages,
                     userText = text,
-                    attachments = atts,
+                    attachments = attachments,
                     appState = appState,
                     memory = _uiState.value.memory,
                     onPartialText = { partial ->
                         _uiState.update { it.copy(streamingReplyText = partial) }
+                    },
+                    onProgressStages = { stages ->
+                        _uiState.update { it.copy(activeProgressStages = stages) }
                     }
                 )
+                val finalStages = outcome.progressStages.ifEmpty { _uiState.value.activeProgressStages }
                 val assistantMsg = VibeAiMessage(
                     role = "assistant",
                     text = outcome.text,
                     musicCards = outcome.musicCards,
                     actions = outcome.actions,
+                    progressStages = finalStages,
                     modelUsed = outcome.modelUsed
                 )
                 appendAssistantMessage(convId, assistantMsg)
@@ -480,16 +600,45 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val rawDetail = e.message ?: e::class.java.simpleName
+                VibeAiErrorLog.record("viewmodel_send", rawDetail)
                 val friendly = friendlyGeminiError(e)
+                val capturedStages = _uiState.value.activeProgressStages.map { st ->
+                    if (st.status == VibeAiProgressStage.STATUS_IN_PROGRESS) {
+                        st.copy(status = VibeAiProgressStage.STATUS_FAILED, detail = "Interrumpido")
+                    } else st
+                }
                 val errorMsg = VibeAiMessage(
                     role = "assistant",
                     text = friendly,
+                    progressStages = capturedStages,
                     isError = true,
+                    retryPrompt = text.ifBlank { null },
+                    errorDetail = rawDetail.take(240),
                     modelUsed = _uiState.value.selectedModelId
                 )
                 appendAssistantMessage(convId, errorMsg)
                 if (fromVoiceMode) {
                     voiceController.setError(friendly)
+                }
+            } finally {
+                _uiState.update { s ->
+                    if (s.isSending && activeSendJob == null) {
+                        s.copy(isSending = false, streamingReplyText = "", activeProgressStages = emptyList())
+                    } else {
+                        s
+                    }
+                }
+            }
+        }
+        activeSendJob = thisJob
+        thisJob.invokeOnCompletion {
+            if (activeSendJob === thisJob) {
+                activeSendJob = null
+                _uiState.update { s ->
+                    if (s.isSending) {
+                        s.copy(isSending = false, streamingReplyText = "", activeProgressStages = emptyList())
+                    } else s
                 }
             }
         }
@@ -508,7 +657,8 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
             s.copy(
                 conversations = updatedList,
                 isSending = false,
-                streamingReplyText = ""
+                streamingReplyText = "",
+                activeProgressStages = emptyList()
             )
         }
         persistCurrentState()

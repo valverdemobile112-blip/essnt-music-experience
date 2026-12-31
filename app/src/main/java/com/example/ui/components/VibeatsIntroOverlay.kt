@@ -1,83 +1,138 @@
 package com.example.ui.components
 
-import androidx.annotation.DrawableRes
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
-private data class RibbonSpec(
-    @param:DrawableRes val resId: Int,
-    val fromX: Float,
-    val fromY: Float,
-    val fromRotation: Float,
-    val delayMs: Long
+private const val INTRO_TOTAL_DURATION_MS = 2800f
+private const val LOGO_ASPECT_RATIO = 1024f / 637f
+
+private val IntroViolet = Color(0xFF8338FF)
+private val IntroMagenta = Color(0xFFFF1EE6)
+private val IntroLavender = Color(0xFFC8A0FF)
+private val IntroCoreWhite = Color(0xFFFFFFFF)
+
+private val WORDMARK_LETTERS = listOf("V", "I", "B", "E", "A", "T", "S")
+private const val TAGLINE_TEXT = "Sentí la música"
+
+// Measured normalized spine coordinates from the real vibeats_logo_v2.png (1024x637)
+private val SPINE_POINTS = listOf(
+    0.000f to 0.759f, // Tail tip
+    0.125f to 0.630f, // First small rise
+    0.250f to 0.730f, // Descent toward bounce 1
+    0.360f to 0.830f, // Bounce 1 trough
+    0.500f to 0.630f, // Rising surge
+    0.630f to 0.390f, // Accelerating ascent
+    0.760f to 0.220f, // Bounce 2 upper inflection
+    0.875f to 0.240f, // Rounded head impact center
+    1.000f to 0.259f  // Far right edge of head
 )
 
-private data class IntroParticle(
-    val angleRad: Float,
-    val maxDistFrac: Float,
-    val radiusDp: Float,
-    val color: Color,
-    val speedScale: Float
-)
+private fun sampleSpineY(normalizedX: Float): Float {
+    val x = normalizedX.coerceIn(0f, 1f)
+    for (i in 0 until SPINE_POINTS.lastIndex) {
+        val (x0, y0) = SPINE_POINTS[i]
+        val (x1, y1) = SPINE_POINTS[i + 1]
+        if (x in x0..x1) {
+            val t = if (x1 > x0) (x - x0) / (x1 - x0) else 0f
+            return y0 + (y1 - y0) * t
+        }
+    }
+    return SPINE_POINTS.last().second
+}
 
-private val NeonViolet = Color(0xFF8338FF)
-private val NeonMagenta = Color(0xFFFF1EE6)
-private val NeonCyan = Color(0xFF4CC9FF)
-private val NeonWhiteGlow = Color(0xFFF9F4FF)
+private fun clamp01(value: Float): Float = value.coerceIn(0f, 1f)
+
+private fun easeOutCubic(t: Float): Float {
+    val inv = 1f - clamp01(t)
+    return 1f - inv * inv * inv
+}
+
+private fun easeInOutCubic(t: Float): Float {
+    val x = clamp01(t)
+    return if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).let { it * it * it } / 2f
+}
 
 /**
- * Epic full-screen launch intro for VIBEATS:
- * 1) Ignition glow & plasma pulse
- * 2) All 6 real VIBEATS ribbons fly in with staggered spring physics & assemble the mark
- * 3) Impact shockwave + particle burst lights up the neon emblem
- * 4) Emblem glides left while the exact VIBEATS wordmark writes itself left-to-right with a light-pen sweep
- * 5) Metallic shimmer & smooth cinematic dissolve into the live app
+ * Accelerating reveal curve so velocity visibly increases as the logo travels from tail to head.
+ */
+private fun acceleratingReveal(t: Float): Float {
+    val x = clamp01(t)
+    return 0.28f * x + 0.72f * (x * x)
+}
+
+private fun isSystemReduceMotionEnabled(context: Context): Boolean = runCatching {
+    val scale = Settings.Global.getFloat(
+        context.contentResolver,
+        Settings.Global.ANIMATOR_DURATION_SCALE,
+        1f
+    )
+    scale <= 0.01f
+}.getOrDefault(false)
+
+/**
+ * VIBEATS v17 launch intro — 2.8s exact frame-synchronized sequence on pure black (#000000):
+ *  - 0.0–0.3s: Light point appears on the logo tail tip.
+ *  - 0.3–1.2s: Progressive accelerating reveal from tail to head, with bounce 1 pulse & stronger bounce 2 pulse.
+ *  - 1.2–1.6s: Head impact (scale 1 -> 1.12 -> 1) + violet/magenta flash.
+ *  - 1.6–2.2s: Smooth slide left + "VIBEATS" letter by letter.
+ *  - 2.2–2.5s: "Sentí la música" appears.
+ *  - 2.5–2.8s: Smooth fade transition into the initial screen.
+ *
+ * Uses the exact untouched vibeats_logo_v2.png resource, no audio, tap-to-skip, and full reduced-motion support.
  */
 @Composable
 fun VibeatsIntroOverlay(
@@ -85,406 +140,353 @@ fun VibeatsIntroOverlay(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-
-    val ribbons = remember {
-        listOf(
-            RibbonSpec(R.drawable.vibeats_ribbon_l1, fromX = -220f, fromY = -120f, fromRotation = -24f, delayMs = 120L),
-            RibbonSpec(R.drawable.vibeats_ribbon_r1, fromX = 220f, fromY = -110f, fromRotation = 24f, delayMs = 190L),
-            RibbonSpec(R.drawable.vibeats_ribbon_l2, fromX = -250f, fromY = 8f, fromRotation = -14f, delayMs = 270L),
-            RibbonSpec(R.drawable.vibeats_ribbon_r2, fromX = 250f, fromY = 6f, fromRotation = 14f, delayMs = 340L),
-            RibbonSpec(R.drawable.vibeats_ribbon_l3, fromX = -190f, fromY = 135f, fromRotation = -26f, delayMs = 420L),
-            RibbonSpec(R.drawable.vibeats_ribbon_r3, fromX = 190f, fromY = 125f, fromRotation = 26f, delayMs = 480L)
-        )
+    val effectiveReduceMotion = remember(reduceMotion) {
+        reduceMotion || isSystemReduceMotionEnabled(context)
     }
 
-    val particles = remember {
-        val palette = listOf(NeonViolet, NeonMagenta, NeonCyan, NeonWhiteGlow)
-        List(28) { i ->
-            val angle = (i.toFloat() / 28f) * (2f * PI.toFloat()) + (i % 3) * 0.14f
-            IntroParticle(
-                angleRad = angle,
-                maxDistFrac = 0.24f + ((i * 37) % 100) / 310f,
-                radiusDp = 1.6f + ((i * 19) % 10) * 0.28f,
-                color = palette[i % palette.size],
-                speedScale = 0.8f + ((i * 13) % 10) * 0.045f
-            )
-        }
-    }
+    val timelineMs = remember { Animatable(0f) }
+    val skipFadeAlpha = remember { Animatable(1f) }
+    val reducedFadeAlpha = remember { Animatable(0f) }
+    var isExiting by remember { mutableStateOf(false) }
 
-    val ribbonProgress = remember { List(6) { Animatable(0f) } }
-    val auraAlpha = remember { Animatable(0f) }
-    val impactWave = remember { Animatable(0f) }
-    val ignitionWave = remember { Animatable(0f) }
-    val emblemPop = remember { Animatable(1f) }
-    val lockupShift = remember { Animatable(0f) }
-    val wordmarkReveal = remember { Animatable(0f) }
-    val wordmarkShimmer = remember { Animatable(0f) }
-    val fullOverlayAlpha = remember { Animatable(1f) }
-    val exitScale = remember { Animatable(1f) }
-    val canSkipRef = remember { object { var value = false; var exiting = false } }
-
-    fun finishNow() {
-        if (canSkipRef.exiting) return
-        canSkipRef.exiting = true
+    fun finishImmediatelyWithFade() {
+        if (isExiting) return
+        isExiting = true
         scope.launch {
-            launch {
-                exitScale.animateTo(1.06f, tween(260, easing = FastOutSlowInEasing))
-            }
-            fullOverlayAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+            skipFadeAlpha.animateTo(0f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
             onFinished()
         }
     }
 
-    LaunchedEffect(reduceMotion) {
-        if (reduceMotion) {
-            ribbonProgress.forEach { it.snapTo(1f) }
-            lockupShift.snapTo(1f)
-            wordmarkReveal.snapTo(1f)
-            auraAlpha.animateTo(0.85f, tween(320, easing = FastOutSlowInEasing))
-            canSkipRef.value = true
-            delay(650L)
-            finishNow()
+    LaunchedEffect(effectiveReduceMotion) {
+        if (effectiveReduceMotion) {
+            reducedFadeAlpha.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
+            delay(520L)
+            if (!isExiting) {
+                isExiting = true
+                reducedFadeAlpha.animateTo(0f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+                onFinished()
+            }
             return@LaunchedEffect
         }
 
-        // Phase 1: Plasma ignition ring + breathing obsidian aura
-        launch {
-            auraAlpha.animateTo(0.75f, tween(520, easing = FastOutSlowInEasing))
-        }
-        launch {
-            ignitionWave.animateTo(1f, tween(680, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
-        }
-
-        // Allow tap-to-skip once the user sees the brand mark start forming
-        launch {
-            delay(420L)
-            canSkipRef.value = true
-        }
-
-        // Phase 2: All 6 real VIBEATS ribbons fly in & lock into place
-        ribbons.forEachIndexed { idx, spec ->
-            launch {
-                delay(spec.delayMs)
-                ribbonProgress[idx].animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.68f,
-                        stiffness = Spring.StiffnessLow * 1.15f
-                    )
-                )
-            }
-        }
-
-        // Impact shockwave + micro pop + particle burst right as the final ribbon locks
-        delay(860L)
-        launch {
-            impactWave.animateTo(1f, tween(780, easing = CubicBezierEasing(0.12f, 0.9f, 0.25f, 1f)))
-        }
-        launch {
-            auraAlpha.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
-            auraAlpha.animateTo(0.68f, tween(700, easing = FastOutSlowInEasing))
-        }
-        launch {
-            emblemPop.animateTo(1.09f, tween(130, easing = FastOutSlowInEasing))
-            emblemPop.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium))
-        }
-
-        // Phase 3: Emblem glides left into lockup while VIBEATS wordmark writes itself out
-        delay(240L)
-        launch {
-            lockupShift.animateTo(1f, tween(480, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
-        }
-        delay(210L)
-        wordmarkReveal.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 680, easing = CubicBezierEasing(0.20f, 0.92f, 0.30f, 1f))
+        timelineMs.animateTo(
+            targetValue = INTRO_TOTAL_DURATION_MS,
+            animationSpec = tween(durationMillis = INTRO_TOTAL_DURATION_MS.toInt(), easing = LinearEasing)
         )
-
-        // Metallic light sweep across the completed wordmark
-        launch {
-            wordmarkShimmer.animateTo(1f, tween(520, easing = LinearEasing))
-        }
-
-        // Brief hero hold so the user admires the full glowing lockup
-        delay(560L)
-
-        // Phase 4: Silky zoom-dissolve into the live app
-        if (!canSkipRef.exiting) {
-            canSkipRef.exiting = true
-            launch {
-                exitScale.animateTo(1.07f, tween(420, easing = FastOutSlowInEasing))
-            }
-            fullOverlayAlpha.animateTo(0f, tween(440, easing = FastOutSlowInEasing))
+        if (!isExiting) {
+            isExiting = true
             onFinished()
         }
     }
+
+    val tMs = if (effectiveReduceMotion) 2500f else timelineMs.value
+
+    // Phase progress values derived deterministically from the single 0..2800ms clock
+    val tailSparkIn = clamp01(tMs / 240f)
+    val traceRaw = clamp01((tMs - 300f) / 900f)
+    val revealFraction = if (effectiveReduceMotion) 1f else acceleratingReveal(traceRaw)
+
+    // Bounce 1 (~560ms, lower trough) and Bounce 2 (~960ms, stronger upper curve)
+    val bounce1T = clamp01((tMs - 560f) / 360f)
+    val bounce1Active = !effectiveReduceMotion && tMs in 560f..920f
+    val bounce1Pulse = if (bounce1Active) sin(bounce1T * PI.toFloat()) else 0f
+
+    val bounce2T = clamp01((tMs - 950f) / 400f)
+    val bounce2Active = !effectiveReduceMotion && tMs in 950f..1350f
+    val bounce2Pulse = if (bounce2Active) sin(bounce2T * PI.toFloat()) else 0f
+
+    // Head impact (1200–1600ms): scale 1 -> 1.12 -> 1 + violet & magenta flash
+    val impactT = clamp01((tMs - 1200f) / 400f)
+    val impactScale = if (!effectiveReduceMotion && tMs in 1200f..1600f) {
+        1f + 0.12f * sin(impactT * PI.toFloat())
+    } else {
+        1f
+    }
+    val bounceMicroScale = 1f + bounce1Pulse * 0.025f + bounce2Pulse * 0.045f
+    val logoScale = impactScale * bounceMicroScale
+    val impactFlash = if (!effectiveReduceMotion && tMs in 1200f..1600f) {
+        sin(impactT * PI.toFloat())
+    } else {
+        0f
+    }
+
+    // Lockup slide left (1600–2200ms)
+    val slideT = if (effectiveReduceMotion) 1f else easeInOutCubic((tMs - 1600f) / 480f)
+
+    // "Sentí la música" (2200–2500ms)
+    val taglineAlpha = if (effectiveReduceMotion) 1f else easeOutCubic((tMs - 2200f) / 280f)
+
+    // Final exit transition (2500–2800ms)
+    val endExitAlpha = if (effectiveReduceMotion) {
+        reducedFadeAlpha.value
+    } else if (tMs > 2500f) {
+        1f - easeInOutCubic((tMs - 2500f) / 300f)
+    } else {
+        1f
+    }
+
+    val overlayAlpha = (endExitAlpha * skipFadeAlpha.value).coerceIn(0f, 1f)
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = fullOverlayAlpha.value }
             .background(Color.Black)
+            .graphicsLayer { alpha = overlayAlpha }
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() }
-            ) {
-                if (canSkipRef.value) finishNow()
-            }
+            ) { finishImmediatelyWithFade() }
             .testTag("vibeats_intro_overlay")
+            .semantics { contentDescription = "VIBEATS intro, toca para saltar" }
     ) {
-        val isCompactWidth = maxWidth < 500.dp
-        // Compute responsive lockup sizing so logo + wordmark match the official horizontal proportions
-        val targetLockupWidth = if (isCompactWidth) maxWidth * 0.88f else (maxWidth * 0.54f).coerceAtMost(520.dp)
-        val logoWidth = targetLockupWidth * 0.44f
-        val gapWidth = targetLockupWidth * 0.055f
-        val wordmarkWidth = targetLockupWidth * 0.505f
-        val shiftCenterPx = with(density) { ((wordmarkWidth + gapWidth) / 2f).toPx() }
-        val driftScale = with(density) { 1.dp.toPx() }
+        val isCompact = maxWidth < 500.dp
+        val lockupWidth = if (isCompact) maxWidth * 0.86f else (maxWidth * 0.56f).coerceAtMost(540.dp)
+        val logoWidth = lockupWidth * 0.42f
+        val gapWidth = lockupWidth * 0.06f
+        val textWidth = lockupWidth * 0.52f
+        val centerOffsetPx = with(density) { ((textWidth + gapWidth) / 2f).toPx() }
+        val wordmarkFontSize = (textWidth.value * 0.142f).sp
+        val letterSpacing = (textWidth.value * 0.022f).sp
+        val taglineFontSize = (textWidth.value * 0.062f).sp
+        val taglineSpacing = (textWidth.value * 0.011f).sp
 
-        // Ambient living neon aura, shockwave rings, and particle burst
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val minDim = size.minDimension
-
-            val aura = auraAlpha.value
-            if (aura > 0.01f) {
-                val shiftOffset = (1f - lockupShift.value) * 0f - lockupShift.value * (shiftCenterPx * 0.65f)
-                // Soft deep magenta/violet nebula bloom behind the emblem
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            NeonMagenta.copy(alpha = 0.28f * aura),
-                            NeonViolet.copy(alpha = 0.16f * aura),
-                            Color.Transparent
-                        ),
-                        center = Offset(center.x + shiftOffset, center.y),
-                        radius = minDim * 0.52f
-                    ),
-                    radius = minDim * 0.52f,
-                    center = Offset(center.x + shiftOffset, center.y)
-                )
-                // Subtle cyan counter-glow slightly right/down for depth
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            NeonCyan.copy(alpha = 0.18f * aura),
-                            Color.Transparent
-                        ),
-                        center = Offset(center.x + shiftOffset + minDim * 0.11f, center.y + minDim * 0.06f),
-                        radius = minDim * 0.34f
-                    ),
-                    radius = minDim * 0.34f,
-                    center = Offset(center.x + shiftOffset + minDim * 0.11f, center.y + minDim * 0.06f)
-                )
-            }
-
-            // Phase 1 plasma ignition ring
-            val ig = ignitionWave.value
-            if (ig in 0.01f..0.99f) {
-                val ringRadius = minDim * (0.04f + ig * 0.42f)
-                val ringAlpha = (1f - ig) * 0.55f
-                drawCircle(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(NeonViolet, NeonMagenta, NeonCyan, NeonViolet),
-                        center = center
-                    ),
-                    radius = ringRadius,
-                    center = center,
-                    alpha = ringAlpha,
-                    style = Stroke(width = (1f - ig) * 3.5f.dp.toPx() + 0.8f.dp.toPx())
-                )
-            }
-
-            // Phase 2 impact shockwave ring + radial spark burst when all 6 ribbons snap home
-            val imp = impactWave.value
-            if (imp in 0.01f..0.99f) {
-                val fade = (1f - imp) * (1f - imp)
-                val ringOrigin = Offset(center.x - lockupShift.value * (shiftCenterPx * 0.65f), center.y)
-                val r1 = minDim * (0.08f + imp * 0.58f)
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        colors = listOf(NeonWhiteGlow, NeonMagenta, NeonCyan),
-                        start = Offset(ringOrigin.x - r1, ringOrigin.y),
-                        end = Offset(ringOrigin.x + r1, ringOrigin.y)
-                    ),
-                    radius = r1,
-                    center = ringOrigin,
-                    alpha = fade * 0.62f,
-                    style = Stroke(width = (1f - imp) * 4.dp.toPx() + 1.dp.toPx())
-                )
-                // Bright brief core flash behind the emblem
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            NeonWhiteGlow.copy(alpha = fade * 0.36f),
-                            NeonMagenta.copy(alpha = fade * 0.20f),
-                            Color.Transparent
-                        ),
-                        center = ringOrigin,
-                        radius = minDim * 0.26f
-                    ),
-                    radius = minDim * 0.26f,
-                    center = ringOrigin
-                )
-                // Radial spark particles bursting outward from assembled mark
-                particles.forEach { p ->
-                    val dist = minDim * (0.09f + imp * p.maxDistFrac * p.speedScale)
-                    val px = ringOrigin.x + cos(p.angleRad) * dist
-                    val py = ringOrigin.y + sin(p.angleRad) * dist
-                    drawCircle(
-                        color = p.color.copy(alpha = fade * 0.9f),
-                        radius = p.radiusDp.dp.toPx() * (0.55f + (1f - imp) * 0.6f),
-                        center = Offset(px, py)
-                    )
-                }
-            }
-        }
-
-        // Main horizontal lockup container (starts centered on the emblem, then glides cleanly into lockup)
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .width(targetLockupWidth)
-                .graphicsLayer {
-                    scaleX = exitScale.value
-                    scaleY = exitScale.value
-                }
+            modifier = Modifier.width(lockupWidth)
         ) {
-            // Assembling 6-Ribbon VIBEATS Emblem
+            // Logo box (exact untouched vibeats_logo_v2.png proportions)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .width(logoWidth)
-                    .aspectRatio(560f / 300f)
+                    .aspectRatio(LOGO_ASPECT_RATIO)
                     .graphicsLayer {
-                        translationX = (1f - lockupShift.value) * shiftCenterPx
-                        val s = emblemPop.value
-                        scaleX = s
-                        scaleY = s
+                        translationX = (1f - slideT) * centerOffsetPx
+                        scaleX = logoScale
+                        scaleY = logoScale
+                        transformOrigin = TransformOrigin(
+                            pivotFractionX = if (impactFlash > 0.01f) 0.875f else 0.5f,
+                            pivotFractionY = if (impactFlash > 0.01f) 0.240f else 0.5f
+                        )
                     }
             ) {
-                // Soft glow backing of the assembled mark once ribbons converge
-                val glowFactor = ((ribbonProgress[5].value * 0.85f) * (0.65f + (impactWave.value * (1f - impactWave.value)) * 1.4f)).coerceIn(0f, 1f)
-                if (glowFactor > 0.02f) {
-                    Image(
-                        painter = painterResource(R.drawable.vibeats_logo_clean),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.12f
-                                scaleY = 1.12f
-                                alpha = glowFactor * 0.28f
-                            }
-                    )
+                // Soft persistent violet/magenta halo behind revealed mark
+                if (revealFraction > 0.08f) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val haloAlpha = (revealFraction * 0.22f + impactFlash * 0.35f + bounce2Pulse * 0.16f)
+                            .coerceIn(0f, 0.72f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    IntroMagenta.copy(alpha = haloAlpha),
+                                    IntroViolet.copy(alpha = haloAlpha * 0.65f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.56f, size.height * 0.48f),
+                                radius = size.width * 0.68f
+                            ),
+                            radius = size.width * 0.68f,
+                            center = Offset(size.width * 0.56f, size.height * 0.48f)
+                        )
+                    }
                 }
 
-                // All 6 real individual ribbons flying into exact pixel alignment
-                ribbons.forEachIndexed { idx, spec ->
-                    val p = ribbonProgress[idx].value
-                    val clampedAlpha = (p * 1.5f).coerceIn(0f, 1f)
-                    val inv = 1f - p
-                    Image(
-                        painter = painterResource(spec.resId),
-                        contentDescription = if (idx == 0) "VIBEATS" else null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = spec.fromX * inv * driftScale
-                                translationY = spec.fromY * inv * driftScale
-                                rotationZ = spec.fromRotation * inv
-                                val sc = 0.56f + p * 0.44f
-                                scaleX = sc
-                                scaleY = sc
-                                alpha = clampedAlpha
+                // Real untouched PNG logo revealed progressively left-to-right from tail to head
+                Image(
+                    painter = painterResource(R.drawable.vibeats_logo_v2),
+                    contentDescription = "VIBEATS",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Offscreen
+                            alpha = if (revealFraction > 0.002f) 1f else 0f
+                        }
+                        .drawWithContent {
+                            val clipW = size.width * revealFraction
+                            clipRect(left = 0f, top = 0f, right = clipW, bottom = size.height) {
+                                this@drawWithContent.drawContent()
                             }
-                    )
+                        }
+                )
+
+                // Light spark (0.0–0.3s), moving trace head (0.3–1.2s), bounce pulses, and head impact flash (1.2–1.6s)
+                if (!effectiveReduceMotion) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val minDim = size.minDimension
+
+                        // 0.0–1.2s: Glowing point riding the tail tip and accelerating to the head
+                        if (tMs <= 1260f) {
+                            val tipX = if (tMs < 300f) 0.015f else revealFraction.coerceIn(0.015f, 0.90f)
+                            val tipY = sampleSpineY(tipX)
+                            val tipFade = if (tMs > 1120f) clamp01(1f - (tMs - 1120f) / 140f) else tailSparkIn
+                            val tipPos = Offset(tipX * w, tipY * h)
+                            val tipRadius = minDim * (0.06f + 0.045f * revealFraction)
+
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        IntroCoreWhite.copy(alpha = 0.95f * tipFade),
+                                        IntroMagenta.copy(alpha = 0.65f * tipFade),
+                                        IntroViolet.copy(alpha = 0.35f * tipFade),
+                                        Color.Transparent
+                                    ),
+                                    center = tipPos,
+                                    radius = tipRadius * 2.2f
+                                ),
+                                radius = tipRadius * 2.2f,
+                                center = tipPos
+                            )
+                            drawCircle(
+                                color = IntroCoreWhite.copy(alpha = tipFade),
+                                radius = (3.dp.toPx() + 2.dp.toPx() * revealFraction).coerceAtMost(minDim * 0.055f),
+                                center = tipPos
+                            )
+                        }
+
+                        // Bounce 1 pulse at measured trough (0.36, 0.83)
+                        if (bounce1Active) {
+                            val b1Pos = Offset(0.360f * w, 0.830f * h)
+                            val r1 = minDim * (0.08f + bounce1T * 0.42f)
+                            val a1 = (1f - bounce1T) * 0.62f
+                            drawCircle(
+                                color = IntroViolet.copy(alpha = a1),
+                                radius = r1,
+                                center = b1Pos,
+                                style = Stroke(width = (2.5f * (1f - bounce1T) + 0.8f).dp.toPx())
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(IntroViolet.copy(alpha = bounce1Pulse * 0.35f), Color.Transparent),
+                                    center = b1Pos,
+                                    radius = minDim * 0.28f
+                                ),
+                                radius = minDim * 0.28f,
+                                center = b1Pos
+                            )
+                        }
+
+                        // Bounce 2 stronger pulse at measured upper inflection (0.76, 0.22)
+                        if (bounce2Active) {
+                            val b2Pos = Offset(0.760f * w, 0.220f * h)
+                            val r2 = minDim * (0.10f + bounce2T * 0.62f)
+                            val a2 = (1f - bounce2T) * 0.82f
+                            drawCircle(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(IntroViolet, IntroMagenta, IntroCoreWhite, IntroViolet),
+                                    center = b2Pos
+                                ),
+                                radius = r2,
+                                center = b2Pos,
+                                alpha = a2,
+                                style = Stroke(width = (3.6f * (1f - bounce2T) + 1.0f).dp.toPx())
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        IntroMagenta.copy(alpha = bounce2Pulse * 0.48f),
+                                        IntroViolet.copy(alpha = bounce2Pulse * 0.28f),
+                                        Color.Transparent
+                                    ),
+                                    center = b2Pos,
+                                    radius = minDim * 0.38f
+                                ),
+                                radius = minDim * 0.38f,
+                                center = b2Pos
+                            )
+                        }
+
+                        // 1.2–1.6s: Head impact violet + magenta flash at (0.875, 0.240)
+                        if (impactFlash > 0.01f) {
+                            val headPos = Offset(0.875f * w, 0.240f * h)
+                            val ringR = minDim * (0.14f + impactT * 0.72f)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        IntroCoreWhite.copy(alpha = impactFlash * 0.65f),
+                                        IntroMagenta.copy(alpha = impactFlash * 0.58f),
+                                        IntroViolet.copy(alpha = impactFlash * 0.38f),
+                                        Color.Transparent
+                                    ),
+                                    center = headPos,
+                                    radius = minDim * 0.62f
+                                ),
+                                radius = minDim * 0.62f,
+                                center = headPos
+                            )
+                            drawCircle(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(IntroViolet, IntroMagenta, IntroCoreWhite),
+                                    start = Offset(headPos.x - ringR, headPos.y),
+                                    end = Offset(headPos.x + ringR, headPos.y)
+                                ),
+                                radius = ringR,
+                                center = headPos,
+                                alpha = (1f - impactT) * 0.78f,
+                                style = Stroke(width = (3.5f * (1f - impactT) + 0.8f).dp.toPx())
+                            )
+                        }
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.width(gapWidth))
 
-            // Exact official white VIBEATS wordmark writing itself out left-to-right with neon cursor sweep
-            val reveal = wordmarkReveal.value
-            val shimmer = wordmarkShimmer.value
-            Box(
-                contentAlignment = Alignment.CenterStart,
-                modifier = Modifier
-                    .width(wordmarkWidth)
-                    .aspectRatio(527f / 73f)
-                    .graphicsLayer {
-                        compositingStrategy = CompositingStrategy.Offscreen
-                        alpha = if (reveal > 0.001f) 1f else 0f
-                    }
-                    .drawWithContent {
-                        val revealWidth = size.width * reveal.coerceIn(0f, 1f)
-                        clipRect(left = 0f, top = 0f, right = revealWidth, bottom = size.height) {
-                            this@drawWithContent.drawContent()
-                            // Metallic neon shimmer sweep gliding across written letters
-                            if (shimmer in 0.01f..0.99f) {
-                                val sweepX = size.width * (-0.35f + shimmer * 1.7f)
-                                drawRect(
-                                    brush = Brush.linearGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            NeonCyan.copy(alpha = 0.55f),
-                                            NeonWhiteGlow.copy(alpha = 0.78f),
-                                            NeonMagenta.copy(alpha = 0.55f),
-                                            Color.Transparent
-                                        ),
-                                        start = Offset(sweepX - size.width * 0.16f, 0f),
-                                        end = Offset(sweepX + size.width * 0.16f, size.height)
-                                    ),
-                                    size = size,
-                                    blendMode = BlendMode.SrcAtop
-                                )
-                            }
-                        }
-                        // Glowing neon light-pen cursor leading the typewriter reveal
-                        if (reveal in 0.015f..0.985f) {
-                            val edgeFade = when {
-                                reveal < 0.08f -> reveal / 0.08f
-                                reveal > 0.90f -> (1f - reveal) / 0.10f
-                                else -> 1f
-                            }.coerceIn(0f, 1f)
-                            val cursorX = revealWidth
-                            // Wide soft bloom
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(
-                                        NeonMagenta.copy(alpha = 0.0f),
-                                        NeonMagenta.copy(alpha = 0.52f * edgeFade),
-                                        NeonCyan.copy(alpha = 0.48f * edgeFade),
-                                        Color.Transparent
-                                    ),
-                                    startX = cursorX - 18.dp.toPx(),
-                                    endX = cursorX + 10.dp.toPx()
-                                ),
-                                topLeft = Offset(cursorX - 18.dp.toPx(), -size.height * 0.25f),
-                                size = Size(28.dp.toPx(), size.height * 1.5f)
-                            )
-                            // Crisp white laser edge
-                            drawLine(
-                                color = NeonWhiteGlow.copy(alpha = 0.95f * edgeFade),
-                                start = Offset(cursorX, -size.height * 0.12f),
-                                end = Offset(cursorX, size.height * 1.12f),
-                                strokeWidth = 2.dp.toPx()
-                            )
-                        }
-                    }
+            // Right block: "VIBEATS" letter by letter (1.6–2.2s) + "Sentí la música" (2.2–2.5s)
+            Column(
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.width(textWidth)
             ) {
-                Image(
-                    painter = painterResource(R.drawable.vibeats_wordmark),
-                    contentDescription = "VIBEATS",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 1.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Start
+                ) {
+                    WORDMARK_LETTERS.forEachIndexed { idx, letter ->
+                        val letterAlpha = if (effectiveReduceMotion) {
+                            1f
+                        } else {
+                            val startMs = 1660f + idx * 62f
+                            easeOutCubic((tMs - startMs) / 150f)
+                        }
+                        val liftPx = (1f - letterAlpha) * 14f
+                        Text(
+                            text = letter,
+                            color = Color.White,
+                            fontSize = wordmarkFontSize,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = letterSpacing,
+                            maxLines = 1,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = letterAlpha
+                                translationY = liftPx
+                            }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = TAGLINE_TEXT,
+                    color = IntroLavender,
+                    fontSize = taglineFontSize,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = taglineSpacing,
+                    maxLines = 1,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = taglineAlpha
+                        translationY = (1f - taglineAlpha) * 8f
+                    }
                 )
             }
         }

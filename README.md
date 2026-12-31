@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v14.0.0
+  # VIBEATS · v17.0.0
 
-  **Reproductor y plataforma musical nativa para Android con asistente oficial VIBE AI (Google Gemini), configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, intro animada neón, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
+  **Reproductor y plataforma musical nativa para Android con nueva identidad v2, intro animada de 2,8 s, asistente oficial VIBE AI (Google Gemini), configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v14.0.0%20(build%201400)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v17.0.0%20(build%201700)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,7 +21,7 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v14.0.0)
+## Características destacadas (v17.0.0)
 
 ### VIBE AI · Asistente inteligente oficial (`VIBE ASISTEMT`)
 - **Acceso rápido en el menú de perfil:** botón dedicado debajo de *Integraciones* conectado a una ruta aislada con selector de modelo (`gemini-3.5-flash-lite` por defecto, `gemini-4-hydrogen` y `gemini-3.8-flash`) mediante Firebase AI Logic y App Check.
@@ -33,7 +33,7 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 - **Dispositivos, Gestos y Diagnóstico reales:** monitor de conexión/desconexión de auriculares (`AudioDeviceCallback`), gestor independiente de gestos con panel de prueba en vivo y desglose real de almacenamiento en disco.
 
 ### Intro de marca, audio de alto impacto y estabilidad
-- **Intro animada épica de VIBEATS:** al iniciar la app, las 6 cintas neón reales del logo se ensamblan con física de resorte, onda de choque y partículas, y luego se escribe `VIBEATS` al costado con cursor de luz y barrido metálico antes de entrar suavemente a la app.
+- **Intro animada de 2,8 s y splash negro nativo:** al iniciar la app desde cero, un punto de luz recorre el logo VIBEATS v2 de la cola a la cabeza con dos pulsos de rebote, impacto violeta/magenta, `VIBEATS` letra por letra y `"Sentí la música"` (con toque para saltar y modo reducir movimiento).
 - **Reproductor rediseñado y reproducción continua estable:** nuevo diseño vertical de portada a sangre con cápsula compacta **`Portada | Video`**, acceso **`♫ Letra >`**, controles amplios y elevados, barra de progreso más gruesa (`7 dp` / `13 dp`) y salida de audio en vivo; motor `YT.Player` sin carrera, `AudioFocus` nativo exclusivo para `MediaPlayer`, cortacircuitos contra saltos en cascada y comandos explícitos `onPlay`/`onPause` en `MediaSession`.
 - **EXTREME MODE (procesamiento DSP real):** sistema de potencia sonora con activación independiente, medidor visual de potencia, control de intensidad y límites de seguridad combinando `LoudnessEnhancer`, `Equalizer`, `BassBoost`, foco de audio nativo y `DynamicsCompressorNode` en WebAudio.
 - **Crossfade Dual-Deck (0–12 s):** motor de fundido cruzado real con curva **equal-power** (`cos`/`sin`), temporización monotónica (`SystemClock.elapsedRealtime`), soporte para pista local y streaming, y latido persistente en `EssntPlaybackService`.
@@ -77,10 +77,10 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 ## Descarga y compilación
 
 ### Último lanzamiento en el repositorio
-- **Archivo APK:** `lanzamientos/VIBEATS-v14.0.0.apk`
-- **Versión:** `14.0.0` (`versionCode = 1400`)
+- **Archivo APK (release):** `lanzamientos/VIBEATS-v17.0.0.apk` (y `lanzamientos/VIBEATS-v17.0.0-debug.apk`)
+- **Versión:** `17.0.0` (`versionCode = 1700`)
 - **Application ID:** `com.aistudio.essntmusic.xqkwmr`
-- **Verificación SHA-256:** `lanzamientos/VIBEATS-v14.0.0.apk.sha256`
+- **Verificación SHA-256:** `lanzamientos/VIBEATS-v17.0.0.apk.sha256` y `lanzamientos/VIBEATS-v17.0.0-debug.apk.sha256`
 
 ### Compilar desde código fuente
 ```sh

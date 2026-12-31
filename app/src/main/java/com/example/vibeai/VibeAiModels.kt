@@ -190,8 +190,16 @@ data class VibeAiActionChip(
 data class VibeAiProgressStage(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
-    val status: String = "pending" // "pending", "in_progress", "completed", "failed"
-)
+    val status: String = STATUS_PENDING, // "pending", "in_progress", "completed", "failed"
+    val detail: String = ""
+) {
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_IN_PROGRESS = "in_progress"
+        const val STATUS_COMPLETED = "completed"
+        const val STATUS_FAILED = "failed"
+    }
+}
 
 @Serializable
 data class VibeAiMessage(
@@ -204,6 +212,9 @@ data class VibeAiMessage(
     val actions: List<VibeAiActionChip> = emptyList(),
     val progressStages: List<VibeAiProgressStage> = emptyList(),
     val isError: Boolean = false,
+    val isCancelled: Boolean = false,
+    val retryPrompt: String? = null,
+    val errorDetail: String? = null,
     val modelUsed: String? = null
 )
 
@@ -236,26 +247,87 @@ data class VibeAiPersistedState(
     val conversations: List<VibeAiConversation> = emptyList()
 )
 
+data class VibeAiErrorEntry(
+    val timestampMs: Long = System.currentTimeMillis(),
+    val source: String,
+    val message: String
+)
+
+/**
+ * Thread-safe bounded ring buffer for technical diagnostics inside VIBE AI (never stores secrets).
+ */
+object VibeAiErrorLog {
+    private const val MAX_ENTRIES = 40
+    private val entries = ArrayDeque<VibeAiErrorEntry>()
+
+    @Synchronized
+    fun record(source: String, message: String) {
+        val safeMsg = message.take(280)
+        if (entries.size >= MAX_ENTRIES) {
+            entries.removeFirst()
+        }
+        entries.addLast(VibeAiErrorEntry(source = source, message = safeMsg))
+    }
+
+    @Synchronized
+    fun snapshot(): List<VibeAiErrorEntry> = entries.toList().reversed()
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+}
+
 object VibeAiStorage {
     private const val FILE_NAME = "vibe_ai_store.json"
+    private const val BACKUP_FILE_NAME = "vibe_ai_store.json.bak"
+    private const val TEMP_FILE_NAME = "vibe_ai_store.json.tmp"
     private val codec = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         prettyPrint = false
+        isLenient = true
     }
 
+    fun decode(raw: String): VibeAiPersistedState? = runCatching {
+        if (raw.isBlank()) null else codec.decodeFromString<VibeAiPersistedState>(raw)
+    }.getOrNull()
+
+    fun encode(data: VibeAiPersistedState): String = codec.encodeToString(data)
+
     fun load(context: Context): VibeAiPersistedState {
-        val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return VibeAiPersistedState()
-        return runCatching {
-            codec.decodeFromString<VibeAiPersistedState>(file.readText())
-        }.getOrDefault(VibeAiPersistedState())
+        val primary = File(context.filesDir, FILE_NAME)
+        val backup = File(context.filesDir, BACKUP_FILE_NAME)
+        if (primary.exists()) {
+            val decoded = runCatching { decode(primary.readText()) }.getOrNull()
+            if (decoded != null) return decoded
+            VibeAiErrorLog.record("storage", "Primary store JSON corrupted; attempting backup recovery.")
+        }
+        if (backup.exists()) {
+            val recovered = runCatching { decode(backup.readText()) }.getOrNull()
+            if (recovered != null) return recovered
+            VibeAiErrorLog.record("storage", "Backup store JSON also unreadable; starting clean.")
+        }
+        return VibeAiPersistedState()
     }
 
     fun save(context: Context, data: VibeAiPersistedState) {
         runCatching {
-            val file = File(context.filesDir, FILE_NAME)
-            file.writeText(codec.encodeToString(data))
+            val dir = context.filesDir
+            val primary = File(dir, FILE_NAME)
+            val backup = File(dir, BACKUP_FILE_NAME)
+            val tmp = File(dir, TEMP_FILE_NAME)
+            val payload = encode(data)
+            tmp.writeText(payload)
+            if (primary.exists()) {
+                runCatching { primary.copyTo(backup, overwrite = true) }
+            }
+            if (!tmp.renameTo(primary)) {
+                primary.writeText(payload)
+                tmp.delete()
+            }
+        }.onFailure { err ->
+            VibeAiErrorLog.record("storage", "Failed to persist store: ${err.message}")
         }
     }
 

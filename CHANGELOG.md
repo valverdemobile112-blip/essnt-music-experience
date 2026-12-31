@@ -1,5 +1,22 @@
 # Changelog — VIBEATS
 
+## [17.0.0] — 2026-12-31 (versionCode 1700)
+### VIBEATS 17.0.0 · Nueva identidad gráfica, intro 2,8 s y evolución de VIBE AI
+- **Nueva identidad gráfica VIBEATS v2 (`EssntLogo.kt`, `drawable/`, `mipmap-*/`):**
+  - Integración fiel de los PNG originales proporcionados (`vibeats-logo-sin-fondo_47631dd1.png`, proporción exacta `1024×637`, y `vibeats-marca_3f6122dd.png`) sin redibujar ni deformar curvas.
+  - Nuevo ícono adaptativo (`66dp` centrado sobre `#000000`) e íconos legacy cuadrados y circulares (`ic_launcher_round.png` con máscara circular real) regenerados en `mdpi`–`xxxhdpi`.
+- **Nueva introducción animada de 2,8 s y splash nativo negro (`VibeatsIntroOverlay.kt`, `themes.xml`):**
+  - Splash nativo cambiado a `android:Theme.Material.NoActionBar` con fondo, barra de estado y navegación en `#000000`.
+  - Secuencia determinista de `2800 ms` sobre el PNG v2 intacto con coordenadas medidas directamente de la imagen: punto de luz en cola (0,0–0,3 s), revelado acelerado con dos pulsos de rebote (0,3–1,2 s), impacto en cabeza `1 → 1,12 → 1` con destello violeta/magenta (1,2–1,6 s), desplazamiento + `VIBEATS` letra por letra (1,6–2,2 s), `"Sentí la música"` (2,2–2,5 s) y fundido final (2,5–2,8 s).
+  - Sin audio, toque para saltar (fundido de 180 ms), arranque en frío únicamente y soporte de reducir movimiento tanto de la app como del sistema Android.
+- **Evolución del módulo VIBE AI (`app/src/main/java/com/example/vibeai/`):**
+  - Corrección de teclado (`imePadding` + `navigationBarsPadding`) y ocultación de la barra inferior al escribir; borradores persistentes; transiciones suaves de apertura/cierre, pestañas y modos; animaciones únicas por mensaje; botón flotante para bajar; acciones de **Copiar**, **Reintentar** con detalle desplegable y **Detener**.
+  - Markdown enriquecido sin burbujas (títulos, listas, tablas desplazables, bloques de código copiables, citas, enlaces y formato matemático), indicador animado de pensamiento y tarjetas de progreso real por etapas en `create_smart_playlist`.
+  - Búsquedas paralelas con timeouts separados entre modelo y herramientas, deduplicación de llamadas, prevención de efectos secundarios duplicados, herramientas `edit_playlist` y `get_track_info`, y guardado atómico con copia `.bak`.
+  - **Contexto conversacional y orquestación (Tarea 4.1):** resumen factual de `musicCards` (`yt:<id>` / `local:<id>`) y `actions` en el historial para resolver referencias a turnos anteriores, límite de **18 turnos / 12 000 caracteres** manteniendo pares completos `user -> model`, y fusión de etapas de progreso entre múltiples herramientas en el mismo turno.
+- **Pruebas unitarias (`VibeAiTest.kt`):**
+  - 53/53 pruebas unitarias aprobadas (`VibeAiTest`: 16/16), incluyendo validaciones de declaraciones de herramientas, deduplicación, presupuesto de caracteres, contexto de tarjetas previas, fusión de progreso, parser de tablas Markdown, log acotado y serialización de almacenamiento.
+
 ## [14.0.0] — 2026-12-30 (versionCode 1400)
 ### VIBEATS 14.0.0 · Integración completa de VIBE AI (VIBE ASISTEMT)
 - **Asistente oficial VIBE AI con Google Gemini (`VibeAiGeminiEngine.kt`, `VibeAiAppCheck.kt`):**

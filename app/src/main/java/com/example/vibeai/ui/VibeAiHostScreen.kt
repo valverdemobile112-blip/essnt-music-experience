@@ -5,18 +5,35 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +77,7 @@ import com.example.data.YouTubeApi
 import com.example.data.YouTubeTrack
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.vibeai.VibeAiAttachmentKind
+import com.example.vibeai.VibeAiErrorLog
 import com.example.vibeai.VibeAiModelCatalog
 import com.example.vibeai.VibeAiNavigationBridge
 import com.example.vibeai.VibeAiScreenMode
@@ -67,9 +85,11 @@ import com.example.vibeai.VibeAiStorage
 import com.example.vibeai.VibeAiTab
 import com.example.vibeai.VibeAiViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VibeAiHostScreen(
     store: EssntStore,
@@ -92,8 +112,22 @@ fun VibeAiHostScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isDarkTheme = LocalEssntVisuals.current.isDark
+    val isImeVisible = WindowInsets.isImeVisible
 
-    var inputText by remember { mutableStateOf("") }
+    var isScreenVisible by remember { mutableStateOf(false) }
+    var isExiting by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { isScreenVisible = true }
+
+    fun triggerAnimatedExit() {
+        if (isExiting) return
+        isExiting = true
+        isScreenVisible = false
+        scope.launch {
+            delay(190)
+            onExit()
+        }
+    }
+
     var showModelDialog by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
     var linkInput by remember { mutableStateOf("") }
@@ -201,208 +235,254 @@ fun VibeAiHostScreen(
             uiState.screenMode == VibeAiScreenMode.VOICE -> vibeVm.exitVoiceMode()
             uiState.screenMode == VibeAiScreenMode.CONVERSATION -> vibeVm.backFromConversationOrVoice()
             uiState.selectedTab != VibeAiTab.HOME -> vibeVm.selectTab(VibeAiTab.HOME)
-            else -> onExit()
+            else -> triggerAnimatedExit()
         }
     }
 
     val isRichWave = uiState.screenMode == VibeAiScreenMode.VOICE || uiState.screenMode == VibeAiScreenMode.CONVERSATION
 
-    VibeAiPearlBackground(
-        richWaveMesh = isRichWave,
-        modifier = Modifier.testTag("vibe_ai_host_screen")
+    AnimatedVisibility(
+        visible = isScreenVisible,
+        enter = fadeIn(tween(220)) +
+            scaleIn(initialScale = 0.97f, animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+            slideInVertically(animationSpec = tween(240, easing = FastOutSlowInEasing)) { it / 18 },
+        exit = fadeOut(tween(180)) +
+            scaleOut(targetScale = 0.97f, animationSpec = tween(190, easing = FastOutSlowInEasing)) +
+            slideOutVertically(animationSpec = tween(190, easing = FastOutSlowInEasing)) { it / 18 }
     ) {
-        when (uiState.screenMode) {
-            VibeAiScreenMode.VOICE -> {
-                VibeAiVoiceScreen(
-                    uiState = uiState,
-                    voiceState = voiceState,
-                    waveformBars = waveformBars,
-                    liveTranscript = liveTranscript,
-                    errorMessage = voiceError,
-                    onBack = { vibeVm.exitVoiceMode() },
-                    onRetryOrResumeListening = { vibeVm.startVoiceListeningTurn() },
-                    onPauseOrInterrupt = { vibeVm.voiceController.pauseAll() },
-                    onStopAndExit = { vibeVm.exitVoiceMode() },
-                    onToggleAutoSpeak = { vibeVm.setAutoSpeakVoice(it) },
-                    onSwitchLanguage = { vibeVm.setVoiceLanguage(it) }
-                )
-            }
-
-            VibeAiScreenMode.CONVERSATION -> {
-                val conv = uiState.activeConversation
-                if (conv != null) {
-                    VibeAiConversationScreen(
-                        uiState = uiState,
-                        appState = appState,
-                        conversation = conv,
-                        inputText = inputText,
-                        onInputChange = { inputText = it },
-                        onBack = { vibeVm.backFromConversationOrVoice() },
-                        onNewChat = {
-                            inputText = ""
-                            vibeVm.startNewConversation(enterConversationScreen = false)
-                        },
-                        onSwitchModel = { showModelDialog = true },
-                        onOpenVoiceMode = { vibeVm.enterVoiceMode() },
-                        onShareConversation = { shareActiveOrLatestConversation() },
-                        onClearMessages = { vibeVm.clearActiveConversationMessages() },
-                        onToggleAttachments = { vibeVm.toggleAttachmentBubble() },
-                        onRemoveAttachment = { vibeVm.removePendingAttachment(it) },
-                        onSend = {
-                            val toSend = inputText
-                            inputText = ""
-                            vibeVm.sendMessage(toSend)
-                        },
-                        onPlayCard = { vibeVm.playMusicCard(it) },
-                        onToggleFavoriteCard = { vibeVm.toggleFavoriteCard(it) },
-                        onAddCardToPlaylist = { vibeVm.openPlaylistPickerForCard(it) },
-                        onSelectMenuTool = ::handleToolClick
-                    )
-                } else {
-                    vibeVm.backFromConversationOrVoice()
-                }
-            }
-
-            VibeAiScreenMode.MAIN_TABS -> {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        VibeAiTopChromeBar(
+        VibeAiPearlBackground(
+            richWaveMesh = isRichWave,
+            modifier = Modifier.testTag("vibe_ai_host_screen")
+        ) {
+            AnimatedContent(
+                targetState = uiState.screenMode,
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    if (forward) {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 14 })
+                            .togetherWith(
+                                fadeOut(tween(180)) +
+                                    slideOutHorizontally(tween(200)) { -it / 18 }
+                            )
+                    } else {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 14 })
+                            .togetherWith(
+                                fadeOut(tween(180)) +
+                                    slideOutHorizontally(tween(200)) { it / 18 }
+                            )
+                    }
+                },
+                label = "vibe_ai_screen_mode"
+            ) { mode ->
+                when (mode) {
+                    VibeAiScreenMode.VOICE -> {
+                        VibeAiVoiceScreen(
                             uiState = uiState,
-                            onOpenDrawer = { vibeVm.setDrawerOpen(true) },
-                            onSelectModel = { vibeVm.selectModel(it) },
-                            onShare = { shareActiveOrLatestConversation() },
-                            onInfo = { showAboutDialog = true }
+                            voiceState = voiceState,
+                            waveformBars = waveformBars,
+                            liveTranscript = liveTranscript,
+                            errorMessage = voiceError,
+                            onBack = { vibeVm.exitVoiceMode() },
+                            onRetryOrResumeListening = { vibeVm.startVoiceListeningTurn() },
+                            onPauseOrInterrupt = { vibeVm.voiceController.pauseAll() },
+                            onStopAndExit = { vibeVm.exitVoiceMode() },
+                            onToggleAutoSpeak = { vibeVm.setAutoSpeakVoice(it) },
+                            onSwitchLanguage = { vibeVm.setVoiceLanguage(it) }
                         )
+                    }
 
-                        Box(
-                            contentAlignment = Alignment.TopCenter,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                        ) {
-                            when (uiState.selectedTab) {
-                                VibeAiTab.HOME -> {
-                                    VibeAiHomeContent(
-                                        uiState = uiState,
-                                        onSuggestionClick = { prompt ->
-                                            vibeVm.sendMessage(prompt)
-                                        }
-                                    )
-                                }
-                                VibeAiTab.EXPLORE -> {
-                                    VibeAiExploreTab(
-                                        onLaunchPrompt = { prompt ->
-                                            vibeVm.startNewConversation(enterConversationScreen = true)
-                                            vibeVm.sendMessage(prompt)
-                                        }
-                                    )
-                                }
-                                VibeAiTab.HISTORY -> {
-                                    VibeAiHistoryTab(
-                                        uiState = uiState,
-                                        onSearchQueryChange = { vibeVm.updateHistoryQuery(it) },
-                                        onNewConversation = { vibeVm.startNewConversation(enterConversationScreen = false) },
-                                        onOpenConversation = { vibeVm.openConversation(it) },
-                                        onRenameConversation = { id, t -> vibeVm.renameConversation(id, t) },
-                                        onDeleteConversation = { vibeVm.deleteConversation(it) }
-                                    )
-                                }
-                                VibeAiTab.SETTINGS -> {
-                                    VibeAiSettingsTab(
-                                        uiState = uiState,
-                                        isDarkTheme = isDarkTheme,
-                                        onSelectModel = { vibeVm.selectModel(it) },
-                                        onToggleAutoSpeakVoice = { vibeVm.setAutoSpeakVoice(it) },
-                                        onToggleDarkTheme = { dark ->
-                                            store.setSetting("apariencia", "tema", if (dark) "dark" else "light")
+                    VibeAiScreenMode.CONVERSATION -> {
+                        val conv = uiState.activeConversation
+                        if (conv != null) {
+                            VibeAiConversationScreen(
+                                uiState = uiState,
+                                appState = appState,
+                                conversation = conv,
+                                inputText = uiState.draftText,
+                                onInputChange = { vibeVm.updateDraftText(it) },
+                                onBack = { vibeVm.backFromConversationOrVoice() },
+                                onNewChat = {
+                                    vibeVm.updateDraftText("")
+                                    vibeVm.startNewConversation(enterConversationScreen = false)
+                                },
+                                onSwitchModel = { showModelDialog = true },
+                                onOpenVoiceMode = { vibeVm.enterVoiceMode() },
+                                onShareConversation = { shareActiveOrLatestConversation() },
+                                onClearMessages = { vibeVm.clearActiveConversationMessages() },
+                                onToggleAttachments = { vibeVm.toggleAttachmentBubble() },
+                                onRemoveAttachment = { vibeVm.removePendingAttachment(it) },
+                                onSend = { vibeVm.sendMessage(uiState.draftText) },
+                                onCancel = { vibeVm.cancelActiveGeneration() },
+                                onRetry = { vibeVm.retryMessage(it) },
+                                onPlayCard = { vibeVm.playMusicCard(it) },
+                                onToggleFavoriteCard = { vibeVm.toggleFavoriteCard(it) },
+                                onAddCardToPlaylist = { vibeVm.openPlaylistPickerForCard(it) },
+                                onSelectMenuTool = ::handleToolClick
+                            )
+                        } else {
+                            LaunchedEffect(Unit) {
+                                vibeVm.backFromConversationOrVoice()
+                            }
+                        }
+                    }
+
+                    VibeAiScreenMode.MAIN_TABS -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                VibeAiTopChromeBar(
+                                    uiState = uiState,
+                                    onOpenDrawer = { vibeVm.setDrawerOpen(true) },
+                                    onSelectModel = { vibeVm.selectModel(it) },
+                                    onShare = { shareActiveOrLatestConversation() },
+                                    onInfo = { showAboutDialog = true }
+                                )
+
+                                Box(
+                                    contentAlignment = Alignment.TopCenter,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                ) {
+                                    AnimatedContent(
+                                        targetState = uiState.selectedTab,
+                                        transitionSpec = {
+                                            fadeIn(tween(190, easing = FastOutSlowInEasing)) togetherWith
+                                                fadeOut(tween(140))
                                         },
-                                        onToggleMemory = { vibeVm.setMemoryEnabled(it) },
-                                        onRemoveMemoryArtist = { vibeVm.removeMemoryArtist(it) },
-                                        onRemoveMemoryGenre = { vibeVm.removeMemoryGenre(it) },
-                                        onRemoveMemoryNote = { vibeVm.removeMemoryNote(it) },
-                                        onClearMemory = { vibeVm.clearAllMemory() },
-                                        onOpenConnectors = { showConnectorsDialog = true },
-                                        onOpenHelp = { showHelpDialog = true },
-                                        onOpenAbout = { showAboutDialog = true }
+                                        label = "vibe_ai_tab_content"
+                                    ) { tab ->
+                                        when (tab) {
+                                            VibeAiTab.HOME -> {
+                                                VibeAiHomeContent(
+                                                    uiState = uiState,
+                                                    onSuggestionClick = { prompt ->
+                                                        vibeVm.sendMessage(prompt)
+                                                    }
+                                                )
+                                            }
+                                            VibeAiTab.EXPLORE -> {
+                                                VibeAiExploreTab(
+                                                    onLaunchPrompt = { prompt ->
+                                                        vibeVm.startNewConversation(enterConversationScreen = true)
+                                                        vibeVm.sendMessage(prompt)
+                                                    }
+                                                )
+                                            }
+                                            VibeAiTab.HISTORY -> {
+                                                VibeAiHistoryTab(
+                                                    uiState = uiState,
+                                                    onSearchQueryChange = { vibeVm.updateHistoryQuery(it) },
+                                                    onNewConversation = { vibeVm.startNewConversation(enterConversationScreen = false) },
+                                                    onOpenConversation = { vibeVm.openConversation(it) },
+                                                    onRenameConversation = { id, t -> vibeVm.renameConversation(id, t) },
+                                                    onDeleteConversation = { vibeVm.deleteConversation(it) }
+                                                )
+                                            }
+                                            VibeAiTab.SETTINGS -> {
+                                                VibeAiSettingsTab(
+                                                    uiState = uiState,
+                                                    isDarkTheme = isDarkTheme,
+                                                    onSelectModel = { vibeVm.selectModel(it) },
+                                                    onToggleAutoSpeakVoice = { vibeVm.setAutoSpeakVoice(it) },
+                                                    onToggleDarkTheme = { dark ->
+                                                        store.setSetting("apariencia", "tema", if (dark) "dark" else "light")
+                                                    },
+                                                    onToggleMemory = { vibeVm.setMemoryEnabled(it) },
+                                                    onRemoveMemoryArtist = { vibeVm.removeMemoryArtist(it) },
+                                                    onRemoveMemoryGenre = { vibeVm.removeMemoryGenre(it) },
+                                                    onRemoveMemoryNote = { vibeVm.removeMemoryNote(it) },
+                                                    onClearMemory = { vibeVm.clearAllMemory() },
+                                                    onOpenConnectors = { showConnectorsDialog = true },
+                                                    onOpenHelp = { showHelpDialog = true },
+                                                    onOpenAbout = { showAboutDialog = true }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Bottom floating chrome: Attachment bubble + Composer + 4-tab capsule (IME-safe)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .imePadding()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                if (uiState.selectedTab == VibeAiTab.HOME) {
+                                    VibeAiAttachmentBubbleMenu(
+                                        visible = uiState.isAttachmentBubbleOpen,
+                                        onSelectTool = ::handleToolClick
+                                    )
+
+                                    VibeAiComposerBar(
+                                        inputText = uiState.draftText,
+                                        onInputChange = { vibeVm.updateDraftText(it) },
+                                        pendingAttachments = uiState.pendingAttachments,
+                                        isSending = uiState.isSending,
+                                        isAttachmentOpen = uiState.isAttachmentBubbleOpen,
+                                        onToggleAttachments = { vibeVm.toggleAttachmentBubble() },
+                                        onRemoveAttachment = { vibeVm.removePendingAttachment(it) },
+                                        onSend = { vibeVm.sendMessage(uiState.draftText) },
+                                        onQuickVoice = { vibeVm.enterVoiceMode() },
+                                        onCancel = { vibeVm.cancelActiveGeneration() }
+                                    )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = !isImeVisible,
+                                    enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140))
+                                ) {
+                                    VibeAiBottomNavCapsule(
+                                        selectedTab = uiState.selectedTab,
+                                        onSelectTab = { vibeVm.selectTab(it) }
                                     )
                                 }
                             }
                         }
                     }
-
-                    // Bottom floating chrome: Attachment bubble + Composer + 4-tab capsule
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        if (uiState.selectedTab == VibeAiTab.HOME) {
-                            VibeAiAttachmentBubbleMenu(
-                                visible = uiState.isAttachmentBubbleOpen,
-                                onSelectTool = ::handleToolClick
-                            )
-
-                            VibeAiComposerBar(
-                                inputText = inputText,
-                                onInputChange = { inputText = it },
-                                pendingAttachments = uiState.pendingAttachments,
-                                isSending = uiState.isSending,
-                                isAttachmentOpen = uiState.isAttachmentBubbleOpen,
-                                onToggleAttachments = { vibeVm.toggleAttachmentBubble() },
-                                onRemoveAttachment = { vibeVm.removePendingAttachment(it) },
-                                onSend = {
-                                    val toSend = inputText
-                                    inputText = ""
-                                    vibeVm.sendMessage(toSend)
-                                },
-                                onQuickVoice = { vibeVm.enterVoiceMode() }
-                            )
-                        }
-
-                        VibeAiBottomNavCapsule(
-                            selectedTab = uiState.selectedTab,
-                            onSelectTab = { vibeVm.selectTab(it) }
-                        )
-                    }
                 }
             }
-        }
 
-        // Panel 3: Lateral Drawer Overlay
-        VibeAiSideDrawer(
-            visible = uiState.isDrawerOpen,
-            appState = appState,
-            selectedTab = uiState.selectedTab,
-            isDarkTheme = isDarkTheme,
-            onToggleDarkTheme = { dark ->
-                store.setSetting("apariencia", "tema", if (dark) "dark" else "light")
-            },
-            onSelectTab = { vibeVm.selectTab(it) },
-            onOpenProfile = {
-                vibeVm.setDrawerOpen(false)
-                onOpenProfileDrawerLink()
-            },
-            onOpenHelp = {
-                vibeVm.setDrawerOpen(false)
-                showHelpDialog = true
-            },
-            onOpenAbout = {
-                vibeVm.setDrawerOpen(false)
-                showAboutDialog = true
-            },
-            onOpenConnectors = {
-                vibeVm.setDrawerOpen(false)
-                showConnectorsDialog = true
-            },
-            onDismiss = { vibeVm.setDrawerOpen(false) }
-        )
+            // Panel 3: Lateral Drawer Overlay
+            VibeAiSideDrawer(
+                visible = uiState.isDrawerOpen,
+                appState = appState,
+                selectedTab = uiState.selectedTab,
+                isDarkTheme = isDarkTheme,
+                onToggleDarkTheme = { dark ->
+                    store.setSetting("apariencia", "tema", if (dark) "dark" else "light")
+                },
+                onSelectTab = { vibeVm.selectTab(it) },
+                onOpenProfile = {
+                    vibeVm.setDrawerOpen(false)
+                    onOpenProfileDrawerLink()
+                },
+                onOpenHelp = {
+                    vibeVm.setDrawerOpen(false)
+                    showHelpDialog = true
+                },
+                onOpenAbout = {
+                    vibeVm.setDrawerOpen(false)
+                    showAboutDialog = true
+                },
+                onOpenConnectors = {
+                    vibeVm.setDrawerOpen(false)
+                    showConnectorsDialog = true
+                },
+                onDismiss = { vibeVm.setDrawerOpen(false) }
+            )
+        }
     }
 
     // --- Interactive Dialogs ---
@@ -523,6 +603,7 @@ fun VibeAiHostScreen(
     }
 
     if (showAboutDialog) {
+        val recentErrors = remember(showAboutDialog) { VibeAiErrorLog.snapshot() }
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
             title = { Text("Acerca de VIBEATS y VIBE AI") },
@@ -530,6 +611,20 @@ fun VibeAiHostScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("VIBEATS v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold)
                     Text("Asistente VIBE AI impulsado por Google Gemini (${uiState.selectedModelId}) vía Firebase AI Logic y protegido con App Check sin exponer claves API en el cliente.")
+                    if (recentErrors.isNotEmpty()) {
+                        Spacer(modifier = Modifier.heightIn(min = 4.dp))
+                        Text(
+                            text = "Diagnóstico de sesión (${recentErrors.size} eventos):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = recentErrors.take(3).joinToString("\n") { "[${it.source}] ${it.message.take(90)}" },
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 5,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             },
             confirmButton = {
