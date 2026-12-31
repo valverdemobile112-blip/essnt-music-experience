@@ -20,6 +20,7 @@ enum class VibeAiErrorCategory(val label: String) {
     APP_CHECK_DEBUG_UNREGISTERED("Token debug no registrado"),
     APP_CHECK_INVALID_TOKEN("Token de App Check inválido"),
     APP_CHECK_ATTESTATION_FAILED("Validación de App Check fallida"),
+    APP_CHECK_THROTTLED("Reintentos bloqueados temporalmente"),
     AUTH_ERROR("Autenticación"),
     MODEL_UNAVAILABLE("Modelo no disponible"),
     QUOTA_LIMIT("Límite temporal / cuota"),
@@ -47,6 +48,9 @@ data class VibeAiDiagnosticSnapshot(
     val isDebugBuild: Boolean = false,
     val debugTokenFromIntent: Boolean = false,
     val projectId: String = "",
+    val signingCertSha1: String = "",
+    val lastRealAppCheckError: String = "",
+    val appCheckCooldownUntilMs: Long = 0L,
     val lastCategory: VibeAiErrorCategory = VibeAiErrorCategory.NONE,
     val lastStatusSummary: String = "Sin verificar aún",
     val lastLatencyMs: Long? = null,
@@ -105,15 +109,81 @@ object VibeAiDiagnostics {
             isDebugBuild = status.isDebugBuild,
             debugTokenFromIntent = status.debugTokenProvidedViaIntent,
             projectId = status.projectId.ifBlank { current.projectId },
+            signingCertSha1 = status.signingCertSha1.ifBlank { current.signingCertSha1 },
             lastStatusSummary = if (status.lastError.isNotBlank()) status.lastError else status.providerName,
             lastUpdatedMs = System.currentTimeMillis()
         )
+    }
+
+    fun recordAppCheckFailure(
+        category: VibeAiErrorCategory,
+        detail: String,
+        cooldownMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val safe = sanitizeSensitiveText(detail, 200)
+        val isThrottleText = "too many attempts" in safe.lowercase() ||
+            "throttled" in safe.lowercase() ||
+            category == VibeAiErrorCategory.APP_CHECK_THROTTLED
+        val current = _snapshot.value
+        val nextRootError = if (!isThrottleText && safe.isNotBlank()) {
+            safe
+        } else {
+            current.lastRealAppCheckError
+        }
+        val nextCooldownUntil = if (cooldownMs > 0L) {
+            maxOf(current.appCheckCooldownUntilMs, nowMs + cooldownMs)
+        } else {
+            current.appCheckCooldownUntilMs
+        }
+        _snapshot.value = current.copy(
+            lastRealAppCheckError = nextRootError,
+            appCheckCooldownUntilMs = nextCooldownUntil,
+            lastCategory = category,
+            lastStatusSummary = if (safe.isNotBlank()) "${category.label}: $safe" else category.label,
+            lastUpdatedMs = nowMs
+        )
+    }
+
+    fun clearAppCheckError(nowMs: Long = System.currentTimeMillis()) {
+        val current = _snapshot.value
+        _snapshot.value = current.copy(
+            lastRealAppCheckError = "",
+            appCheckCooldownUntilMs = 0L,
+            lastUpdatedMs = nowMs
+        )
+    }
+
+    fun isAppCheckInCooldown(nowMs: Long = System.currentTimeMillis()): Boolean =
+        _snapshot.value.appCheckCooldownUntilMs > nowMs
+
+    fun appCheckCooldownRemainingSeconds(nowMs: Long = System.currentTimeMillis()): Long =
+        ((_snapshot.value.appCheckCooldownUntilMs - nowMs) / 1_000L).coerceAtLeast(0L)
+
+    fun resolveDiagnosticDetailWithRootCause(
+        category: VibeAiErrorCategory,
+        sanitizedDetail: String
+    ): String {
+        if (category == VibeAiErrorCategory.APP_CHECK_THROTTLED) {
+            val root = _snapshot.value.lastRealAppCheckError
+            if (root.isNotBlank() && !sanitizedDetail.contains(root)) {
+                val base = sanitizedDetail.ifBlank { "Too many attempts." }
+                return "$base (Causa previa: $root)"
+            }
+        }
+        return sanitizedDetail
+    }
+
+    fun resetSnapshotForTests() {
+        _snapshot.value = VibeAiDiagnosticSnapshot()
     }
 
     fun recordTurnSuccess(latencyMs: Long, modelId: String) {
         val current = _snapshot.value
         _snapshot.value = current.copy(
             lastCategory = VibeAiErrorCategory.NONE,
+            lastRealAppCheckError = "",
+            appCheckCooldownUntilMs = 0L,
             lastStatusSummary = "Conectado · $modelId (${latencyMs} ms)",
             lastLatencyMs = latencyMs,
             lastUpdatedMs = System.currentTimeMillis()
@@ -121,7 +191,7 @@ object VibeAiDiagnostics {
     }
 
     fun recordTurnFailure(category: VibeAiErrorCategory, detail: String) {
-        val safe = sanitizeSensitiveText(detail, 140)
+        val safe = sanitizeSensitiveText(detail, 180)
         val current = _snapshot.value
         _snapshot.value = current.copy(
             lastCategory = category,
@@ -138,15 +208,20 @@ object VibeAiDiagnostics {
         )
     }
 
+    /**
+     * Only attempt an immediate forced token refresh when a previously obtained token was rejected
+     * as stale/invalid by Gemini. Never force-refresh immediately after a provider exchange failure
+     * or while Firebase App Check's RetryManager is throttling requests.
+     */
     fun isAppCheckRecoverableByRefresh(category: VibeAiErrorCategory): Boolean =
-        category == VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN ||
-            category == VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED
+        category == VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN
 
     fun isAppCheckCategory(category: VibeAiErrorCategory): Boolean =
         category == VibeAiErrorCategory.APP_CHECK_UNCONFIGURED ||
             category == VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED ||
             category == VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN ||
-            category == VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED
+            category == VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED ||
+            category == VibeAiErrorCategory.APP_CHECK_THROTTLED
 
     fun classifyThrowable(
         throwable: Throwable,
@@ -197,14 +272,21 @@ object VibeAiDiagnostics {
         if ("default firebaseapp is not initialized" in m || "firebaseapp" in m && "not initialized" in m) {
             return VibeAiErrorCategory.FIREBASE_INIT
         }
+        if ("too many attempts" in m || "appcheck/throttled" in m || "initial-throttle" in m) {
+            return VibeAiErrorCategory.APP_CHECK_THROTTLED
+        }
         val mentionsAppCheck = "app check" in m || "appcheck" in m || "app check" in c ||
-            "recaptcha" in m || "attestation" in m || ("token is invalid" in m && "403" in m) ||
+            "recaptcha" in m || "attestation" in m || "exchangerecaptchaenterprisetoken" in m ||
+            "error returned from api." in m || ("token is invalid" in m && "403" in m) ||
             "firebase app check token is invalid" in m || "app check token" in m
 
         if (mentionsAppCheck) {
             if (!appCheckConfigValid) return VibeAiErrorCategory.APP_CHECK_UNCONFIGURED
             if (isDebugBuild && !debugTokenFromIntent) {
                 return VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED
+            }
+            if ("error returned from api." in m || "attestation" in m || "recaptcha" in m) {
+                return VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED
             }
             if ("invalid" in m || "expired" in m || "malformed" in m || "placeholder" in m) {
                 return VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN
@@ -266,15 +348,27 @@ object VibeAiDiagnostics {
         VibeAiErrorCategory.APP_CHECK_UNCONFIGURED ->
             "La validación de seguridad de Firebase App Check no está configurada correctamente en esta compilación. Actualiza a la versión oficial de VIBEATS."
         VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED ->
-            "Esta compilación de depuración (debug) no tiene un token de App Check autorizado en este teléfono. Instala la versión oficial de lanzamiento (`VIBEATS-v17.1.0.apk`) o registra el token de depuración en Firebase."
+            "Esta compilación de depuración (debug) no tiene un token de App Check autorizado en este teléfono. Instala la versión oficial de lanzamiento (`VIBEATS-v17.2.0.apk`) o registra el token de depuración en Firebase."
         VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN ->
             if (isDebugBuild) {
-                "Firebase rechazó el token de App Check de esta compilación debug. Usa el APK oficial de lanzamiento (`VIBEATS-v17.1.0.apk`) o verifica que la fecha/hora del teléfono sea automática."
+                "Firebase rechazó el token de App Check de esta compilación debug. Usa el APK oficial de lanzamiento (`VIBEATS-v17.2.0.apk`) o verifica que la fecha/hora del teléfono sea automática."
             } else {
-                "Firebase rechazó la validación de seguridad de App Check incluso tras renovar el token. Comprueba que la fecha y hora del dispositivo estén en modo automático, que Google Play Services esté actualizado y que tengas conexión estable."
+                "Firebase rechazó la validación de seguridad de App Check. Revisa el detalle técnico, la fecha/hora automática del dispositivo y Google Play Services."
             }
         VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED ->
-            "No se pudo completar la verificación de seguridad (App Check / reCAPTCHA) para Gemini. Verifica tu conexión, Google Play Services y la fecha/hora automática del dispositivo."
+            if (sanitizedDetail.contains("code:", ignoreCase = true)) {
+                "Firebase App Check rechazó el intercambio de seguridad (${sanitizedDetail}). Verifica que el proyecto Firebase tenga habilitado reCAPTCHA Enterprise y Firebase App Check API para este paquete/firma."
+            } else {
+                "No se pudo completar la verificación de seguridad (App Check / reCAPTCHA) para Gemini. Verifica tu conexión, Google Play Services y la fecha/hora automática del dispositivo."
+            }
+        VibeAiErrorCategory.APP_CHECK_THROTTLED -> {
+            val root = _snapshot.value.lastRealAppCheckError
+            if (root.isNotBlank()) {
+                "Firebase App Check pausó temporalmente los reintentos tras un fallo previo ($root). No presiones Reintentar seguidamente; revisa Conectores → Ejecutar diagnóstico."
+            } else {
+                "Firebase App Check pausó temporalmente los reintentos tras un rechazo previo (`Too many attempts`). Espera unos minutos o reinicia la app tras verificar conexión, fecha/hora automática y la configuración de App Check / reCAPTCHA Enterprise en Firebase."
+            }
+        }
         VibeAiErrorCategory.AUTH_ERROR ->
             "No se pudo autenticar la solicitud con Firebase AI Logic. Intenta nuevamente en unos segundos."
         VibeAiErrorCategory.MODEL_UNAVAILABLE ->
@@ -303,7 +397,7 @@ object VibeAiDiagnostics {
      */
     suspend fun runLiveDiagnostics(
         context: Context,
-        forceTokenRefresh: Boolean = true
+        forceTokenRefresh: Boolean = false
     ): VibeAiDiagnosticReport {
         val checks = mutableListOf<VibeAiDiagnosticCheck>()
 
@@ -369,7 +463,25 @@ object VibeAiDiagnostics {
             )
         )
 
-        // 4. App Check provider config
+        // 4. Installed APK signing certificate (public SHA-1 identity check)
+        val installedSha1 = VibeAiAppCheckManager.getInstalledSigningCertSha1(context)
+        if (installedSha1.isNotBlank()) {
+            val matchesRegistered = installedSha1.equals(VibeAiAppCheckManager.EXPECTED_CERT_SHA1, ignoreCase = true)
+            checks.add(
+                VibeAiDiagnosticCheck(
+                    id = "apk_signature",
+                    label = "Firma del APK instalado",
+                    level = if (matchesRegistered) VibeAiCheckLevel.OK else VibeAiCheckLevel.WARN,
+                    detail = if (matchesRegistered) {
+                        "Coincide con el certificado registrado (${installedSha1.take(8)}…${installedSha1.takeLast(6)})"
+                    } else {
+                        "Diferente al registrado (${installedSha1.take(8)}…${installedSha1.takeLast(6)})"
+                    }
+                )
+            )
+        }
+
+        // 5. App Check provider config
         val status = VibeAiAppCheckManager.status
         val providerCheckLevel = when {
             !status.providerInstalled || !status.configValid -> VibeAiCheckLevel.ERROR
@@ -381,7 +493,7 @@ object VibeAiDiagnostics {
             !status.providerInstalled -> status.lastError.ifBlank { "Proveedor de App Check no instalado" }
             status.isDebugBuild && !status.debugTokenProvidedViaIntent ->
                 "Variante debug sin token por Intent (requiere registro manual en Firebase)"
-            else -> "${status.providerName} listo"
+            else -> "${status.providerName} listo (${if (status.isDebugBuild) "debug" else "release"})"
         }
         checks.add(
             VibeAiDiagnosticCheck(
@@ -392,7 +504,7 @@ object VibeAiDiagnostics {
             )
         )
 
-        // 5. Live App Check token acquisition / refresh (token value is NEVER exposed or logged)
+        // 6. Live App Check token check (defaults to non-forced so diagnostics don't trigger RetryManager lockout)
         val tokenResult = if (firebaseApp != null && status.providerInstalled && netConnected) {
             withTimeoutOrNull(11_000L) {
                 VibeAiAppCheckManager.acquireValidAppCheckToken(forceRefresh = forceTokenRefresh, timeoutMs = 10_000L)
@@ -430,7 +542,7 @@ object VibeAiDiagnostics {
                     id = "app_check_token",
                     label = "Validación de token App Check",
                     level = VibeAiCheckLevel.ERROR,
-                    detail = tokenResult.sanitizedDetail
+                    detail = resolveDiagnosticDetailWithRootCause(tokenResult.category, tokenResult.sanitizedDetail)
                 )
             }
         )

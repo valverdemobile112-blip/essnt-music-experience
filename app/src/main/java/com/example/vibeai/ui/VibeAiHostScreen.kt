@@ -53,6 +53,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -621,7 +622,10 @@ fun VibeAiHostScreen(
                         DiagnosticsReportSection(
                             report = diagnosticReport,
                             isRunning = isRunningDiagnostics,
-                            onRunDiagnostics = { vibeVm.runDiagnostics(forceTokenRefresh = true) }
+                            inCooldown = diagnosticSnapshot.appCheckCooldownUntilMs > System.currentTimeMillis(),
+                            lastRootError = diagnosticSnapshot.lastRealAppCheckError,
+                            onRunDiagnostics = { vibeVm.runDiagnostics(forceTokenRefresh = false) },
+                            onForceTokenRefresh = { vibeVm.runDiagnostics(forceTokenRefresh = true) }
                         )
                     }
                 }
@@ -688,7 +692,10 @@ fun VibeAiHostScreen(
                         DiagnosticsReportSection(
                             report = diagnosticReport,
                             isRunning = isRunningDiagnostics,
-                            onRunDiagnostics = { vibeVm.runDiagnostics(forceTokenRefresh = true) },
+                            inCooldown = diagnosticSnapshot.appCheckCooldownUntilMs > System.currentTimeMillis(),
+                            lastRootError = diagnosticSnapshot.lastRealAppCheckError,
+                            onRunDiagnostics = { vibeVm.runDiagnostics(forceTokenRefresh = false) },
+                            onForceTokenRefresh = { vibeVm.runDiagnostics(forceTokenRefresh = true) },
                             buttonLabel = "Probar conexión y App Check"
                         )
                     }
@@ -723,7 +730,10 @@ fun VibeAiHostScreen(
 private fun DiagnosticsReportSection(
     report: VibeAiDiagnosticReport?,
     isRunning: Boolean,
+    inCooldown: Boolean = false,
+    lastRootError: String = "",
     onRunDiagnostics: () -> Unit,
+    onForceTokenRefresh: () -> Unit,
     buttonLabel: String = "Ejecutar diagnóstico"
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -746,6 +756,23 @@ private fun DiagnosticsReportSection(
             } else {
                 Text(buttonLabel)
             }
+        }
+        OutlinedButton(
+            onClick = onForceTokenRefresh,
+            enabled = !isRunning && !inCooldown,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("vibe_ai_force_refresh_token_button")
+        ) {
+            Text(if (inCooldown) "Renovación en pausa temporal" else "Forzar renovación de token")
+        }
+        if (lastRootError.isNotBlank()) {
+            Text(
+                text = "Causa raíz registrada: $lastRootError",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
         }
         if (report != null) {
             Text(

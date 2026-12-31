@@ -48,6 +48,9 @@ private class SideEffectAlreadyExecutedException(
 class VibeAiGeminiEngine(
     private val toolsExecutor: VibeAiToolsExecutor,
     private val connectivityChecker: () -> Boolean = { true },
+    private val appCheckPreflightChecker: suspend () -> VibeAiTokenCheckResult = {
+        VibeAiAppCheckManager.acquireValidAppCheckToken(forceRefresh = false, timeoutMs = 10_000L)
+    },
     private val appCheckTokenRefresher: suspend () -> VibeAiTokenCheckResult = {
         VibeAiAppCheckManager.acquireValidAppCheckToken(forceRefresh = true, timeoutMs = 10_000L)
     }
@@ -678,6 +681,41 @@ class VibeAiGeminiEngine(
             )
         }
 
+        // Pre-flight check using forceRefresh = false so real App Check HTTP/reCAPTCHA errors are
+        // captured directly instead of swallowed by Firebase AI's AppCheckHeaderProvider or masked
+        // by RetryManager's "Too many attempts." on a blind second call.
+        when (val preflight = appCheckPreflightChecker()) {
+            is VibeAiTokenCheckResult.Valid -> { /* Proceed with valid token */ }
+            is VibeAiTokenCheckResult.Failure -> {
+                val resolvedDetail = VibeAiDiagnostics.resolveDiagnosticDetailWithRootCause(
+                    category = preflight.category,
+                    sanitizedDetail = preflight.sanitizedDetail
+                )
+                VibeAiDiagnostics.recordTurnFailure(preflight.category, resolvedDetail)
+                val stageTitle = if (preflight.category == VibeAiErrorCategory.APP_CHECK_THROTTLED) {
+                    "Validación en pausa temporal"
+                } else {
+                    "Validación de seguridad fallida"
+                }
+                onProgressStages(
+                    listOf(
+                        VibeAiProgressStage(
+                            id = "app_check_preflight",
+                            title = stageTitle,
+                            status = VibeAiProgressStage.STATUS_FAILED,
+                            detail = resolvedDetail,
+                            category = "auth"
+                        )
+                    )
+                )
+                throw VibeAiDiagnosticException(
+                    category = preflight.category,
+                    userMessage = VibeAiDiagnostics.buildUserFriendlyError(preflight.category, resolvedDetail),
+                    sanitizedDetail = resolvedDetail
+                )
+            }
+        }
+
         val primaryOption = VibeAiModelCatalog.find(preferredModelId)
         val fallbackId = if (primaryOption.id == VibeAiModelCatalog.DEFAULT_MODEL_ID) {
             "gemini-4-hydrogen"
@@ -733,7 +771,10 @@ class VibeAiGeminiEngine(
         }
 
         suspend fun trySingleAppCheckRecovery(cause: Exception, category: VibeAiErrorCategory): VibeAiTurnOutcome? {
-            if (appCheckRefreshedOnce || !VibeAiDiagnostics.isAppCheckRecoverableByRefresh(category)) {
+            if (appCheckRefreshedOnce ||
+                !VibeAiDiagnostics.isAppCheckRecoverableByRefresh(category) ||
+                VibeAiDiagnostics.isAppCheckInCooldown()
+            ) {
                 return null
             }
             appCheckRefreshedOnce = true
@@ -772,33 +813,47 @@ class VibeAiGeminiEngine(
                     } catch (retryErr: Exception) {
                         val retryCat = VibeAiDiagnostics.classifyThrowable(retryErr)
                         val safe = VibeAiDiagnostics.sanitizeSensitiveText(retryErr.message ?: retryErr::class.java.simpleName)
-                        VibeAiDiagnostics.recordTurnFailure(retryCat, safe)
-                        VibeAiErrorLog.record("gemini_appcheck_retry", "${retryCat.name}: $safe")
+                        val resolvedDetail = VibeAiDiagnostics.resolveDiagnosticDetailWithRootCause(retryCat, safe)
+                        VibeAiDiagnostics.recordTurnFailure(retryCat, resolvedDetail)
+                        VibeAiErrorLog.record("gemini_appcheck_retry", "${retryCat.name}: $resolvedDetail")
                         throw VibeAiDiagnosticException(
                             category = retryCat,
-                            userMessage = VibeAiDiagnostics.buildUserFriendlyError(retryCat, safe),
-                            sanitizedDetail = safe,
+                            userMessage = VibeAiDiagnostics.buildUserFriendlyError(retryCat, resolvedDetail),
+                            sanitizedDetail = resolvedDetail,
                             cause = retryErr
                         )
                     }
                 }
                 is VibeAiTokenCheckResult.Failure -> {
+                    val causeSafe = VibeAiDiagnostics.sanitizeSensitiveText(cause.message ?: cause::class.java.simpleName)
+                    val resolvedDetail = if (refreshRes.category == VibeAiErrorCategory.APP_CHECK_THROTTLED && causeSafe.isNotBlank()) {
+                        VibeAiDiagnostics.resolveDiagnosticDetailWithRootCause(
+                            refreshRes.category,
+                            "${refreshRes.sanitizedDetail} | Inicial: $causeSafe"
+                        )
+                    } else {
+                        VibeAiDiagnostics.resolveDiagnosticDetailWithRootCause(refreshRes.category, refreshRes.sanitizedDetail)
+                    }
                     onProgressStages(
                         listOf(
                             VibeAiProgressStage(
                                 id = "app_check_refresh",
-                                title = "Validación de seguridad fallida",
+                                title = if (refreshRes.category == VibeAiErrorCategory.APP_CHECK_THROTTLED) {
+                                    "Validación en pausa temporal"
+                                } else {
+                                    "Validación de seguridad fallida"
+                                },
                                 status = VibeAiProgressStage.STATUS_FAILED,
-                                detail = refreshRes.sanitizedDetail,
+                                detail = resolvedDetail,
                                 category = "auth"
                             )
                         )
                     )
-                    VibeAiDiagnostics.recordTurnFailure(refreshRes.category, refreshRes.sanitizedDetail)
+                    VibeAiDiagnostics.recordTurnFailure(refreshRes.category, resolvedDetail)
                     throw VibeAiDiagnosticException(
                         category = refreshRes.category,
-                        userMessage = VibeAiDiagnostics.buildUserFriendlyError(refreshRes.category, refreshRes.sanitizedDetail),
-                        sanitizedDetail = refreshRes.sanitizedDetail,
+                        userMessage = VibeAiDiagnostics.buildUserFriendlyError(refreshRes.category, resolvedDetail),
+                        sanitizedDetail = resolvedDetail,
                         cause = cause
                     )
                 }

@@ -106,11 +106,12 @@ class VibeAiViewModel(application: Application) : AndroidViewModel(application) 
         toolsExecutor = exec
         geminiEngine = VibeAiGeminiEngine(
             toolsExecutor = exec,
-            connectivityChecker = { VibeAiAppCheckManager.hasInternetConnection(appContext) }
+            connectivityChecker = { VibeAiAppCheckManager.hasInternetConnection(appContext) },
+            appCheckPreflightChecker = { VibeAiAppCheckManager.acquireValidAppCheckToken(forceRefresh = false, timeoutMs = 10_000L) }
         )
     }
 
-    fun runDiagnostics(forceTokenRefresh: Boolean = true) {
+    fun runDiagnostics(forceTokenRefresh: Boolean = false) {
         if (_isRunningDiagnostics.value) return
         _isRunningDiagnostics.value = true
         viewModelScope.launch(Dispatchers.IO) {

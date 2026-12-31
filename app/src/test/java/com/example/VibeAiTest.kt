@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.vibeai.VibeAiActionChip
+import com.example.vibeai.VibeAiAppCheckManager
 import com.example.vibeai.VibeAiAttachment
 import com.example.vibeai.VibeAiAttachmentKind
 import com.example.vibeai.VibeAiConversation
@@ -405,8 +406,10 @@ class VibeAiTest {
 
     @Test
     fun diagnosticsRecoveryAndFriendlyMessages_behaveSafely() {
+        VibeAiDiagnostics.resetSnapshotForTests()
         assertTrue(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN))
-        assertTrue(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED))
+        assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED))
+        assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_THROTTLED))
         assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED))
         assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.APP_CHECK_UNCONFIGURED))
         assertFalse(VibeAiDiagnostics.isAppCheckRecoverableByRefresh(VibeAiErrorCategory.QUOTA_LIMIT))
@@ -415,7 +418,7 @@ class VibeAiTest {
             VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED,
             isDebugBuild = true
         )
-        assertTrue(debugMsg.contains("VIBEATS-v17.1.0.apk"))
+        assertTrue(debugMsg.contains("VIBEATS-v17.2.0.apk"))
 
         val releaseMsg = VibeAiDiagnostics.buildUserFriendlyError(
             VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN,
@@ -424,6 +427,64 @@ class VibeAiTest {
         )
         assertFalse(releaseMsg.contains("AIza"))
         assertTrue(releaseMsg.contains("App Check"))
+    }
+
+    @Test
+    fun diagnosticsThrottledAndRootCauseRetention_neverMasksOriginalApiError() {
+        VibeAiDiagnostics.resetSnapshotForTests()
+        val now = 1_000_000L
+
+        assertEquals(
+            VibeAiErrorCategory.APP_CHECK_THROTTLED,
+            VibeAiDiagnostics.classifyError("Too many attempts.")
+        )
+        assertEquals(
+            VibeAiErrorCategory.APP_CHECK_THROTTLED,
+            VibeAiDiagnostics.classifyError("appCheck/throttled")
+        )
+        assertEquals(
+            VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED,
+            VibeAiDiagnostics.classifyError("Error returned from API. code: 403 body: App attestation failed.")
+        )
+
+        VibeAiDiagnostics.recordAppCheckFailure(
+            category = VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED,
+            detail = "Error returned from API. code: 403 body: App attestation failed.",
+            cooldownMs = 15_000L,
+            nowMs = now
+        )
+        VibeAiDiagnostics.recordAppCheckFailure(
+            category = VibeAiErrorCategory.APP_CHECK_THROTTLED,
+            detail = "Too many attempts.",
+            cooldownMs = 10_000L,
+            nowMs = now + 1_000L
+        )
+
+        assertTrue(VibeAiDiagnostics.isAppCheckInCooldown(now + 2_000L))
+        assertFalse(VibeAiDiagnostics.isAppCheckInCooldown(now + 20_000L))
+        val resolved = VibeAiDiagnostics.resolveDiagnosticDetailWithRootCause(
+            VibeAiErrorCategory.APP_CHECK_THROTTLED,
+            "Too many attempts."
+        )
+        assertTrue(resolved.contains("Too many attempts."))
+        assertTrue(resolved.contains("code: 403"))
+        assertTrue(resolved.contains("App attestation failed"))
+
+        val friendly = VibeAiDiagnostics.buildUserFriendlyError(VibeAiErrorCategory.APP_CHECK_THROTTLED)
+        assertTrue(friendly.contains("code: 403"))
+
+        VibeAiDiagnostics.clearAppCheckError(now + 3_000L)
+        assertFalse(VibeAiDiagnostics.isAppCheckInCooldown(now + 3_000L))
+        assertEquals("", VibeAiDiagnostics.snapshot.value.lastRealAppCheckError)
+    }
+
+    @Test
+    fun recaptchaSiteKeyValidator_rejectsPlaceholderBlankAndMalformedKeys() {
+        assertTrue(VibeAiAppCheckManager.isValidRecaptchaSiteKey("6LcoPFUuAAAAAI4uSxeCWOlgYjMHeAgXMlhruCpP"))
+        assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey(""))
+        assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("recaptcha-site-key-pending-publish"))
+        assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("short-key"))
+        assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("AIzaSyNotARecaptchaSiteKey1234567890"))
     }
 
     @Test

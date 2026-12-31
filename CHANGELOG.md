@@ -1,5 +1,18 @@
 # Changelog — VIBEATS
 
+## [17.2.0] — 2026-12-31 (versionCode 1720)
+### VIBEATS 17.2.0 · Corrección de `Too many attempts.` y pre-verificación real de App Check en VIBE AI
+- **Alcance estricto:** cambios limitados exclusivamente a **VIBE AI** (`app/src/main/java/com/example/vibeai/`), pruebas unitarias (`VibeAiTest.kt`), versión (`app/build.gradle.kts`) y documentación.
+- **Causa raíz identificada en v17.1.0 (`firebase-appcheck:20.0.0` + `firebase-ai:18.1.0`):**
+  - Cuando el intercambio `exchangeRecaptchaEnterpriseToken` fallaba, `AppCheckHeaderProvider` de Firebase AI ocultaba el error real y enviaba un token inválido a Gemini (`403 Firebase App Check token is invalid.`).
+  - Acto seguido, el reintento forzado inmediato (`getAppCheckToken(true)`) chocaba con `RetryManager` y devolvía `Too many attempts.`, ocultando el código HTTP y motivo original del servidor.
+- **Soluciones reales implementadas (`VibeAiAppCheck.kt`, `VibeAiDiagnostics.kt`, `VibeAiGeminiEngine.kt`, `VibeAiViewModel.kt`, `VibeAiHostScreen.kt`):**
+  - **Pre-verificación sin forzar (`forceRefresh = false`):** `VibeAiGeminiEngine` valida el token de App Check antes de llamar a `Firebase.ai`, capturando directamente el error real de red/reCAPTCHA/HTTP sin dejar que `AppCheckHeaderProvider` lo enmascare ni disparar reintentos ciegos.
+  - **Gestión de enfriamiento (`APP_CHECK_THROTTLED`):** nuevo estado de enfriamiento que impide llamadas repetidas a `getAppCheckToken(true)` mientras `RetryManager` esté bloqueado, evitando bucles y bloqueos de `Too many attempts.`.
+  - **Preservación de causa raíz:** `lastRealAppCheckError` conserva el último error HTTP/reCAPTCHA real incluso si luego ocurre `Too many attempts.`, mostrándolo en *Ver detalle*, *Conectores* y *Acerca de*.
+  - **Validación de clave y firma:** validación de formato de `recaptcha_site_key` (`6L…`) y verificación informativa del SHA-1 real del APK instalado en el panel de diagnóstico.
+  - **Diagnóstico seguro en UI:** el botón **Ejecutar diagnóstico** ahora consulta sin forzar renovación; se añade **Forzar renovación de token** (deshabilitado durante el enfriamiento).
+
 ## [17.1.0] — 2026-12-31 (versionCode 1710)
 ### VIBEATS 17.1.0 · Reparación de Firebase AI Logic / App Check y evolución de VIBE AI
 - **Alcance estricto:** actualización centrada exclusivamente en el módulo **VIBE AI** (`app/src/main/java/com/example/vibeai/`) y su configuración Firebase asociada (`gen-lang-client-0620879859`). Sin cambios en el reproductor, biblioteca, navegación principal ni otros módulos de VIBEATS.

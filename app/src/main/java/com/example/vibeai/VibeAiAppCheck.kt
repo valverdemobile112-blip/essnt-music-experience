@@ -2,8 +2,10 @@ package com.example.vibeai
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
 import com.google.android.gms.common.ConnectionResult
@@ -14,6 +16,7 @@ import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
@@ -34,6 +37,7 @@ data class VibeAiAppCheckStatus(
     val debugTokenProvidedViaIntent: Boolean = false,
     val providerName: String = "Sin inicializar",
     val projectId: String = "",
+    val signingCertSha1: String = "",
     val lastError: String = ""
 )
 
@@ -48,13 +52,26 @@ sealed interface VibeAiTokenCheckResult {
 }
 
 object VibeAiAppCheckManager {
+    internal const val EXPECTED_CERT_SHA1 = "3dfbb682f8a1d492876c3fd08622b4224033b473"
+    private const val THROTTLE_COOLDOWN_MS = 15_000L
+    private const val CONFIG_REJECT_COOLDOWN_MS = 60_000L
+
     private val providerInstalledFlag = AtomicBoolean(false)
 
     @Volatile
     var status: VibeAiAppCheckStatus = VibeAiAppCheckStatus()
         private set
 
+    internal fun isValidRecaptchaSiteKey(siteKey: String): Boolean {
+        val clean = siteKey.trim()
+        return clean.isNotBlank() &&
+            clean != PLACEHOLDER_SITE_KEY &&
+            clean.startsWith("6L") &&
+            clean.length >= 20
+    }
+
     fun configure(context: Context, intent: Intent?) {
+        val certSha1 = getInstalledSigningCertSha1(context)
         try {
             val app = if (FirebaseApp.getApps(context).isEmpty()) {
                 FirebaseApp.initializeApp(context)
@@ -112,6 +129,7 @@ object VibeAiAppCheckManager {
                     debugTokenProvidedViaIntent = hasIntentToken || status.debugTokenProvidedViaIntent,
                     providerName = "Debug App Check",
                     projectId = projectId,
+                    signingCertSha1 = certSha1,
                     lastError = if (!hasIntentToken && !status.debugTokenProvidedViaIntent) {
                         "Variante debug sin token por Intent"
                     } else ""
@@ -129,13 +147,18 @@ object VibeAiAppCheckManager {
                             isDebugBuild = false,
                             providerName = "reCAPTCHA sin configurar",
                             projectId = projectId,
+                            signingCertSha1 = certSha1,
                             lastError = err
                         )
                         VibeAiErrorLog.record("app_check", err)
                         Log.e(TAG, err)
                     }
-                    siteKey.isBlank() || siteKey == PLACEHOLDER_SITE_KEY -> {
-                        val err = "recaptcha_site_key vacío o pendiente de publicación"
+                    !isValidRecaptchaSiteKey(siteKey) -> {
+                        val err = if (siteKey.isBlank() || siteKey == PLACEHOLDER_SITE_KEY) {
+                            "recaptcha_site_key vacío o pendiente de publicación"
+                        } else {
+                            "recaptcha_site_key con formato inválido"
+                        }
                         status = VibeAiAppCheckStatus(
                             firebaseInitialized = true,
                             providerInstalled = false,
@@ -143,6 +166,7 @@ object VibeAiAppCheckManager {
                             isDebugBuild = false,
                             providerName = "reCAPTCHA pendiente",
                             projectId = projectId,
+                            signingCertSha1 = certSha1,
                             lastError = err
                         )
                         VibeAiErrorLog.record("app_check", err)
@@ -163,6 +187,7 @@ object VibeAiAppCheckManager {
                             isDebugBuild = false,
                             providerName = "reCAPTCHA Enterprise",
                             projectId = projectId,
+                            signingCertSha1 = certSha1,
                             lastError = ""
                         )
                     }
@@ -179,7 +204,9 @@ object VibeAiAppCheckManager {
     }
 
     /**
-     * Fetches or forcibly renews an App Check token safely with a bounded timeout.
+     * Fetches or forcibly renews an App Check token safely with a bounded timeout and cooldown guard.
+     * Calling with forceRefresh = false first exposes real HTTP/reCAPTCHA errors before Firebase's
+     * RetryManager throttles repeated calls with "Too many attempts.".
      * NEVER logs or exposes the token string itself.
      */
     suspend fun acquireValidAppCheckToken(
@@ -199,6 +226,21 @@ object VibeAiAppCheckManager {
                 sanitizedDetail = currentStatus.lastError.ifBlank { "App Check no está configurado." }
             )
         }
+        if (VibeAiDiagnostics.isAppCheckInCooldown()) {
+            val secs = VibeAiDiagnostics.appCheckCooldownRemainingSeconds()
+            val detail = VibeAiDiagnostics.resolveDiagnosticDetailWithRootCause(
+                category = VibeAiErrorCategory.APP_CHECK_THROTTLED,
+                sanitizedDetail = if (secs > 0L) {
+                    "Too many attempts. (en pausa ~${secs}s)"
+                } else {
+                    "Too many attempts."
+                }
+            )
+            return VibeAiTokenCheckResult.Failure(
+                category = VibeAiErrorCategory.APP_CHECK_THROTTLED,
+                sanitizedDetail = detail
+            )
+        }
         if (forceRefresh) {
             VibeAiDiagnostics.recordTokenRefresh()
         }
@@ -213,6 +255,7 @@ object VibeAiAppCheckManager {
                             val hasToken = result.token.isNotBlank()
                             val notExpired = result.expireTimeMillis > (System.currentTimeMillis() + TOKEN_MIN_REMAINING_MS)
                             if (hasToken && notExpired) {
+                                VibeAiDiagnostics.clearAppCheckError()
                                 cont.resume(
                                     VibeAiTokenCheckResult.Valid(
                                         expireTimeMillis = result.expireTimeMillis,
@@ -221,6 +264,11 @@ object VibeAiAppCheckManager {
                                 )
                             } else {
                                 val reason = if (!hasToken) "Token vacío" else "Token expirado o reloj desincronizado"
+                                VibeAiDiagnostics.recordAppCheckFailure(
+                                    category = VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN,
+                                    detail = reason,
+                                    cooldownMs = 0L
+                                )
                                 VibeAiErrorLog.record("app_check_token", reason)
                                 cont.resume(
                                     VibeAiTokenCheckResult.Failure(
@@ -242,17 +290,34 @@ object VibeAiAppCheckManager {
                             val resolvedCategory = if (cat == VibeAiErrorCategory.UNKNOWN) {
                                 VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED
                             } else cat
-                            VibeAiErrorLog.record("app_check_token", "Token failure (${resolvedCategory.name}): $safe")
+                            val lower = safe.lowercase()
+                            val cooldownMs = when {
+                                resolvedCategory == VibeAiErrorCategory.APP_CHECK_THROTTLED -> THROTTLE_COOLDOWN_MS
+                                "code: 400" in lower || "code: 404" in lower -> CONFIG_REJECT_COOLDOWN_MS
+                                resolvedCategory == VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED -> THROTTLE_COOLDOWN_MS
+                                else -> 0L
+                            }
+                            VibeAiDiagnostics.recordAppCheckFailure(resolvedCategory, safe, cooldownMs = cooldownMs)
+                            val combinedDetail = VibeAiDiagnostics.resolveDiagnosticDetailWithRootCause(
+                                category = resolvedCategory,
+                                sanitizedDetail = safe.ifBlank { resolvedCategory.label }
+                            )
+                            VibeAiErrorLog.record("app_check_token", "Token failure (${resolvedCategory.name}): $combinedDetail")
                             cont.resume(
                                 VibeAiTokenCheckResult.Failure(
                                     category = resolvedCategory,
-                                    sanitizedDetail = safe.ifBlank { resolvedCategory.label }
+                                    sanitizedDetail = combinedDetail
                                 )
                             )
                         }
                 } catch (e: Exception) {
                     if (cont.isActive) {
                         val safe = VibeAiDiagnostics.sanitizeSensitiveText(e.message ?: e::class.java.simpleName)
+                        VibeAiDiagnostics.recordAppCheckFailure(
+                            category = VibeAiErrorCategory.APP_CHECK_ATTESTATION_FAILED,
+                            detail = safe,
+                            cooldownMs = THROTTLE_COOLDOWN_MS
+                        )
                         VibeAiErrorLog.record("app_check_token", "Exception: $safe")
                         cont.resume(
                             VibeAiTokenCheckResult.Failure(
@@ -273,6 +338,22 @@ object VibeAiAppCheckManager {
             )
         }
     }
+
+    @Suppress("DEPRECATION")
+    fun getInstalledSigningCertSha1(context: Context): String = runCatching {
+        val pm = context.packageManager
+        val sigBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+                ?: info.signingInfo?.signingCertificateHistory?.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        if (sigBytes == null) return@runCatching ""
+        val digest = MessageDigest.getInstance("SHA-1").digest(sigBytes)
+        digest.joinToString("") { "%02x".format(it) }
+    }.getOrDefault("")
 
     fun hasInternetConnection(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
