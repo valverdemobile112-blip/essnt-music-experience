@@ -111,6 +111,7 @@ fun GlobalSheetsHost(
     onCloseIntegrationsSheet: () -> Unit,
     onOpenAccountSwitcher: () -> Unit,
     onOpenIntegrationsSheet: () -> Unit,
+    onOpenVibeAi: () -> Unit = {},
     onOpenLocalMusic: () -> Unit,
     onOpenDashboard: () -> Unit = {},
     onToggleLike: (String) -> Unit,
@@ -991,6 +992,48 @@ fun GlobalSheetsHost(
                             )
                             Text(
                                 text = "LRCLIB, música local y servicios externos",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = visuals.mutedForeground)
+                    }
+
+                    HorizontalDivider(
+                        color = visuals.border,
+                        thickness = 0.6.dp,
+                        modifier = Modifier.padding(start = 70.dp, end = 16.dp)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onCloseProfileSheet()
+                                onOpenVibeAi()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                            .testTag("profile_sheet_vibe_assistant")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(visuals.background)
+                        ) {
+                            EssntLogo(size = 18.dp)
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "VIBE ASISTEMT",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = "Chat inteligente con IA y control de VIBEATS",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = visuals.mutedForeground
                             )

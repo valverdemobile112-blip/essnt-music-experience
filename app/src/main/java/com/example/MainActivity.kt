@@ -22,12 +22,14 @@ import com.example.data.EssntStore
 import com.example.ui.components.VibeatsIntroOverlay
 import com.example.ui.navigation.EssntApp
 import com.example.ui.theme.EssntTheme
+import com.example.vibeai.configureAppCheck
 
 class MainActivity : ComponentActivity() {
     private val pendingOAuthUri = mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableHighRefreshRate()
         handleIncomingIntent(intent)
         enableEdgeToEdge()

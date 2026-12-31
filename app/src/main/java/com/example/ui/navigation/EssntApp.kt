@@ -155,6 +155,8 @@ import com.example.ui.screens.settings.SupportInfoHubScreen
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.extractAmbientCoverColors
 import com.example.ui.theme.parseHexColor
+import com.example.vibeai.VibeAiNavigationBridge
+import com.example.vibeai.ui.VibeAiHostScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -208,6 +210,7 @@ sealed class Route {
     data object SettingsPrivacyHub : Route()
     data object SettingsLibraryHub : Route()
     data object SettingsAccountHub : Route()
+    data object VibeAi : Route()
 }
 
 @Composable
@@ -355,7 +358,8 @@ fun EssntApp(
         currentRoute is Route.Updater ||
         currentRoute is Route.Modules ||
         currentRoute is Route.Backup ||
-        currentRoute is Route.MyDashboard
+        currentRoute is Route.MyDashboard ||
+        currentRoute is Route.VibeAi
 
     val showBottomBar = currentRoute is Route.Tabs
     val canShowMiniPlayer = (state.currentTrack != null || state.activeYouTubeTrack != null) &&
@@ -1136,6 +1140,54 @@ fun EssntApp(
                 onTestApi = { store.testDashboardApi(it) },
                 onRemoveApi = { store.removeDashboardApi(it) }
             )
+            is Route.VibeAi -> {
+                val bridge = remember(store) {
+                    object : VibeAiNavigationBridge {
+                        override fun navigateToTab(tab: MainTab) {
+                            backStack.clear()
+                            backStack.add(Route.Tabs)
+                            currentTab = tab
+                        }
+                        override fun openPlayer() {
+                            pop()
+                            showPlayer = true
+                        }
+                        override fun openProfile() {
+                            pop()
+                            store.setProfileSheetVisible(true)
+                        }
+                        override fun openSettings() {
+                            pop()
+                            push(Route.SettingsIndex)
+                        }
+                        override fun openDownloads() {
+                            pop()
+                            push(Route.Downloads)
+                        }
+                        override fun openLocalMusic() {
+                            pop()
+                            push(Route.LocalMusic)
+                        }
+                        override fun openHistory() {
+                            pop()
+                            push(Route.History)
+                        }
+                        override fun exitVibeAi() {
+                            pop()
+                        }
+                    }
+                }
+                VibeAiHostScreen(
+                    store = store,
+                    appState = state,
+                    navBridge = bridge,
+                    onOpenProfileDrawerLink = {
+                        pop()
+                        store.setProfileSheetVisible(true)
+                    },
+                    onExit = { pop() }
+                )
+            }
             }
         }
 
@@ -1441,6 +1493,7 @@ fun EssntApp(
             onCloseIntegrationsSheet = { store.setIntegrationsSheetVisible(false) },
             onOpenAccountSwitcher = { store.setAccountSwitcherVisible(true) },
             onOpenIntegrationsSheet = { store.setIntegrationsSheetVisible(true) },
+            onOpenVibeAi = { showPlayer = false; push(Route.VibeAi) },
             onOpenLocalMusic = { showPlayer = false; push(Route.LocalMusic) },
             onOpenDashboard = { showPlayer = false; push(Route.MyDashboard) },
             onToggleLike = { store.toggleLike(it) },

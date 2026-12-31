@@ -1,5 +1,21 @@
 # Changelog — VIBEATS
 
+## [14.0.0] — 2026-12-30 (versionCode 1400)
+### VIBEATS 14.0.0 · Integración completa de VIBE AI (VIBE ASISTEMT)
+- **Asistente oficial VIBE AI con Google Gemini (`VibeAiGeminiEngine.kt`, `VibeAiAppCheck.kt`):**
+  - Acceso directo desde el botón **`VIBE ASISTEMT`** añadido debajo de *Integraciones* en el menú push de perfil (`GlobalSheets.kt`) hacia la ruta aislada `Route.VibeAi`.
+  - Integración mediante **Firebase AI Logic y App Check** sin claves API expuestas en la aplicación, utilizando **`gemini-3.5-flash-lite`** como modelo objetivo predeterminado y selector de modelos (`gemini-4-hydrogen`, `gemini-3.8-flash`).
+- **Interfaz fiel a los 5 paneles de referencia (`vibeai/ui/`):**
+  - **Inicio:** logo oficial de VIBEATS, saludo minimalista, selector superior `[Modelo]`, cápsula `[Compartir | Info]`, caja flotante con `+` y barra inferior flotante de 4 pestañas (*Inicio*, *Explorar*, *Historial*, *Ajustes*).
+  - **Menú `+` Liquid Glass:** burbuja flotante con cola inferior y 8 herramientas conectadas (*Archivo*, *Cámara*, *Galería*, *Drive*, *YouTube*, *Enlace*, *Voz*, *Documento*).
+  - **Menú lateral translúcido:** tarjeta de perfil, navegación rápida, interruptor real *Modo oscuro*, *Ayuda y soporte*, *Acerca de VIBEATS* y *Conectores*.
+  - **Modo Voz en tiempo real (`VibeAiVoiceController.kt`):** anillo luminoso alrededor del logo oficial, onda dinámica de 23 barras conectada a `SpeechRecognizer` (RMS) y `TextToSpeech`, 5 estados claros e interrupción / finalización táctil.
+  - **Conversación avanzada:** mensajes de usuario a la derecha, respuestas de VIBE AI en streaming Markdown directo sobre el fondo perlado, chips de acciones ejecutadas y tarjetas musicales interactivas con reproducción, favorito y playlist.
+- **Control real de VIBEATS y memoria musical (`VibeAiToolsExecutor.kt`, `VibeAiViewModel.kt`, `VibeAiModels.kt`):**
+  - 15 herramientas reales conectadas a reproducción, búsqueda en catálogo/YouTube, cola, playlists inteligentes, biblioteca, favoritos, estadísticas, navegación, *Mood Engine* de 8 estados e historial persistido con memoria musical opcional gestionable por privacidad.
+- **Pruebas unitarias agregadas (`VibeAiTest.kt`):**
+  - Verificación de catálogo de modelos (`gemini-3.5-flash-lite`), 8 presets de ánimo, menú de herramientas, limpieza Markdown para voz y formato de exportación de chat (`43/43` pruebas unitarias superadas).
+
 ## [13.5.0] — 2026-12-30 (versionCode 1350)
 ### VIBEATS 13.5.0 · Ultimate Settings System (Reconstrucción integral por Burbujas)
 - **Nueva arquitectura jerárquica por 8 Burbujas Principales (`SettingsArchitecture.kt`, `SettingsHomeScreen.kt`, `SettingsBubbleScreen.kt`):**
