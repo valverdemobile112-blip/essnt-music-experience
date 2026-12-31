@@ -1,6 +1,7 @@
 package com.example.vibeai.ui
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -67,8 +68,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +83,7 @@ import com.example.data.EssntStore
 import com.example.data.EssntUiState
 import com.example.data.YouTubeApi
 import com.example.data.YouTubeTrack
+import com.example.vibeai.VibeAiAppCheckManager
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.vibeai.VibeAiAttachmentKind
 import com.example.vibeai.VibeAiCheckLevel
@@ -618,6 +623,11 @@ fun VibeAiHostScreen(
                     item {
                         ConnectorStatusRow("Voz Nativa Android", "SpeechRecognizer RMS + TextToSpeech", VibeAiCheckLevel.OK)
                     }
+                    if (BuildConfig.DEBUG && diagnosticSnapshot.localDebugToken.isNotBlank()) {
+                        item {
+                            PersonalDebugTokenCard(debugToken = diagnosticSnapshot.localDebugToken)
+                        }
+                    }
                     item {
                         DiagnosticsReportSection(
                             report = diagnosticReport,
@@ -688,6 +698,11 @@ fun VibeAiHostScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (BuildConfig.DEBUG && diagnosticSnapshot.localDebugToken.isNotBlank()) {
+                        item {
+                            PersonalDebugTokenCard(debugToken = diagnosticSnapshot.localDebugToken)
+                        }
+                    }
                     item {
                         DiagnosticsReportSection(
                             report = diagnosticReport,
@@ -723,6 +738,67 @@ fun VibeAiHostScreen(
                 TextButton(onClick = { showAboutDialog = false }) { Text("Cerrar") }
             }
         )
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun PersonalDebugTokenCard(debugToken: String) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        Text(
+            text = "Modo personal (Debug App Check)",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = "Autoriza este token una sola vez en Firebase Console → App Check → Android → Administrar tokens de depuración:",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = debugToken,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        OutlinedButton(
+            onClick = {
+                clipboard.setText(AnnotatedString(debugToken))
+                copied = true
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("vibe_ai_copy_debug_token_dialog_button")
+        ) {
+            Text(if (copied) "Token debug copiado ✓" else "Copiar token debug")
+        }
+        TextButton(
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(VibeAiAppCheckManager.FIREBASE_APPCHECK_CONSOLE_URL))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("vibe_ai_open_firebase_appcheck_dialog_button")
+        ) {
+            Text("Abrir Firebase App Check")
+        }
     }
 }
 

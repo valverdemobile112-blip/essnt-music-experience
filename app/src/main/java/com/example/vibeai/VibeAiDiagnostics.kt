@@ -47,6 +47,7 @@ data class VibeAiDiagnosticSnapshot(
     val appCheckReady: Boolean = false,
     val isDebugBuild: Boolean = false,
     val debugTokenFromIntent: Boolean = false,
+    val localDebugToken: String = "",
     val projectId: String = "",
     val signingCertSha1: String = "",
     val lastRealAppCheckError: String = "",
@@ -108,6 +109,7 @@ object VibeAiDiagnostics {
             appCheckReady = status.providerInstalled && status.configValid,
             isDebugBuild = status.isDebugBuild,
             debugTokenFromIntent = status.debugTokenProvidedViaIntent,
+            localDebugToken = if (status.isDebugBuild) status.localDebugToken else "",
             projectId = status.projectId.ifBlank { current.projectId },
             signingCertSha1 = status.signingCertSha1.ifBlank { current.signingCertSha1 },
             lastStatusSummary = if (status.lastError.isNotBlank()) status.lastError else status.providerName,
@@ -348,10 +350,10 @@ object VibeAiDiagnostics {
         VibeAiErrorCategory.APP_CHECK_UNCONFIGURED ->
             "La validación de seguridad de Firebase App Check no está configurada correctamente en esta compilación. Actualiza a la versión oficial de VIBEATS."
         VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED ->
-            "Esta compilación de depuración (debug) no tiene un token de App Check autorizado en este teléfono. Instala la versión oficial de lanzamiento (`VIBEATS-v17.2.0.apk`) o registra el token de depuración en Firebase."
+            "Esta versión personal (debug) necesita autorizar su token de dispositivo una sola vez: toca «Copiar token debug» aquí abajo, abre Firebase Console → App Check → Android (`com.aistudio.essntmusic.xqkwmr`) → Administrar tokens de depuración, pégalo y guarda."
         VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN ->
             if (isDebugBuild) {
-                "Firebase rechazó el token de App Check de esta compilación debug. Usa el APK oficial de lanzamiento (`VIBEATS-v17.2.0.apk`) o verifica que la fecha/hora del teléfono sea automática."
+                "Firebase rechazó el token debug de App Check en este teléfono. Registra el token mostrado abajo en Firebase Console → App Check (Administrar tokens de depuración) o verifica la fecha/hora automática."
             } else {
                 "Firebase rechazó la validación de seguridad de App Check. Revisa el detalle técnico, la fecha/hora automática del dispositivo y Google Play Services."
             }
@@ -492,7 +494,7 @@ object VibeAiDiagnostics {
             !status.configValid -> status.lastError.ifBlank { "Configuración incompleta de App Check" }
             !status.providerInstalled -> status.lastError.ifBlank { "Proveedor de App Check no instalado" }
             status.isDebugBuild && !status.debugTokenProvidedViaIntent ->
-                "Variante debug sin token por Intent (requiere registro manual en Firebase)"
+                "Debug App Check activo (requiere autorizar el token de este dispositivo en Firebase Console)"
             else -> "${status.providerName} listo (${if (status.isDebugBuild) "debug" else "release"})"
         }
         checks.add(

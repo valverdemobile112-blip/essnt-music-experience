@@ -95,9 +95,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import com.example.BuildConfig
 import com.example.data.EssntUiState
 import com.example.ui.components.EssntLogo
+import com.example.vibeai.VibeAiAppCheckManager
 import com.example.vibeai.VibeAiConversation
+import com.example.vibeai.VibeAiDiagnostics
+import com.example.vibeai.VibeAiErrorCategory
 import com.example.vibeai.VibeAiMessage
 import com.example.vibeai.VibeAiModelCatalog
 import com.example.vibeai.VibeAiMusicCard
@@ -912,6 +919,102 @@ private fun VibeAiMessageItem(
                             .border(0.6.dp, c.glassBorder, RoundedCornerShape(12.dp))
                             .padding(10.dp)
                     )
+                }
+            }
+
+            val localDebugToken = if (BuildConfig.DEBUG) VibeAiAppCheckManager.status.localDebugToken else ""
+            val parsedErrorCategory = message.errorCategory
+                ?.let { name -> VibeAiErrorCategory.entries.firstOrNull { it.name == name } }
+                ?: VibeAiErrorCategory.NONE
+            val showDebugTokenSetup = BuildConfig.DEBUG &&
+                message.isError &&
+                localDebugToken.isNotBlank() &&
+                VibeAiDiagnostics.isAppCheckCategory(parsedErrorCategory)
+            if (showDebugTokenSetup) {
+                val context = LocalContext.current
+                val debugClipboard = LocalClipboardManager.current
+                var debugTokenCopied by remember(message.id) { mutableStateOf(false) }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.glassSurfaceStrong)
+                        .border(0.9.dp, c.accentViolet.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = "Token debug de este dispositivo:",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.inkPrimary
+                    )
+                    Text(
+                        text = localDebugToken,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp
+                        ),
+                        color = c.inkSecondary
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .background(c.accentViolet.copy(alpha = 0.14f))
+                                .border(0.8.dp, c.accentViolet.copy(alpha = 0.5f), CircleShape)
+                                .clickable {
+                                    debugClipboard.setText(AnnotatedString(localDebugToken))
+                                    debugTokenCopied = true
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("vibe_ai_copy_debug_token_button_${message.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (debugTokenCopied) Icons.Rounded.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = "Copiar token debug",
+                                tint = c.accentViolet,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (debugTokenCopied) "Copiado" else "Copiar token debug",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.inkPrimary
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .background(c.toolCircleBg)
+                                .border(0.8.dp, c.glassBorder, CircleShape)
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse(VibeAiAppCheckManager.FIREBASE_APPCHECK_CONSOLE_URL)
+                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("vibe_ai_open_appcheck_console_button_${message.id}")
+                        ) {
+                            Text(
+                                text = "Abrir Firebase",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.accentViolet
+                            )
+                        }
+                    }
                 }
             }
 

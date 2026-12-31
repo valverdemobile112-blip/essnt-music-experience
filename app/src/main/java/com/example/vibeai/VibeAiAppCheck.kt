@@ -17,6 +17,7 @@ import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
@@ -35,6 +36,7 @@ data class VibeAiAppCheckStatus(
     val configValid: Boolean = false,
     val isDebugBuild: Boolean = BuildConfig.DEBUG,
     val debugTokenProvidedViaIntent: Boolean = false,
+    val localDebugToken: String = "",
     val providerName: String = "Sin inicializar",
     val projectId: String = "",
     val signingCertSha1: String = "",
@@ -53,6 +55,7 @@ sealed interface VibeAiTokenCheckResult {
 
 object VibeAiAppCheckManager {
     internal const val EXPECTED_CERT_SHA1 = "3dfbb682f8a1d492876c3fd08622b4224033b473"
+    const val FIREBASE_APPCHECK_CONSOLE_URL = "https://console.firebase.google.com/project/gen-lang-client-0620879859/appcheck/apps"
     private const val THROTTLE_COOLDOWN_MS = 15_000L
     private const val CONFIG_REJECT_COOLDOWN_MS = 60_000L
 
@@ -68,6 +71,18 @@ object VibeAiAppCheckManager {
             clean != PLACEHOLDER_SITE_KEY &&
             clean.startsWith("6L") &&
             clean.length >= 20
+    }
+
+    internal fun resolveOrCreateLocalDebugSecret(
+        existingSecret: String?,
+        generator: () -> String = { UUID.randomUUID().toString() }
+    ): Pair<String, Boolean> {
+        val existing = existingSecret?.trim().orEmpty()
+        return if (existing.isNotEmpty()) {
+            existing to false
+        } else {
+            generator().trim() to true
+        }
     }
 
     fun configure(context: Context, intent: Intent?) {
@@ -98,21 +113,31 @@ object VibeAiAppCheckManager {
             val appCheck = FirebaseAppCheck.getInstance(app)
 
             if (BuildConfig.DEBUG) {
-                val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-                val hasIntentToken = !debugToken.isNullOrBlank()
-                if (hasIntentToken) {
-                    val persistenceKey = app.persistenceKey
-                    val prefs = context.getSharedPreferences(
-                        "$DEBUG_STORE_PREFIX$persistenceKey",
-                        Context.MODE_PRIVATE
-                    )
+                val persistenceKey = app.persistenceKey
+                val prefs = context.getSharedPreferences(
+                    "$DEBUG_STORE_PREFIX$persistenceKey",
+                    Context.MODE_PRIVATE
+                )
+                val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim().orEmpty()
+                val hasIntentToken = debugToken.isNotEmpty()
+                val activeDebugSecret = if (hasIntentToken) {
                     // Synchronous commit() avoids DebugAppCheckProviderFactory reading an empty store.
                     prefs.edit()
                         .putString(DEBUG_SECRET_KEY, debugToken)
                         .commit()
                     Log.d(TAG, "App Check debug secret configured from launch Intent.")
+                    debugToken
                 } else {
-                    Log.w(TAG, "No FIREBASE_APPCHECK_DEBUG_TOKEN found in launch Intent (debug build).")
+                    val (resolvedSecret, generatedNew) = resolveOrCreateLocalDebugSecret(
+                        prefs.getString(DEBUG_SECRET_KEY, null)
+                    )
+                    if (generatedNew) {
+                        prefs.edit()
+                            .putString(DEBUG_SECRET_KEY, resolvedSecret)
+                            .commit()
+                    }
+                    Log.w(TAG, "Using persistent device App Check debug secret (debug build without Intent token).")
+                    resolvedSecret
                 }
 
                 if (providerInstalledFlag.compareAndSet(false, true)) {
@@ -127,12 +152,11 @@ object VibeAiAppCheckManager {
                     configValid = true,
                     isDebugBuild = true,
                     debugTokenProvidedViaIntent = hasIntentToken || status.debugTokenProvidedViaIntent,
+                    localDebugToken = activeDebugSecret,
                     providerName = "Debug App Check",
                     projectId = projectId,
                     signingCertSha1 = certSha1,
-                    lastError = if (!hasIntentToken && !status.debugTokenProvidedViaIntent) {
-                        "Variante debug sin token por Intent"
-                    } else ""
+                    lastError = ""
                 )
             } else {
                 val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)

@@ -418,7 +418,8 @@ class VibeAiTest {
             VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED,
             isDebugBuild = true
         )
-        assertTrue(debugMsg.contains("VIBEATS-v17.2.0.apk"))
+        assertTrue(debugMsg.contains("Copiar token debug"))
+        assertTrue(debugMsg.contains("Administrar tokens de depuración"))
 
         val releaseMsg = VibeAiDiagnostics.buildUserFriendlyError(
             VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN,
@@ -485,6 +486,24 @@ class VibeAiTest {
         assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("recaptcha-site-key-pending-publish"))
         assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("short-key"))
         assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("AIzaSyNotARecaptchaSiteKey1234567890"))
+    }
+
+    @Test
+    fun localDebugSecretResolver_preservesExistingAndGeneratesOnlyWhenBlank() {
+        var calls = 0
+        val existing = VibeAiAppCheckManager.resolveOrCreateLocalDebugSecret("existing-uuid-1234") {
+            calls++
+            "generated-uuid-9999"
+        }
+        assertEquals("existing-uuid-1234" to false, existing)
+        assertEquals(0, calls)
+
+        val generated = VibeAiAppCheckManager.resolveOrCreateLocalDebugSecret("   ") {
+            calls++
+            "generated-uuid-9999"
+        }
+        assertEquals("generated-uuid-9999" to true, generated)
+        assertEquals(1, calls)
     }
 
     @Test

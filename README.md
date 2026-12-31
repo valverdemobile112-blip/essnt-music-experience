@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v17.2.0
+  # VIBEATS · v17.3.0
 
-  **Reproductor y plataforma musical nativa para Android con nueva identidad v2, intro animada de 2,8 s, asistente oficial VIBE AI (Google Gemini) con diagnóstico real de App Check, configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
+  **Reproductor y plataforma musical nativa para Android con nueva identidad v2, intro animada de 2,8 s, asistente oficial VIBE AI (Google Gemini) con diagnóstico real de App Check y soporte personal Debug App Check, configuración modular por 8 burbujas, ecualizador Pro de 7 bandas, diseño *Liquid Glass*, descargas offline, motor *EXTREME MODE*, fundido cruzado dual-deck y *VIBEMINT 2.0*.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v17.2.0%20(build%201720)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v17.3.0%20(build%201730)-FF2D55?style=for-the-badge)
 </div>
 
 ---
@@ -21,7 +21,7 @@ El proyecto combina streaming y descubrimiento musical público de YouTube, sinc
 
 ---
 
-## Características destacadas (v17.2.0)
+## Características destacadas (v17.3.0)
 
 ### VIBE AI · Asistente inteligente oficial (`VIBE ASISTEMT`)
 - **Acceso rápido y diagnóstico real de Firebase AI Logic / App Check:** selector de modelo (`gemini-3.5-flash-lite` por defecto, `gemini-4-hydrogen` y `gemini-3.8-flash`), renovación controlada de token App Check, redacción automática de secretos y panel de diagnóstico en vivo en *Conectores* y *Acerca de*.

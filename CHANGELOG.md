@@ -1,5 +1,12 @@
 # Changelog — VIBEATS
 
+## [17.3.0] — 2026-12-31 (versionCode 1730 · Compilación personal Debug)
+### VIBEATS 17.3.0 · Compilación personal con Debug App Check asistido en dispositivo
+- **Propósito:** edición personal (`debug` APK, no distribución global) para ejecutar VIBE AI directamente en el teléfono del propietario mediante **`DebugAppCheckProviderFactory`** sin depender de la validación de score de reCAPTCHA Enterprise para APKs fuera de Google Play ni de ADB/Logcat.
+- **Cambios en VIBE AI (`VibeAiAppCheck.kt`, `VibeAiDiagnostics.kt`, `VibeAiHostScreen.kt`, `VibeAiHomeAndChatScreens.kt`):**
+  - Persistencia síncrona (`.commit()`) de un UUID estable de dispositivo como secreto de depuración de Firebase App Check cuando no llega por Intent (`BuildConfig.DEBUG == true` exclusivamente).
+  - Exposición segura **solo en compilaciones debug** del UUID local con botones de un toque **Copiar token debug** y **Abrir Firebase App Check** tanto en *Conectores VIBE AI* / *Acerca de* como dentro de la tarjeta de error si aún falta autorizarlo en Firebase Console.
+
 ## [17.2.0] — 2026-12-31 (versionCode 1720)
 ### VIBEATS 17.2.0 · Corrección de `Too many attempts.` y pre-verificación real de App Check en VIBE AI
 - **Alcance estricto:** cambios limitados exclusivamente a **VIBE AI** (`app/src/main/java/com/example/vibeai/`), pruebas unitarias (`VibeAiTest.kt`), versión (`app/build.gradle.kts`) y documentación.
