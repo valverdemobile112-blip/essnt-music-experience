@@ -361,6 +361,7 @@ class StoreTest {
         plays = com.example.data.ReplayStats.record(plays, t1, now + 1000L, "reggaeton", enabled = true)
         plays = com.example.data.ReplayStats.record(plays, t1Duplicate, now + 2000L, "reggaeton", enabled = true)
         plays = com.example.data.ReplayStats.record(plays, t2, now + 3000L, "urbano", enabled = true)
+        plays = com.example.data.ReplayStats.addListeningProgress(plays, "v1", year, deltaSec = 180L, durationSec = 180, markCompleted = true, enabled = true)
 
         val summary = com.example.data.ReplayStats.summarize(plays, year)
         assertEquals(2, summary.songs.size)
@@ -371,7 +372,8 @@ class StoreTest {
         assertEquals("Feid", summary.artists[1].name)
         assertFalse(summary.artists.any { it.name.contains("&") || it.name.contains("feat", ignoreCase = true) })
         assertTrue(summary.genres.isNotEmpty())
-        assertTrue(summary.estimatedMinutes > 0)
+        assertEquals(3, summary.estimatedMinutes)
+        assertEquals(3, summary.trackedMinutes)
         assertEquals("Oyente versátil", summary.personality.archetype)
         assertTrue(summary.personality.traits.contains("Pulso Urbano"))
     }

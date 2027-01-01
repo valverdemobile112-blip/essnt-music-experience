@@ -120,7 +120,9 @@ fun LibraryScreen(
     onOpenDashboard: () -> Unit = {},
     onOpenExperience: (String) -> Unit = {},
     onImportPlaylistUrl: (String) -> Unit = {},
-    onCreateColabPlaylist: (String) -> Unit = {}
+    onCreateColabPlaylist: (String) -> Unit = {},
+    vibeFlameState: com.example.vibeflame.VibeFlameState = com.example.vibeflame.VibeFlameState(),
+    onOpenVibeFlame: () -> Unit = {}
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
@@ -139,51 +141,83 @@ fun LibraryScreen(
         val eyebrow: String,
         val value: String,
         val foot: String,
-        val brush: Brush
+        val brush: Brush,
+        val artUrl: String? = null,
+        val artVideoId: String? = null,
+        val artTitle: String? = null,
+        val artArtist: String? = null
     )
+
+    val topSong = summary.songs.firstOrNull()
+    val topArtist = summary.artists.firstOrNull()
+    val topAlbum = summary.albums.firstOrNull()
+    val topGenre = summary.genres.firstOrNull()
+    val exactMinutes = summary.trackedMinutes.toLong()
+    val topPlaylistThumb = state.ytUserPlaylists.firstOrNull()?.thumbnailUrl
 
     val statCards = listOf(
         ExpCardData(
             sectionId = "todo",
             eyebrow = "TU EXPERIENCIA MUSICAL",
-            value = "${Catalog.formatMiles(state.seconds / 60L + summary.estimatedMinutes.toLong())} min",
-            foot = "${summary.total} plays · ${summary.unique} temas únicos",
-            brush = Brush.linearGradient(listOf(Color(0xFF5B21B6), Color(0xFFBE185D), Color(0xFF111116)))
+            value = "${Catalog.formatMiles(exactMinutes)} min",
+            foot = "${summary.total} plays reales · ${summary.unique} temas únicos",
+            brush = Brush.linearGradient(listOf(Color(0xB85B21B6), Color(0xCCBE185D), Color(0xE80A0A0F))),
+            artUrl = topSong?.track?.thumbnailUrl,
+            artVideoId = topSong?.track?.videoId,
+            artTitle = topSong?.name,
+            artArtist = topSong?.subtitle
         ),
         ExpCardData(
             sectionId = "artistas",
             eyebrow = "TOP ARTISTAS",
-            value = summary.artists.firstOrNull()?.name ?: "Descubre",
-            foot = if (summary.artists.isNotEmpty()) "${summary.artists.size} artistas en tu top · Ver lista" else "Top 5 artistas y porcentajes",
-            brush = Brush.linearGradient(listOf(Color(0xFF9D174D), Color(0xFF4A1942), Color(0xFF09090C)))
+            value = topArtist?.name ?: "Descubre",
+            foot = if (topArtist != null) "${ReplayStats.formatListeningDuration(topArtist.listeningSeconds)} · Ver lista" else "Top 5 artistas oficiales",
+            brush = Brush.linearGradient(listOf(Color(0xB89D174D), Color(0xCC4A1942), Color(0xE809090C))),
+            artUrl = topArtist?.track?.thumbnailUrl,
+            artVideoId = topArtist?.track?.videoId,
+            artTitle = topArtist?.track?.title,
+            artArtist = topArtist?.name
         ),
         ExpCardData(
             sectionId = "canciones",
             eyebrow = "TOP CANCIONES",
-            value = summary.songs.firstOrNull()?.name ?: "Sin ranking",
-            foot = if (summary.songs.isNotEmpty()) "${summary.songs.first().count} reproducciones · Ver top 5" else "Tus himnos más escuchados",
-            brush = Brush.linearGradient(listOf(Color(0xFF0369A1), Color(0xFF0F3460), Color(0xFF07090F)))
+            value = topSong?.name ?: "Sin ranking",
+            foot = if (topSong != null) "${ReplayStats.formatListeningDuration(topSong.listeningSeconds)} · ${topSong.count} plays" else "Tus himnos oficiales",
+            brush = Brush.linearGradient(listOf(Color(0xB80369A1), Color(0xCC0F3460), Color(0xE807090F))),
+            artUrl = topSong?.track?.thumbnailUrl,
+            artVideoId = topSong?.track?.videoId,
+            artTitle = topSong?.name,
+            artArtist = topSong?.subtitle
         ),
         ExpCardData(
             sectionId = "albumes",
             eyebrow = "TOP ÁLBUMES",
-            value = summary.albums.firstOrNull()?.name ?: "Álbumes",
-            foot = if (summary.albums.isNotEmpty()) "${summary.albums.size} álbumes destacados" else "Colección de discos escuchados",
-            brush = Brush.linearGradient(listOf(Color(0xFFC2410C), Color(0xFF431407), Color(0xFF090807)))
+            value = topAlbum?.name ?: "Álbumes",
+            foot = if (topAlbum != null) "${ReplayStats.formatListeningDuration(topAlbum.listeningSeconds)} · Oficial" else "Solo álbumes oficiales",
+            brush = Brush.linearGradient(listOf(Color(0xB8C2410C), Color(0xCC431407), Color(0xE8090807))),
+            artUrl = topAlbum?.track?.thumbnailUrl,
+            artVideoId = topAlbum?.track?.videoId,
+            artTitle = topAlbum?.name,
+            artArtist = topAlbum?.subtitle
         ),
         ExpCardData(
             sectionId = "playlists",
             eyebrow = "TOP PLAYLISTS",
             value = "${state.playlists.size + state.ytUserPlaylists.size} listas",
             foot = "${state.ytUserPlaylists.size} de YouTube · ${state.playlists.size} locales",
-            brush = Brush.linearGradient(listOf(Color(0xFF0F766E), Color(0xFF0D3B2E), Color(0xFF060B0A)))
+            brush = Brush.linearGradient(listOf(Color(0xB80F766E), Color(0xCC0D3B2E), Color(0xE8060B0A))),
+            artUrl = topPlaylistThumb
         ),
         ExpCardData(
             sectionId = "generos",
             eyebrow = "5 PORCENTAJES",
-            value = summary.genres.firstOrNull()?.name ?: "Tus datos",
-            foot = "Fidelidad, descubrimiento y géneros",
-            brush = Brush.linearGradient(listOf(Color(0xFF6D28D9), Color(0xFF312E81), Color(0xFF08080D)))
+            value = topGenre?.name ?: "Tus datos",
+            foot = "Fidelidad, descubrimiento y géneros reales",
+            brush = Brush.linearGradient(listOf(Color(0xB86D28D9), Color(0xCC312E81), Color(0xE808080D))),
+            artUrl = topGenre?.track?.thumbnailUrl,
+            artVideoId = topGenre?.track?.videoId,
+            artTitle = topGenre?.track?.title,
+            artArtist = topGenre?.track?.channelTitle
         )
     )
 
@@ -196,22 +230,57 @@ fun LibraryScreen(
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(top = 12.dp)
             ) {
-                GlassIconButton(
-                    icon = Icons.Rounded.Add,
-                    label = "Crear o importar playlist",
-                    onClick = { showPlusMenu = true },
-                    modifier = Modifier.testTag("library_plus_button")
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                GlassIconButton(icon = Icons.Rounded.History, label = "Historial", onClick = onOpenHistory)
-                Spacer(modifier = Modifier.width(10.dp))
+                // Compact VIBE FLAME top-corner indicator badge (opens full VIBE FLAME screen)
+                val flameLevel = vibeFlameState.currentLevel
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF0E1610).copy(alpha = 0.90f),
+                                    flameLevel.secondaryColor.copy(alpha = 0.34f)
+                                )
+                            )
+                        )
+                        .border(1.dp, flameLevel.primaryColor.copy(alpha = 0.72f), CircleShape)
+                        .clickable(onClick = onOpenVibeFlame)
+                        .padding(start = 8.dp, end = 12.dp)
+                        .testTag("library_vibe_flame_badge")
+                ) {
+                    com.example.vibeflame.VibeFlame3DIcon(
+                        level = flameLevel,
+                        size = 26.dp,
+                        unlocked = vibeFlameState.currentStreak > 0,
+                        contentDescription = "Racha VIBE FLAME"
+                    )
+                    Text(
+                        text = "${vibeFlameState.currentStreak}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlassIconButton(
+                        icon = Icons.Rounded.Add,
+                        label = "Crear o importar playlist",
+                        onClick = { showPlusMenu = true },
+                        modifier = Modifier.testTag("library_plus_button")
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    GlassIconButton(icon = Icons.Rounded.History, label = "Historial", onClick = onOpenHistory)
+                    Spacer(modifier = Modifier.width(10.dp))
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -232,6 +301,7 @@ fun LibraryScreen(
                             contentDescription = "Perfil"
                         )
                     }
+                }
                 }
             }
             Row(
@@ -263,37 +333,87 @@ fun LibraryScreen(
             }
         }
 
-        // Interactive Gradient Tops Carousel (opens LibraryExperienceScreen — Replay only opens from Replay button!)
+        // Interactive Liquid Glass Artwork Carousel (independent & ALWAYS visible even after VibeMIT ends)
         item {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 items(statCards, key = { it.sectionId }) { card ->
-                    Column(
-                        verticalArrangement = Arrangement.SpaceBetween,
+                    Box(
                         modifier = Modifier
-                            .width(292.dp)
-                            .height(186.dp)
+                            .width(296.dp)
+                            .height(190.dp)
                             .clip(RoundedCornerShape(28.dp))
-                            .background(card.brush)
-                            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                            .background(Color(0xFF0B0B10))
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(Color.White.copy(alpha = 0.32f), Color.White.copy(alpha = 0.08f))
+                                ),
+                                shape = RoundedCornerShape(28.dp)
+                            )
                             .clickable { onOpenExperience(card.sectionId) }
-                            .padding(22.dp)
                             .testTag("library_card_${card.sectionId}")
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(card.eyebrow, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold), color = OnArt.dim)
-                            EssntLogo(size = 18.dp, color = OnArt.fg)
+                        if (!card.artUrl.isNullOrBlank() || !card.artTitle.isNullOrBlank()) {
+                            RemoteCoverImage(
+                                url = card.artUrl,
+                                size = null,
+                                radius = 28.dp,
+                                highResVideoId = card.artVideoId,
+                                trackTitle = card.artTitle,
+                                artistName = card.artArtist,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
-                        Text(card.value, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp, fontWeight = FontWeight.ExtraBold), color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Column {
-                            Text(displayName, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp), color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(card.foot, style = MaterialTheme.typography.bodySmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(card.brush)
+                        )
+                        Column(
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(22.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    card.eyebrow,
+                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold),
+                                    color = OnArt.dim
+                                )
+                                EssntLogo(size = 18.dp, color = OnArt.fg)
+                            }
+                            Text(
+                                card.value,
+                                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp, fontWeight = FontWeight.ExtraBold),
+                                color = OnArt.fg,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Column {
+                                Text(
+                                    displayName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp),
+                                    color = OnArt.fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    card.foot,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OnArt.dim,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

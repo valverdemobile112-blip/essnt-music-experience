@@ -118,20 +118,29 @@ fun LibraryExperienceScreen(
                 .filter { ReplayStats.entryYear(it) == year || state.replayPlays.size < 8 }
                 .forEach { play ->
                     val resolved = resolvedAlbumsMap[play.track.videoId]
-                    val albumTitle = play.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: return@forEach
+                    val cleanTitle = ReplayStats.cleanSongTitle(play.track.title, play.track.channelTitle)
+                    val albumTitle = play.albumName?.takeIf { ReplayStats.isValidOfficialAlbum(it, cleanTitle) }
+                        ?: resolved?.first?.takeIf { ReplayStats.isValidOfficialAlbum(it, cleanTitle) }
+                        ?: return@forEach
                     grouped.getOrPut(albumTitle.lowercase()) { mutableListOf() }.add(play to resolved?.second)
                 }
             val built = grouped.values.map { list ->
-                val lead = list.maxByOrNull { it.first.count }!!
+                val lead = list.maxByOrNull { it.first.totalListeningSec * 1000L + it.first.count }!!
                 val resolved = resolvedAlbumsMap[lead.first.track.videoId]
                 val name = lead.first.albumName?.takeIf { it.isNotBlank() } ?: resolved?.first ?: lead.first.track.title
+                val sumSec = list.sumOf { it.first.totalListeningSec }
                 ReplayRank(
                     name = name,
                     subtitle = ReplayStats.primaryArtistName(lead.first.track.title, lead.first.track.channelTitle),
                     count = list.sumOf { it.first.count },
-                    track = lead.first.track.copy(thumbnailUrl = lead.second ?: lead.first.track.thumbnailUrl)
+                    track = lead.first.track.copy(thumbnailUrl = lead.second ?: lead.first.track.thumbnailUrl),
+                    listeningSeconds = sumSec
                 )
-            }.sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name }).take(5)
+            }.sortedWith(
+                compareByDescending<ReplayRank> { it.listeningSeconds }
+                    .thenByDescending { it.count }
+                    .thenBy { it.name }
+            ).take(5)
             if (built.isNotEmpty()) built else summary.albums
         }
     }
@@ -226,9 +235,14 @@ fun LibraryExperienceScreen(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .height(42.dp)
+                                    .height(48.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.22f),
+                                        shape = CircleShape
+                                    )
                                     .clickable { activeFilter = id }
                                     .padding(horizontal = 16.dp)
                             ) {
@@ -243,43 +257,71 @@ fun LibraryExperienceScreen(
                 }
             }
 
-            // Hero Summary Card
+            // Hero Summary Card — Liquid Glass with real official artwork backdrop & EXACT minutes
             if (activeFilter == "todo") {
                 item {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    val heroTrack = summary.songs.firstOrNull()?.track ?: summary.artists.firstOrNull()?.track
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                             .clip(RoundedCornerShape(28.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF7B2FF7), Color(0xFFF107A3))
-                                )
+                            .background(Color(0xFF0B0B12))
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.08f))
+                                ),
+                                shape = RoundedCornerShape(28.dp)
                             )
-                            .padding(22.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = summary.personality.archetype.uppercase(),
-                                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold),
-                                color = Color.White.copy(alpha = 0.9f)
+                        if (heroTrack != null) {
+                            RemoteCoverImage(
+                                url = heroTrack.thumbnailUrl,
+                                size = null,
+                                radius = 28.dp,
+                                highResVideoId = heroTrack.videoId,
+                                trackTitle = summary.songs.firstOrNull()?.name ?: heroTrack.title,
+                                artistName = summary.songs.firstOrNull()?.subtitle ?: heroTrack.channelTitle,
+                                contentDescription = null,
+                                modifier = Modifier.matchParentSize()
                             )
                         }
-                        Text(
-                            text = "${Catalog.formatMiles(state.seconds / 60L + summary.estimatedMinutes.toLong())} minutos",
-                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = Color.White
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xC85B21B6), Color(0xCCF107A3), Color(0xE00A0A12))
+                                    )
+                                )
                         )
-                        Text(
-                            text = "${summary.total} reproducciones registradas · ${summary.unique} temas distintos",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(22.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = summary.personality.archetype.uppercase(),
+                                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White.copy(alpha = 0.92f)
+                                )
+                            }
+                            Text(
+                                text = "${Catalog.formatMiles(summary.trackedMinutes.toLong())} minutos",
+                                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "${summary.total} reproducciones reales · ${summary.unique} temas distintos",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                        }
                     }
                 }
             }
@@ -322,20 +364,27 @@ fun LibraryExperienceScreen(
             // Top 5 Artists
             if (activeFilter == "todo" || activeFilter == "artistas") {
                 item {
+                    val topArt = summary.artists.firstOrNull()
                     GradientSectionCard(
                         icon = Icons.Rounded.Person,
                         title = "Top 5 Artistas",
-                        gradient = Brush.linearGradient(listOf(Color(0x55C81D77), Color(0x224A1942)))
+                        gradient = Brush.linearGradient(listOf(Color(0xC0C81D77), Color(0xDD1A0B24))),
+                        bgUrl = topArt?.track?.thumbnailUrl,
+                        bgVideoId = topArt?.track?.videoId,
+                        bgTitle = topArt?.track?.title,
+                        bgArtist = topArt?.name
                     ) {
                         if (summary.artists.isEmpty()) {
-                            EmptyRankHint("Escucha canciones para desbloquear tu ranking de artistas.")
+                            EmptyRankHint("Escucha canciones para desbloquear tu ranking oficial de artistas.")
                         } else {
+                            val totalMetric = summary.artists.sumOf { it.listeningSeconds }.takeIf { it > 0L }
                             val sumCounts = summary.artists.sumOf { it.count }.coerceAtLeast(1)
                             summary.artists.forEachIndexed { idx, rank ->
+                                val pct = if (totalMetric != null) ((rank.listeningSeconds * 100f) / totalMetric).toInt() else ((rank.count * 100f) / sumCounts).toInt()
                                 RankRowItem(
                                     index = idx + 1,
                                     rank = rank,
-                                    percent = ((rank.count * 100f) / sumCounts).toInt(),
+                                    percent = pct,
                                     accent = Color(0xFFFF7EB6),
                                     onClick = { onOpenArtistProfile(rank.name) }
                                 )
@@ -348,21 +397,28 @@ fun LibraryExperienceScreen(
             // Top 5 Songs
             if (activeFilter == "todo" || activeFilter == "canciones") {
                 item {
+                    val topSong = summary.songs.firstOrNull()
                     GradientSectionCard(
                         icon = Icons.Rounded.MusicNote,
                         title = "Top 5 Canciones",
-                        gradient = Brush.linearGradient(listOf(Color(0x551565C0), Color(0x220F3460)))
+                        gradient = Brush.linearGradient(listOf(Color(0xC01565C0), Color(0xDD081628))),
+                        bgUrl = topSong?.track?.thumbnailUrl,
+                        bgVideoId = topSong?.track?.videoId,
+                        bgTitle = topSong?.name,
+                        bgArtist = topSong?.subtitle
                     ) {
                         if (summary.songs.isEmpty()) {
-                            EmptyRankHint("Todavía no hay suficientes reproducciones este año.")
+                            EmptyRankHint("Todavía no hay suficientes reproducciones reales este año.")
                         } else {
+                            val totalMetric = summary.songs.sumOf { it.listeningSeconds }.takeIf { it > 0L }
                             val sumCounts = summary.songs.sumOf { it.count }.coerceAtLeast(1)
                             val songTracks = summary.songs.map { it.track }
                             summary.songs.forEachIndexed { idx, rank ->
+                                val pct = if (totalMetric != null) ((rank.listeningSeconds * 100f) / totalMetric).toInt() else ((rank.count * 100f) / sumCounts).toInt()
                                 RankRowItem(
                                     index = idx + 1,
                                     rank = rank,
-                                    percent = ((rank.count * 100f) / sumCounts).toInt(),
+                                    percent = pct,
                                     accent = Color(0xFF4FC3F7),
                                     showPlayIcon = true,
                                     onClick = { onPlayYouTubeQueue(songTracks, idx, "Top 5 Canciones") }
@@ -376,20 +432,27 @@ fun LibraryExperienceScreen(
             // Top 5 Albums
             if (activeFilter == "todo" || activeFilter == "albumes") {
                 item {
+                    val topAlb = effectiveAlbums.firstOrNull()
                     GradientSectionCard(
                         icon = Icons.Rounded.Album,
                         title = "Top 5 Álbumes",
-                        gradient = Brush.linearGradient(listOf(Color(0x55D84315), Color(0x223E2723)))
+                        gradient = Brush.linearGradient(listOf(Color(0xC0D84315), Color(0xDD1A0F0C))),
+                        bgUrl = topAlb?.track?.thumbnailUrl,
+                        bgVideoId = topAlb?.track?.videoId,
+                        bgTitle = topAlb?.name,
+                        bgArtist = topAlb?.subtitle
                     ) {
                         if (effectiveAlbums.isEmpty()) {
-                            EmptyRankHint("Los álbumes reales se identifican automáticamente desde iTunes al reproducir música.")
+                            EmptyRankHint("Solo se muestran álbumes oficiales verificados (los sencillos no se listan como álbumes).")
                         } else {
+                            val totalMetric = effectiveAlbums.sumOf { it.listeningSeconds }.takeIf { it > 0L }
                             val sumCounts = effectiveAlbums.sumOf { it.count }.coerceAtLeast(1)
                             effectiveAlbums.forEachIndexed { idx, rank ->
+                                val pct = if (totalMetric != null) ((rank.listeningSeconds * 100f) / totalMetric).toInt() else ((rank.count * 100f) / sumCounts).toInt()
                                 RankRowItem(
                                     index = idx + 1,
                                     rank = rank,
-                                    percent = ((rank.count * 100f) / sumCounts).toInt(),
+                                    percent = pct,
                                     accent = Color(0xFFFFAB91),
                                     onClick = { onPlayYouTubeQueue(listOf(rank.track), 0, rank.name) }
                                 )
@@ -402,39 +465,51 @@ fun LibraryExperienceScreen(
             // Top 5 Genres
             if (activeFilter == "todo" || activeFilter == "generos") {
                 item {
+                    val topGen = summary.genres.firstOrNull()
                     GradientSectionCard(
                         icon = Icons.Rounded.GraphicEq,
                         title = "Top 5 Géneros",
-                        gradient = Brush.linearGradient(listOf(Color(0x556A1B9A), Color(0x22260E40)))
+                        gradient = Brush.linearGradient(listOf(Color(0xC06A1B9A), Color(0xDD130A22))),
+                        bgUrl = topGen?.track?.thumbnailUrl,
+                        bgVideoId = topGen?.track?.videoId,
+                        bgTitle = topGen?.track?.title,
+                        bgArtist = topGen?.track?.channelTitle
                     ) {
                         if (summary.genres.isEmpty()) {
-                            EmptyRankHint("Explora distintos géneros para ver tus porcentajes reales.")
+                            EmptyRankHint("Explora distintos géneros para ver tus porcentajes precisos.")
                         } else {
+                            val totalMetric = summary.genres.sumOf { it.listeningSeconds }.takeIf { it > 0L }
                             val sumCounts = summary.genres.sumOf { it.count }.coerceAtLeast(1)
                             summary.genres.forEachIndexed { idx, rank ->
-                                val pct = ((rank.count * 100f) / sumCounts).toInt()
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val pct = if (totalMetric != null) ((rank.listeningSeconds * 100f) / totalMetric).toInt() else ((rank.count * 100f) / sumCounts).toInt()
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text("${idx + 1}. ${rank.name}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = OnArt.fg)
-                                        Text("$pct% · ${rank.count} plays", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCE93D8))
+                                        Text(
+                                            "$pct% · ${ReplayStats.formatListeningDuration(rank.listeningSeconds)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFCE93D8)
+                                        )
                                     }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(6.dp)
+                                            .height(7.dp)
                                             .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.12f))
+                                            .background(Color.White.copy(alpha = 0.14f))
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth((pct / 100f).coerceIn(0.05f, 1f))
                                                 .fillMaxHeight()
                                                 .clip(CircleShape)
-                                                .background(Color(0xFFEA80FC))
+                                                .background(
+                                                    Brush.horizontalGradient(listOf(Color(0xFFBA68C8), Color(0xFFEA80FC)))
+                                                )
                                         )
                                     }
                                 }
@@ -492,23 +567,62 @@ private fun GradientSectionCard(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     gradient: Brush,
+    bgUrl: String? = null,
+    bgVideoId: String? = null,
+    bgTitle: String? = null,
+    bgArtist: String? = null,
     content: @Composable () -> Unit
 ) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(gradient)
-            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-            .padding(18.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Color(0xFF0C0C12))
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.08f))
+                ),
+                shape = RoundedCornerShape(26.dp)
+            )
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-            Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = OnArt.fg)
+        if (!bgUrl.isNullOrBlank() || !bgTitle.isNullOrBlank()) {
+            RemoteCoverImage(
+                url = bgUrl,
+                size = null,
+                radius = 26.dp,
+                highResVideoId = bgVideoId,
+                trackTitle = bgTitle,
+                artistName = bgArtist,
+                contentDescription = null,
+                modifier = Modifier.matchParentSize()
+            )
         }
-        content()
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(gradient)
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(18.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                ) {
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = OnArt.fg)
+            }
+            content()
+        }
     }
 }
 
@@ -521,38 +635,78 @@ private fun RankRowItem(
     showPlayIcon: Boolean = false,
     onClick: () -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.08f))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(10.dp)
     ) {
-        Text(
-            text = "$index",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-            color = accent,
-            modifier = Modifier.width(24.dp)
+        // Subtle official artwork background strip for each row
+        RemoteCoverImage(
+            url = rank.track.thumbnailUrl,
+            size = null,
+            radius = 18.dp,
+            highResVideoId = rank.track.videoId,
+            trackTitle = rank.name,
+            artistName = rank.subtitle,
+            contentDescription = null,
+            modifier = Modifier.matchParentSize()
         )
-        RemoteCoverImage(url = rank.track.thumbnailUrl, size = 44.dp, radius = 10.dp, contentDescription = rank.name)
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(rank.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color(0xD80A0A10), Color(0xC2101018), Color(0xB208080E))
+                    )
+                )
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
             Text(
-                text = buildString {
-                    if (rank.subtitle.isNotBlank()) append("${rank.subtitle} · ")
-                    append("${rank.count} plays · $percent%")
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = OnArt.dim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = "$index",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = accent,
+                modifier = Modifier.width(24.dp)
             )
-        }
-        if (showPlayIcon) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir", tint = OnArt.fg, modifier = Modifier.size(22.dp))
+            RemoteCoverImage(
+                url = rank.track.thumbnailUrl,
+                size = 46.dp,
+                radius = 12.dp,
+                highResVideoId = rank.track.videoId,
+                trackTitle = rank.name,
+                artistName = rank.subtitle,
+                contentDescription = rank.name
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    rank.name,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = OnArt.fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = buildString {
+                        if (rank.subtitle.isNotBlank()) append("${rank.subtitle} · ")
+                        append("${ReplayStats.formatListeningDuration(rank.listeningSeconds)} · $percent%")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnArt.dim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (showPlayIcon) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Reproducir", tint = OnArt.fg, modifier = Modifier.size(22.dp))
+            }
         }
     }
 }

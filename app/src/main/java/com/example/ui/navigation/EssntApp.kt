@@ -163,6 +163,8 @@ import com.example.vibemint.VibeMintClosingScreen
 import com.example.vibemint.VibeMintStageScreen
 import com.example.vibemint.VibeMintWebViewScreen
 import com.example.vibemint.VibeSingScreen
+import com.example.vibeflame.VibeFlameScreen
+import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -221,6 +223,7 @@ sealed class Route {
     data object VibeMint3 : Route()
     data object VibeSing : Route()
     data object VibeMintClosing : Route()
+    data object VibeFlame : Route()
 }
 
 @Composable
@@ -236,6 +239,7 @@ fun EssntApp(
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     val backStack = remember { mutableStateListOf<Route>(Route.Tabs) }
+    val vibeFlameState by store.vibeFlame.collectAsState()
     val context = LocalContext.current
     val density = LocalDensity.current
     val currentRoute = backStack.lastOrNull() ?: Route.Tabs
@@ -377,6 +381,7 @@ fun EssntApp(
     val canShowMiniPlayer = (state.currentTrack != null || state.activeYouTubeTrack != null) &&
         currentRoute !is Route.Replay &&
         currentRoute !is Route.VibeMint3 &&
+        currentRoute !is Route.VibeFlame &&
         currentRoute !is Route.Login &&
         currentRoute !is Route.PlaylistEdit &&
         !isSettingsOrAdminRoute
@@ -699,7 +704,12 @@ fun EssntApp(
                                 onOpenDashboard = { push(Route.MyDashboard) },
                                 onOpenExperience = { push(Route.LibraryExperience(it)) },
                                 onImportPlaylistUrl = { store.importPlaylistFromUrl(it) },
-                                onCreateColabPlaylist = { store.createColabPlaylist(it) }
+                                onCreateColabPlaylist = { store.createColabPlaylist(it) },
+                                vibeFlameState = vibeFlameState,
+                                onOpenVibeFlame = {
+                                    store.vibeFlameManager.refreshToday()
+                                    push(Route.VibeFlame)
+                                }
                             )
                             MainTab.SEARCH -> SearchScreen(
                                 state = state,
@@ -915,6 +925,16 @@ fun EssntApp(
                     push(Route.ArtistProfile(name))
                 },
                 onOpenPlaylist = { push(Route.Playlist(it)) }
+            )
+            is Route.VibeFlame -> VibeFlameScreen(
+                flameState = vibeFlameState,
+                bottomPadding = effectiveBottomPadding,
+                onBack = { pop() },
+                onRecoverStreak = {
+                    val ok = store.vibeFlameManager.recoverStreak()
+                    store.showToast(if (ok) "¡Racha recuperada!" else "No hay recuperaciones disponibles")
+                },
+                onAcknowledgeEvolution = { store.vibeFlameManager.acknowledgeEvolution() }
             )
             is Route.PlaylistEdit -> PlaylistEditScreen(
                 playlistId = r.id,

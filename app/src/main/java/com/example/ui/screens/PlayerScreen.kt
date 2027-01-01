@@ -3376,62 +3376,17 @@ private fun LyricsView(
                         label = "lyricIndent"
                     )
 
-                    val words = remember(line.text) { line.text.split(Regex("\\s+")).filter { it.isNotEmpty() } }
-                    val nextLineAt = synced.getOrNull(i + 1)?.at ?: (line.at + 4.2f)
-                    val lineDuration = (nextLineAt - line.at).coerceAtLeast(0.75f)
-                    val vocalDuration = (lineDuration * 0.88f).coerceAtLeast(0.55f)
-                    val elapsedInLine = (calibratedPos - line.at).coerceAtLeast(0f)
-                    val lineProgress = (elapsedInLine / vocalDuration).coerceIn(0f, 1f)
-
-                    // Direct word-by-word progressive illumination — NO underlines, NO boxes, NO rectangles,
-                    // constant FontWeight per line so glyphs never jitter or reflow horizontally.
-                    val annotatedText = remember(line.text, isActive, isPast, lineProgress, words.size) {
-                        buildAnnotatedString {
-                            if (!isActive) {
-                                val c = OnArt.fg.copy(alpha = if (isPast) 0.34f else 0.42f)
-                                withStyle(
-                                    SpanStyle(
-                                        color = c,
-                                        textDecoration = TextDecoration.None
-                                    )
-                                ) {
-                                    append(line.text)
-                                }
-                            } else {
-                                val count = words.size.coerceAtLeast(1)
-                                words.forEachIndexed { wIdx, word ->
-                                    val wordStart = wIdx.toFloat() / count
-                                    val wordEnd = (wIdx + 1).toFloat() / count
-                                    val wordFrac = ((lineProgress - wordStart) / (wordEnd - wordStart)).coerceIn(0f, 1f)
-                                    val smoothFrac = wordFrac * wordFrac * (3f - 2f * wordFrac)
-                                    val pendingColor = OnArt.fg.copy(alpha = 0.36f)
-                                    val activeColor = Color.White
-                                    val litColor = androidx.compose.ui.graphics.lerp(pendingColor, activeColor, smoothFrac)
-                                    val glyphGlow = if (smoothFrac > 0.1f) {
-                                        Shadow(
-                                            color = Color.White.copy(alpha = 0.32f * smoothFrac),
-                                            offset = Offset(0f, 0f),
-                                            blurRadius = 14f * smoothFrac
-                                        )
-                                    } else {
-                                        null
-                                    }
-                                    withStyle(
-                                        SpanStyle(
-                                            color = litColor,
-                                            textDecoration = TextDecoration.None,
-                                            shadow = glyphGlow
-                                        )
-                                    ) {
-                                        append(word)
-                                    }
-                                    if (wIdx < words.lastIndex) {
-                                        append(" ")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // Whole-line uniform illumination (NO word-by-word, NO letter-by-letter, NO underlines, NO boxes).
+                    // The entire verse activates together with smooth color, alpha, soft glow, and elevation lift.
+                    val lineColor by animateColorAsState(
+                        targetValue = when {
+                            isActive -> Color.White
+                            isPast -> OnArt.fg.copy(alpha = 0.34f)
+                            else -> OnArt.fg.copy(alpha = 0.42f)
+                        },
+                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                        label = "lyricLineColor"
+                    )
 
                     Column(
                         modifier = Modifier
@@ -3447,17 +3402,18 @@ private fun LyricsView(
                             .padding(start = startPad, top = 6.dp, bottom = 6.dp, end = 6.dp)
                     ) {
                         Text(
-                            text = annotatedText,
+                            text = line.text,
+                            color = lineColor,
                             style = TextStyle(
                                 fontSize = if (isActive) fontSize * 1.04f else fontSize,
                                 lineHeight = (if (isActive) fontSize * 1.04f else fontSize) * 1.24f,
                                 fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                                 textDecoration = TextDecoration.None,
-                                shadow = if (isActive && liftAnim.value > 0.2f) {
+                                shadow = if (isActive && liftAnim.value > 0.15f) {
                                     Shadow(
-                                        color = Color.Black.copy(alpha = 0.30f * liftAnim.value),
-                                        offset = Offset(0f, 6f * liftAnim.value),
-                                        blurRadius = 16f
+                                        color = Color.White.copy(alpha = 0.24f * liftAnim.value.coerceIn(0f, 1f)),
+                                        offset = Offset(0f, 0f),
+                                        blurRadius = 14f * liftAnim.value.coerceIn(0f, 1f)
                                     )
                                 } else null
                             )

@@ -100,10 +100,21 @@ object ReplayStats {
 
     private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
     private val VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
-    private val CHANNEL_NOISE_REGEX = Regex("""\s*(Official|Oficial|Music|Canal Oficial)$""", RegexOption.IGNORE_CASE)
+    private val CHANNEL_NOISE_REGEX = Regex("""\s*(Official|Oficial|Music|Canal Oficial|Records|Entertainment|TV)$""", RegexOption.IGNORE_CASE)
+    private val GENERIC_UPLOADER_WORDS = setOf(
+        "lyrics", "letras", "letra", "lyric", "subtitulada", "subtitulado", "audio", "hits",
+        "music", "musica", "música", "oficial", "official", "video", "videos", "clips",
+        "hd", "4k", "karaoke", "remix", "nightcore", "slowed", "trending", "top", "radio",
+        "playlist", "mix", "canal", "channel", "records", "entertainment", "tv", "vevo",
+        "topic", "various artists", "varios artistas", "unknown", "desconocido", "youtube"
+    )
+    private val INVALID_ALBUM_NAMES = setOf(
+        "single", "sencillo", "ep", "album", "álbum", "unknown", "desconocido",
+        "greatest hits", "varios", "various", "audio", "video", "official audio"
+    )
     private val ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|&|\+|/|\by\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b|\bvs\.?\b)\s*""", RegexOption.IGNORE_CASE)
     private val SONG_NOISE_REGEX = Regex(
-        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|remastered|versión|version)[^)\]]*[\)\]]""",
+        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|remastered|versión|version|sub\.?\s*español|subtitulad[ao])[^)\]]*[\)\]]""",
         RegexOption.IGNORE_CASE
     )
     private val SONG_DOUBLE_PIPE_REGEX = Regex("""\s*\|\|.*$""")
@@ -119,7 +130,29 @@ object ReplayStats {
         return cal.get(Calendar.YEAR)
     }
 
-    /** Extracts strictly ONE clean primary artist name (never multi-artist strings). */
+    /** Formats exact real listening time without simulated inflation. */
+    fun formatListeningDuration(seconds: Long): String {
+        val safe = seconds.coerceAtLeast(0L)
+        if (safe < 60L) return "${safe} s"
+        val totalMin = safe / 60L
+        val remSec = safe % 60L
+        if (totalMin < 60L) {
+            return if (remSec == 0L) "$totalMin min" else "$totalMin min ${remSec} s"
+        }
+        val hours = totalMin / 60L
+        val remMin = totalMin % 60L
+        return if (remMin == 0L) "$hours h" else "$hours h $remMin min"
+    }
+
+    private fun isGenericUploader(name: String): Boolean {
+        val clean = name.trim().lowercase(Locale.ROOT)
+        if (clean.length < 2) return true
+        if (clean in GENERIC_UPLOADER_WORDS) return true
+        val tokens = clean.split(Regex("""\s+""")).filter { it.isNotBlank() }
+        return tokens.isNotEmpty() && tokens.all { it in GENERIC_UPLOADER_WORDS }
+    }
+
+    /** Extracts strictly ONE clean official primary artist name (skips generic uploaders like Lyrics/VEVO/Topic). */
     fun primaryArtistName(rawTitle: String, rawChannel: String): String {
         val (extractedArtist, _) = YouTubeApi.extractArtistAndTitle(rawTitle, rawChannel)
         val cleaned = extractedArtist
@@ -129,18 +162,24 @@ object ReplayStats {
             .trim()
         val firstOnly = cleaned
             .split(ARTIST_SPLIT_REGEX)
-            .firstOrNull { it.isNotBlank() }
+            .firstOrNull { it.isNotBlank() && !isGenericUploader(it) }
             ?.trim()
             .orEmpty()
-        return firstOnly.ifBlank {
-            rawChannel
-                .replace(TOPIC_SUFFIX_REGEX, "")
-                .replace(VEVO_SUFFIX_REGEX, "")
-                .trim()
+        if (firstOnly.isNotBlank() && !isGenericUploader(firstOnly)) return firstOnly
+
+        val channelFallback = rawChannel
+            .replace(TOPIC_SUFFIX_REGEX, "")
+            .replace(VEVO_SUFFIX_REGEX, "")
+            .replace(CHANNEL_NOISE_REGEX, "")
+            .trim()
+        return if (channelFallback.isNotBlank() && !isGenericUploader(channelFallback)) {
+            channelFallback
+        } else {
+            cleaned.ifBlank { channelFallback }
         }
     }
 
-    /** Extracts strictly ONE clean song title without noisy video tags or multiple variants. */
+    /** Extracts strictly ONE clean official song title without noisy video tags or multiple variants. */
     fun cleanSongTitle(rawTitle: String, rawChannel: String): String {
         val (_, extractedTitle) = YouTubeApi.extractArtistAndTitle(rawTitle, rawChannel)
         val base = extractedTitle.ifBlank { rawTitle }
@@ -153,10 +192,155 @@ object ReplayStats {
             .ifBlank { rawTitle.trim() }
     }
 
+    /** True only when albumName looks like a real album rather than a single/placeholder duplicating the song title. */
+    fun isValidOfficialAlbum(albumName: String?, cleanSongTitle: String): Boolean {
+        val cleanAlbum = albumName?.trim()?.takeIf { it.length >= 2 } ?: return false
+        val low = cleanAlbum.lowercase(Locale.ROOT)
+        if (low in INVALID_ALBUM_NAMES) return false
+        if (low.endsWith("- single") || low.endsWith("(single)") || low.endsWith("[single]")) return false
+        val normalizedAlbum = low.replace(Regex("""[^\p{L}\p{N}]"""), "")
+        val normalizedSong = cleanSongTitle.trim().lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]"""), "")
+        if (normalizedAlbum.isEmpty()) return false
+        if (normalizedSong.isNotEmpty() && normalizedAlbum == normalizedSong) return false
+        return true
+    }
+
     /** Ensures strictly ONE clean single genre name. */
     fun singleGenreName(genreId: String?): String? {
         val raw = Catalog.getGenre(genreId)?.name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return raw.split(",", "/", "&", "|").firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Smart genre classifier that accurately separates Reggaetón vs Pop and Trap vs Hip-Hop. */
+    fun classifyGenre(artist: String, title: String, fallbackGenreId: String? = null): String? {
+        val a = artist.lowercase(Locale.ROOT)
+        val t = title.lowercase(Locale.ROOT)
+        val combined = "$a $t"
+
+        // 1. Explicit strong style keywords in title/channel
+        when {
+            Regex("""\b(reggaet[oó]n|perreo|dembow|neoperreo)\b""").containsMatchIn(combined) -> return "Reggaetón"
+            Regex("""\b(trap|drill|plug|rage)\b""").containsMatchIn(combined) -> return "Trap"
+            Regex("""\b(hip[\s-]?hop|boom[\s-]?bap|rap\b|freestyle|cypher)\b""").containsMatchIn(combined) -> return "Hip-Hop"
+            Regex("""\b(cumbia|cuarteto|ranchera|chicha)\b""").containsMatchIn(combined) -> return "Cumbia"
+            Regex("""\b(salsa|bachata|merengue|bolero|corrido|tumbado|banda|norte[nñ]o)\b""").containsMatchIn(combined) -> return "Música latina"
+            Regex("""\b(techno|house|edm|trance|dubstep|electro|phonk|synthwave|dnb|drum\s*&\s*bass)\b""").containsMatchIn(combined) -> return "Electrónica"
+            Regex("""\b(metal|punk|grunge|hardcore|rock)\b""").containsMatchIn(combined) -> return "Rock"
+            Regex("""\b(r&b|rnb|neo[\s-]?soul|soul)\b""").containsMatchIn(combined) -> return "R&B"
+            Regex("""\b(lo[\s-]?fi|instrumental|soundtrack|ost|piano\s*solo|ambient|cl[aá]sica)\b""").containsMatchIn(combined) -> return "Instrumental"
+            Regex("""\b(indie|shoegaze|dream\s*pop)\b""").containsMatchIn(combined) -> return "Indie"
+            Regex("""\b(folk|ac[uú]stic[ao]|trova|chacarera|zamba)\b""").containsMatchIn(combined) -> return "Folk"
+        }
+
+        // 2. High-precision artist dictionaries (prevents confusing Reggaetón↔Pop and Trap↔Hip-Hop)
+        val reggaetonArtists = setOf(
+            "bad bunny", "daddy yankee", "don omar", "j balvin", "karol g", "feid", "ferxxo",
+            "rauw alejandro", "ozuna", "maluma", "nicky jam", "wisin", "yandel", "wisin & yandel",
+            "plan b", "tego calderón", "tego calderon", "chencho corleone", "sech", "myke towers",
+            "mora", "ryan castro", "blessd", "jhayco", "jhay cortez", "arcángel", "arcangel",
+            "zion", "lennox", "farruko", "ivy queen", "el alfa", "manuel turizo", "young miko",
+            "tokischa", "yailin", "ñengo flow", "nengo flow", "de la ghetto", "jowell", "randy",
+            "tito el bambino", "alexis", "fido", "hector el father", "baby rasta", "dalex",
+            "justin quiles", "lenny tavárez", "lenny tavarez", "alvaro diaz", "álvaro díaz",
+            "floyymenor", "cris mj", "pablo chill-e", "standly", "beele", "beéle", "maria becerra",
+            "maría becerra", "becky g", "natti natasha", "anitta", "kapo", "saiko", "quevedo"
+        )
+        val trapArtists = setOf(
+            "duki", "khea", "cazzu", "neo pistea", "ysy a", "lit killah", "tiago pzk",
+            "eladio carrión", "eladio carrion", "bryant myers", "luar la l", "hades66",
+            "anuel aa", "anuel", "travis scott", "playboi carti", "lil uzi vert", "future",
+            "21 savage", "metro boomin", "yeat", "gunna", "lil baby", "migos", "young thug",
+            "kodak black", "juice wrld", "xxxtentacion", "polo g", "lil durk", "pop smoke",
+            "don toliver", "ken carson", "destroy lonely", "chief keef", "gucci mane",
+            "nle choppa", "central cee", "milo j", "bhavi", "seven kayne", "cro", "c.r.o",
+            "nicki nicole", "dei v", "omar courtz", "rojuu", "kidd keo", "yung beef",
+            "bad gyal", "morad", "beny jr", "eladio", "darelli", "noriel", "almighty"
+        )
+        val hipHopArtists = setOf(
+            "kendrick lamar", "j. cole", "j cole", "drake", "eminem", "kanye west", "ye",
+            "jay-z", "jay z", "nas", "2pac", "tupac", "notorious b.i.g.", "biggie", "snoop dogg",
+            "dr. dre", "50 cent", "tyler, the creator", "tyler the creator", "a\$ap rocky",
+            "asap rocky", "kid cudi", "mac miller", "outkast", "lil wayne", "nicki minaj",
+            "residente", "calle 13", "canserbero", "trueno", "wos", "acru", "kase.o", "kase o",
+            "nach", "sfdk", "toteking", "santa fe klan", "aleman", "alemán", "gera mx",
+            "busta rhymes", "wu-tang clan", "mf doom", "joey badass", "denzel curry",
+            "baby keem", "vince staples", "freddie gibbs", "schoolboy q", "logic", "nf"
+        )
+        val popArtists = setOf(
+            "taylor swift", "dua lipa", "ariana grande", "billie eilish", "olivia rodrigo",
+            "harry styles", "justin bieber", "bruno mars", "ed sheeran", "katy perry",
+            "lady gaga", "miley cyrus", "sabrina carpenter", "chappell roan", "shawn mendes",
+            "camila cabello", "tini", "emilia", "lali", "aitana", "sebastián yatra",
+            "sebastian yatra", "camilo", "morat", "shakira", "michael jackson", "madonna",
+            "britney spears", "rihanna", "beyoncé", "beyonce", "adele", "sia", "charli xcx",
+            "gracie abrams", "tate mcrae", "benson boone", "doja cat", "selena gomez",
+            "demi lovato", "sam smith", "halsey", "lorde", "troye sivan", "carly rae jepsen"
+        )
+        val rnbArtists = setOf(
+            "the weeknd", "sza", "frank ocean", "daniel caesar", "brent faiyaz", "summer walker",
+            "h.e.r.", "bryson tiller", "usher", "alicia keys", "chris brown", "khalid",
+            "giveon", "kehlani", "steve lacy", "joji", "anderson .paak", "kali uchis",
+            "partynextdoor", "tory lanez", "miguel", "erykah badu", "d'angelo", "solange"
+        )
+        val electronicArtists = setOf(
+            "daft punk", "calvin harris", "david guetta", "avicii", "skrillex", "marshmello",
+            "tiësto", "tiesto", "martin garrix", "kygo", "fisher", "fred again..", "fred again",
+            "zedd", "alan walker", "diplo", "peggy gou", "disclosure", "deadmau5",
+            "armin van buuren", "swedish house mafia", "alesso", "illenium", "flume", "rufus du sol",
+            "rüfüs du sol", "kaytranada", "boris brejcha", "charlotte de witte", "anyma"
+        )
+        val rockArtists = setOf(
+            "queen", "nirvana", "metallica", "pink floyd", "led zeppelin", "ac/dc", "guns n' roses",
+            "foo fighters", "red hot chili peppers", "linkin park", "green day", "coldplay",
+            "soda stereo", "gustavo cerati", "patricio rey", "los redondos", "andrés calamaro",
+            "andres calamaro", "charly garcía", "charly garcia", "fito páez", "fito paez",
+            "spinetta", "babasónicos", "babasonicos", "enjambre", "zoé", "zoe", "maná", "mana",
+            "héroes del silencio", "extremoduro", "arctic monkeys", "the strokes", "radiohead",
+            "muse", "paramore", "my chemical romance", "blink-182", "the beatles", "rolling stones",
+            "system of a down", "slipknot", "korn", "deftones", "oasis", "blur", "u2",
+            "la renga", "divididos", "los piojos", "intoxicados", "viejas locas", "callejeros"
+        )
+        val cumbiaArtists = setOf(
+            "los ángeles azules", "los angeles azules", "ráfaga", "rafaga", "damas gratis",
+            "grupo frontera", "ke personajes", "la delio valdez", "los palmeras", "gilda",
+            "luck ra", "la k'onga", "la konga", "ulises bueno", "euge quevedo", "q' lokura",
+            "valentino merlo", "marama", "rombai", "cumbia ninja", "mala fama", "la joaqui",
+            "l-gante", "amar azul", "karina", "yerba brava", "pibes chorros"
+        )
+        val latinArtists = setOf(
+            "romeo santos", "aventura", "prince royce", "marc anthony", "héctor lavoe",
+            "hector lavoe", "rubén blades", "frankie ruiz", "juan luis guerra", "carlos vives",
+            "luis miguel", "josé josé", "jose jose", "juan gabriel", "christian nodal",
+            "peso pluma", "junior h", "natanael cano", "fuerza regida", "eslabon armado",
+            "carin león", "carin leon", "luis r conriquez", "banda ms", "grupo firme",
+            "xavi", "gabito ballesteros", "oscar maydon", "tito double p", "neton vega"
+        )
+        val indieArtists = setOf(
+            "tame impala", "lana del rey", "cigarettes after sex", "mac demarco", "clairo",
+            "mitski", "rex orange county", "gorillaz", "twenty one pilots", "imagine dragons",
+            "kevin kaarl", "ed maverick", "natalia lafourcade", "mon laferte", "conociendo rusia",
+            "el mató a un policía motorizado", "cuarteto de nos", "phoebe bridgers", "the 1975",
+            "vampire weekend", "wallows", "cuco", "the neighbourhood", "boy pablo", "humbe"
+        )
+
+        fun matchesAny(set: Set<String>): Boolean = set.any { key ->
+            a == key || a.contains(key) || (key.length >= 5 && t.contains(key))
+        }
+
+        return when {
+            matchesAny(trapArtists) -> "Trap"
+            matchesAny(reggaetonArtists) -> "Reggaetón"
+            matchesAny(hipHopArtists) -> "Hip-Hop"
+            matchesAny(rnbArtists) -> "R&B"
+            matchesAny(cumbiaArtists) -> "Cumbia"
+            matchesAny(latinArtists) -> "Música latina"
+            matchesAny(electronicArtists) -> "Electrónica"
+            matchesAny(rockArtists) -> "Rock"
+            matchesAny(indieArtists) -> "Indie"
+            matchesAny(popArtists) -> "Pop"
+            "bizarrap" in combined || "bzrp" in combined -> "Trap"
+            else -> singleGenreName(fallbackGenreId)
+        }
     }
 
     fun record(
@@ -336,7 +520,7 @@ object ReplayStats {
             val cleanTitle = cleanSongTitle(p.track.title, p.track.channelTitle)
             val artist = primaryArtistName(p.track.title, p.track.channelTitle)
             val artistKey = artist.lowercase(Locale.ROOT)
-            val genre = singleGenreName(p.genreId)
+            val genre = classifyGenre(artist, cleanTitle, p.genreId)
             ParsedPlay(p, cleanTitle, artist, artistKey, genre)
         }
 
@@ -345,18 +529,22 @@ object ReplayStats {
         val completedPlays = yearPlays.sumOf { it.completedCount }
         val totalTrackedSec = yearPlays.sumOf { it.totalListeningSec }
         val trackedMinutes = (totalTrackedSec / 60L).toInt()
-        val estimatedMinutes = if (trackedMinutes > 0) trackedMinutes else (total * 3.3f).toInt()
-        val usesTrackedDuration = trackedMinutes > 0
+        val estimatedMinutes = trackedMinutes
+        val usesTrackedDuration = true
 
-        // Top 10 & Top 5 Songs: strictly 1 distinct clean song per slot
+        // Top 10 & Top 5 Songs: ranked strictly by real listeningSeconds (count as tie-breaker)
         val allSongs = parsed
             .groupBy { "${it.cleanTitle.lowercase(Locale.ROOT)}::${it.artistKey}" }
             .values
             .map { group ->
-                val representative = group.maxBy { it.play.count }
+                val representative = group.maxBy { it.play.totalListeningSec * 1000L + it.play.count }
                 val sumCount = group.sumOf { it.play.count }
                 val sumSec = group.sumOf { it.play.totalListeningSec }
-                val share = ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+                val share = if (totalTrackedSec > 0L) {
+                    ((sumSec.toFloat() / totalTrackedSec.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                } else {
+                    ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+                }
                 ReplayRank(
                     name = representative.cleanTitle,
                     subtitle = representative.artist,
@@ -366,47 +554,64 @@ object ReplayStats {
                     sharePercent = share
                 )
             }
-            .sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name })
+            .sortedWith(
+                compareByDescending<ReplayRank> { it.listeningSeconds }
+                    .thenByDescending { it.count }
+                    .thenBy { it.name }
+            )
 
         val songsTop10 = allSongs.take(10)
         val songsTop5 = allSongs.take(5)
 
-        // Top 10 & Top 5 Artists: strictly 1 primary artist per slot
+        // Top 10 & Top 5 Artists: official primary artist ranked by real listeningSeconds
         val allArtists = parsed
             .filter { it.artistKey.isNotEmpty() }
             .groupBy { it.artistKey }
             .values
             .map { group ->
-                val representative = group.maxBy { it.play.count }
+                val representative = group.maxBy { it.play.totalListeningSec * 1000L + it.play.count }
                 val sumCount = group.sumOf { it.play.count }
                 val sumSec = group.sumOf { it.play.totalListeningSec }
-                val share = ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+                val share = if (totalTrackedSec > 0L) {
+                    ((sumSec.toFloat() / totalTrackedSec.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                } else {
+                    ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+                }
                 ReplayRank(
                     name = representative.artist,
-                    subtitle = "Artista destacado",
+                    subtitle = "Artista oficial",
                     count = sumCount,
                     track = representative.play.track,
                     listeningSeconds = sumSec,
                     sharePercent = share
                 )
             }
-            .sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name })
+            .sortedWith(
+                compareByDescending<ReplayRank> { it.listeningSeconds }
+                    .thenByDescending { it.count }
+                    .thenBy { it.name }
+            )
 
         val artistsTop10 = allArtists.take(10)
         val artistsTop5 = allArtists.take(5)
 
-        // Top 10 & Top 5 Real Albums (strictly verified albumName only — never fabricated)
+        // Top 10 & Top 5 Official Albums ONLY (never singles or song-name duplicates)
         val allAlbums = parsed
             .mapNotNull { pp ->
-                pp.play.albumName?.trim()?.takeIf { it.isNotEmpty() }?.let { album -> album to pp }
+                val album = pp.play.albumName?.trim()
+                if (isValidOfficialAlbum(album, pp.cleanTitle)) album!! to pp else null
             }
             .groupBy { it.first.lowercase(Locale.ROOT) }
             .values
             .map { group ->
-                val representative = group.maxBy { it.second.play.count }
+                val representative = group.maxBy { it.second.play.totalListeningSec * 1000L + it.second.play.count }
                 val sumCount = group.sumOf { it.second.play.count }
                 val sumSec = group.sumOf { it.second.play.totalListeningSec }
-                val share = ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+                val share = if (totalTrackedSec > 0L) {
+                    ((sumSec.toFloat() / totalTrackedSec.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                } else {
+                    ((sumCount.toFloat() / total.coerceAtLeast(1)) * 100f).toInt().coerceIn(0, 100)
+                }
                 ReplayRank(
                     name = representative.first,
                     subtitle = representative.second.artist,
@@ -416,22 +621,31 @@ object ReplayStats {
                     sharePercent = share
                 )
             }
-            .sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name })
+            .sortedWith(
+                compareByDescending<ReplayRank> { it.listeningSeconds }
+                    .thenByDescending { it.count }
+                    .thenBy { it.name }
+            )
 
         val albumsTop10 = allAlbums.take(10)
         val albumsTop5 = allAlbums.take(5)
 
-        // Top 5 Genres: strictly 1 single genre per slot
-        val genresTotal = parsed.filter { it.genre != null }.sumOf { it.play.count }.coerceAtLeast(1)
+        // Top 5 Genres: smart classified single genre ranked by real listeningSeconds
+        val genresSecTotal = parsed.filter { it.genre != null }.sumOf { it.play.totalListeningSec }
+        val genresCountTotal = parsed.filter { it.genre != null }.sumOf { it.play.count }.coerceAtLeast(1)
         val genres = parsed
             .mapNotNull { pp -> pp.genre?.let { it to pp.play } }
             .groupBy { it.first.lowercase(Locale.ROOT) }
             .values
             .map { group ->
-                val representative = group.maxBy { it.second.count }
+                val representative = group.maxBy { it.second.totalListeningSec * 1000L + it.second.count }
                 val sumCount = group.sumOf { it.second.count }
                 val sumSec = group.sumOf { it.second.totalListeningSec }
-                val share = ((sumCount.toFloat() / genresTotal) * 100f).toInt().coerceIn(0, 100)
+                val share = if (genresSecTotal > 0L) {
+                    ((sumSec.toFloat() / genresSecTotal.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                } else {
+                    ((sumCount.toFloat() / genresCountTotal.toFloat()) * 100f).toInt().coerceIn(0, 100)
+                }
                 ReplayRank(
                     name = representative.first,
                     subtitle = "Género principal",
@@ -441,7 +655,11 @@ object ReplayStats {
                     sharePercent = share
                 )
             }
-            .sortedWith(compareByDescending<ReplayRank> { it.count }.thenBy { it.name })
+            .sortedWith(
+                compareByDescending<ReplayRank> { it.listeningSeconds }
+                    .thenByDescending { it.count }
+                    .thenBy { it.name }
+            )
             .take(5)
 
         // Real timestamp events using reused Calendar instance and single-pass maps
@@ -455,6 +673,7 @@ object ReplayStats {
         val dayCounts = mutableMapOf<Int, Pair<Int, Long>>() // doy -> (count, sampleTs)
         val dayOfYears = mutableListOf<Int>()
         val monthPlays = IntArray(12)
+        val monthSeconds = LongArray(12)
         val monthArtists = Array(12) { mutableMapOf<String, Int>() }
         val monthGenres = Array(12) { mutableMapOf<String, Int>() }
         val monthSongs = Array(12) { mutableMapOf<String, Int>() }
@@ -482,10 +701,15 @@ object ReplayStats {
 
             if (entry.playTimestamps.isNotEmpty()) {
                 hasDetailedTimestamps = true
-                for (ts in entry.playTimestamps) {
-                    if (ts <= 0L) continue
+                val validTs = entry.playTimestamps.filter { ts ->
+                    if (ts <= 0L) false else {
+                        cal.timeInMillis = ts
+                        cal.get(Calendar.YEAR) == year
+                    }
+                }
+                val perTsSec = if (validTs.isNotEmpty()) entry.totalListeningSec / validTs.size else 0L
+                for (ts in validTs) {
                     cal.timeInMillis = ts
-                    if (cal.get(Calendar.YEAR) != year) continue
                     val hour = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
                     val month = cal.get(Calendar.MONTH).coerceIn(0, 11)
                     val doy = cal.get(Calendar.DAY_OF_YEAR)
@@ -496,6 +720,7 @@ object ReplayStats {
                     dayCounts[doy] = (prevDay?.first ?: 0) + 1 to (prevDay?.second ?: ts)
                     dayOfYears.add(doy)
                     monthPlays[month]++
+                    monthSeconds[month] += perTsSec
                     monthArtists[month][pp.artist] = (monthArtists[month][pp.artist] ?: 0) + 1
                     pp.genre?.let { g -> monthGenres[month][g] = (monthGenres[month][g] ?: 0) + 1 }
                     monthSongs[month][pp.cleanTitle] = (monthSongs[month][pp.cleanTitle] ?: 0) + 1
@@ -519,6 +744,7 @@ object ReplayStats {
                     dayCounts[doy] = (prevDay?.first ?: 0) + 1 to (prevDay?.second ?: ts)
                     dayOfYears.add(doy)
                     monthPlays[month]++
+                    monthSeconds[month] += entry.totalListeningSec
                     monthArtists[month][pp.artist] = (monthArtists[month][pp.artist] ?: 0) + 1
                     pp.genre?.let { g -> monthGenres[month][g] = (monthGenres[month][g] ?: 0) + 1 }
                     monthSongs[month][pp.cleanTitle] = (monthSongs[month][pp.cleanTitle] ?: 0) + 1
@@ -535,7 +761,7 @@ object ReplayStats {
             val topA = monthArtists[m].maxByOrNull { it.value }?.key
             val topG = monthGenres[m].maxByOrNull { it.value }?.key
             val topS = monthSongs[m].maxByOrNull { it.value }?.key
-            val mins = if (pCount == 0) 0 else (pCount * 3.3f).toInt()
+            val mins = (monthSeconds[m] / 60L).toInt()
             MonthlyReplayStat(
                 monthIndex = m,
                 label = MonthShortLabels[m],

@@ -206,23 +206,28 @@ object MusicMetadataApi {
                         val trackName = obj["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
                         val artistName = obj["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
                         val art = obj["artworkUrl100"]?.jsonPrimitive?.contentOrNull?.replace("100x100bb", "600x600bb")
-                        var score = 0
+                        // Prefer full official albums over " - Single" releases
+                        val isSingle = collection.endsWith("- Single", ignoreCase = true) ||
+                            collection.endsWith("Single", ignoreCase = true) ||
+                            collection.equals("Single", ignoreCase = true)
+                        val cleanAlbum = collection
+                            .replace(SINGLE_SUFFIX_REGEX, "")
+                            .trim()
+                            .ifBlank { collection }
+                        val sameAsSong = tLow.isNotEmpty() &&
+                            cleanAlbum.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "") ==
+                            tLow.replace(Regex("[^\\p{L}\\p{N}]"), "")
+                        if (isSingle || sameAsSong) continue
+                        var score = 4
                         if (trackName == tLow) score += 6
                         else if (tLow.isNotEmpty() && (trackName.contains(tLow) || tLow.contains(trackName))) score += 3
                         if (aLow.isNotEmpty() && (artistName.contains(aLow) || aLow.contains(artistName))) score += 5
-                        // Prefer full albums over " - Single" releases
-                        val isSingle = collection.endsWith("- Single", ignoreCase = true) || collection.endsWith("Single", ignoreCase = true)
-                        if (!isSingle) score += 4
                         if (score > bestScore) {
                             bestScore = score
-                            val cleanAlbum = collection
-                                .replace(SINGLE_SUFFIX_REGEX, "")
-                                .trim()
-                                .ifBlank { collection }
                             best = cleanAlbum to art
                         }
                     }
-                    if (bestScore >= 3) best else null
+                    if (bestScore >= 7) best else null
                 }.getOrNull()
             }
             if (found != null) {

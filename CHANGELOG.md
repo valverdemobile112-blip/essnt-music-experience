@@ -1,5 +1,39 @@
 # Changelog — VIBEATS
 
+## [28.0.0] — 2027-01-01 (versionCode 2800 · Lanzamiento Público Global)
+### VIBEATS 28.0.0 — VIBE FLAME (12 NIVELES 3D), PRECISIÓN REAL DE MINUTOS & LIQUID GLASS ARTWORK
+- **01 VIBE FLAME — Sistema completo de rachas musicales con 12 niveles y llamas 3D (`com.example.vibeflame`):**
+  - **Día 1 al entrar por primera vez:** inicialización automática en Día 1 (`CHISPA`), racha persistente local aislada (`SharedPreferences` JSON sin modificar `PersistedState` ni Firestore).
+  - **Regla diaria real (> 5 min):** cada día se completa únicamente al superar `300 s` de reproducción efectiva real (excluyendo pausas, buffering y seeks), evitando duplicados y validando fechas.
+  - **12 niveles oficiales exactos:** `CHISPA` (1–3), `BRASA` (4–6), `LLAMA` (7–13), `FOGATA` (14–20), `INCENDIO` (21–29), `INFERNO` (30–44), `FUEGO ETERNO` (45–59), `SOLAR` (60–89), `FÉNIX` (90–119), `CÓSMICA` (120–179), `SUPREMA` (180–249) y `LEGENDARIA` (250+).
+  - **12 modelos 3D distintos (`VibeFlame3DIcon`):** cada nivel renderiza su propia silueta volumétrica animada en Canvas, núcleo luminoso, reflejos vítreos, sombras de contacto, chispas y anillos orbitales/corona en niveles superiores.
+  - **Recuperaciones (máx. 5):** confirmación explícita antes de usar 1 recuperación, preservación del progreso previo, registro en historial y prevención de duplicados.
+  - **Pantalla completa `VibeFlameScreen`:** fondo degradado luminoso paleta Spotify (`#1DB954`, `#000000`, `#FFFFFF`), tarjetas Liquid Glass, galería de 12 niveles, calendario mensual, historial y animación de evolución al subir de nivel.
+  - **Insignia compacta en Biblioteca:** acceso rápido desde la esquina superior de `LibraryScreen` sin rediseñar el resto de Biblioteca.
+- **02 Precisión real de minutos, reinicio único V28 y metadatos oficiales (`ReplayStats.kt`, `MusicMetadataApi.kt`, `Store.kt`):**
+  - **Experiencia musical independiente:** permanece siempre visible aunque finalice VibeMIT.
+  - **Reinicio único de estadísticas (`v28_stats_reset_done`):** limpia por única vez minutos previos y `replayPlays` al iniciar V28.0.0.
+  - **Cero minutos simulados ni doble conteo:** eliminada la estimación falsa `total * 3.3f` y la suma duplicada `state.seconds / 60 + estimatedMinutes`; ahora se muestra únicamente `trackedMinutes` real.
+  - **Tops ordenados por tiempo real (`listeningSeconds`):** artista oficial (sin canales genéricos como `Lyrics`/`VEVO`/`Topic`), canción oficial, **solo álbumes oficiales verificados** (excluye `Single` y títulos duplicados) y clasificador inteligente de géneros (separa correctamente **Reggaetón** vs **Pop** y **Trap** vs **Hip-Hop**).
+- **03 Rediseño Liquid Glass con portadas oficiales (`LibraryExperienceScreen.kt`, `LibraryScreen.kt`):**
+  - Las tarjetas del carrusel, el héroe, las secciones y las filas de ranking reemplazan los fondos planos de color por **portadas oficiales reales** detrás de velos degradados Liquid Glass proporcionales y bordes reflectantes.
+- **04 Pruebas y distribución:**
+  - Nueva suite `VibeFlameAndStatsTest.kt` y actualización de `StoreTest.kt`. **88/88 tests unitarios**, `assembleDebug` y `assembleRelease` pasaron sin errores.
+  - Se conservan los archivos de `v27.2.0` en `lanzamientos/` junto a los nuevos `VIBEATS-v28.0.0-release.apk`, `VIBEATS-v28.0.0-debug.apk` y sus `.sha256`.
+
+## [27.2.0] — 2027-01-01 (versionCode 2720 · Lanzamiento Público Global)
+### VIBEATS 27.2.0 — LETRAS DE ENUNCIADO COMPLETO & EMPAREJAMIENTO ESTRICTO
+- **01 Iluminación de enunciado completo (sin palabra x palabra ni subrayados):**
+  - Se eliminó por completo la iluminación palabra por palabra / letra por letra en `PlayerScreen.kt`. Ahora **todo el verso (enunciado completo)** se enciende uniformemente al mismo tiempo en blanco brillante con transición suave de color, elevación spring y sombra suave sin subrayados, cajas ni rectángulos.
+  - Se mantiene la sincronización fluida a 60 fps (`withFrameNanos`) y el muestreo de progreso de YouTube cada `100 ms`.
+- **02 Corrección de raíz de letras equivocadas (`LyricsApi.kt`, `YouTubeApi.kt`, `Store.kt`):**
+  - **Fix crítico del regex de limpieza:** se eliminó la regla agresiva que borraba todo después de la palabra `"with"` en títulos en inglés (ej. *"Stay With Me"* quedaba recortado a *"Stay"* y buscaba otra canción).
+  - **Verificación estricta de identidad antes de aceptar una letra:** normalización sin tildes/puntuación, comparación por tokens y umbral mínimo obligatorio (`MIN_ACCEPTABLE_SCORE = 120`). Ya no permite que `syncedLyrics` haga ganar a una canción con título o artista distinto (ni `searchLyricsByQuery` toma el primer resultado ciegamente).
+  - **Rechazo de variantes erróneas y desfasajes:** descarta pistas `instrumental`, `karaoke`, `cover`, `parodia`, `slowed`, `sped up`, `nightcore`, `8d`, `mashup` cuando la canción no los pide y rechaza diferencias de duración `> 45 s`.
+  - **Detección de títulos invertidos de YouTube (`Título - Artista`):** `YouTubeApi.extractArtistAndTitle` detecta si el canal coincide con el lado derecho y lo invierte automáticamente; además `LyricsApi` prueba ambas orientaciones bajo validación estricta.
+  - **Reintento automático con duración real:** si la duración de YouTube todavía era `0` y no hubo coincidencia, `Store` reintenta automáticamente al llegar la duración real del video.
+- **03 Pruebas unitarias:** añadida suite `LyricsMatchingTest.kt` (8 casos nuevos). Los 80 tests unitarios, `assembleDebug` y `assembleRelease` pasaron sin errores.
+
 ## [27.1.0] — 2027-01-01 (versionCode 2710 · Lanzamiento Público Global)
 ### VIBEATS 27.1.0 — MY AURICULARS, LETRAS 60 FPS & VIBE AI GLOBAL
 - **01 My Auriculars (Centro de Control de Auriculares Bluetooth):**

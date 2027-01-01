@@ -7,29 +7,66 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.Normalizer
+import java.util.Locale
+import kotlin.math.abs
 
 /**
- * Real lrclib.net client (no API key required) matching src/lib/music.server.ts.
- * Includes timeout handling, memory cache, and LRC timestamp parsing.
+ * Verified lrclib.net client (no API key required).
+ * Enforces strict normalized title + artist + duration + variant matching so wrong songs'
+ * lyrics are rejected instead of being shown for the wrong track.
  */
 object LyricsApi {
-    private val cache = object : LinkedHashMap<String, LyricsResult>(32, 0.75f, true) {
+    private val cache = object : LinkedHashMap<String, LyricsResult>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsResult>?): Boolean {
-            return size > 48
+            return size > 64
         }
     }
 
     private val multiTimeRegex = Regex("""\[(\d+):(\d+(?:[.:]\d+)?)\]""")
     private val offsetRegex = Regex("""^\[offset:\s*([+-]?\d+)\s*\]$""", RegexOption.IGNORE_CASE)
-    private val cleanTagRegex = Regex(
-        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|mv|en vivo|live|clip|version|remastered|remix|prod\.?|visualizer)[^)\]]*[\)\]]""",
+
+    // Safe noise removal: removes bracketed tags like "(Official Video)", "[Letra]", "(feat. X)",
+    // and trailing unbracketed "feat./ft./featuring ..." WITHOUT stripping normal title words like "with".
+    private val cleanBracketNoiseRegex = Regex(
+        """\s*[\(\[]\s*(?:official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|audio oficial|lyric video|mv|en vivo|live|clip|subtitulad[oa]|sub español|remastered|remaster|prod\.?|music video|explicit|clean|version)[^)\]]*[\)\]]""",
         RegexOption.IGNORE_CASE
     )
-    private val cleanFeatRegex = Regex("""\s*[\(\[]?(feat\.?|ft\.?|with)\s+[^)\]|]+[\)\]]?""", RegexOption.IGNORE_CASE)
-    private val cleanPipeRegex = Regex("""\s*[\|•].*$""")
+    private val cleanBracketFeatRegex = Regex(
+        """\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|con|prod\.?)\s+[^)\]]+[\)\]]""",
+        RegexOption.IGNORE_CASE
+    )
+    private val cleanTrailingFeatRegex = Regex(
+        """\s+(?:feat\.?|ft\.?|featuring)\s+.*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val cleanPipeRegex = Regex("""\s*[|•].*$""")
     private val cleanTopicRegex = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
     private val cleanVevoRegex = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+    private val cleanChannelSuffixRegex = Regex(
+        """\s*(?:official|oficial|music|canal oficial|records|entertainment|tv)$""",
+        RegexOption.IGNORE_CASE
+    )
     private val whitespaceRegex = Regex("""\s+""")
+    private val diacriticsRegex = Regex("""\p{InCombiningDiacriticalMarks}+""")
+    private val nonAlnumRegex = Regex("""[^a-z0-9\s]+""")
+    private val artistSplitRegex = Regex("""\s*(?:,|&|/|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b|\by\b)\s*""", RegexOption.IGNORE_CASE)
+
+    private val variantKeywords = listOf(
+        "remix", "live", "en vivo", "acoustic", "acustico", "slowed", "sped up", "speed up",
+        "nightcore", "karaoke", "instrumental", "cover", "parody", "parodia", "8d", "mashup",
+        "demo", "reverb"
+    )
+
+    private val genericArtistTerms = setOf(
+        "lyrics", "lyric", "letra", "letras", "music", "musica", "audio", "official", "oficial",
+        "vevo", "topic", "records", "entertainment", "channel", "canal", "tv", "radio", "hits",
+        "songs", "canciones", "sub", "espanol", "english", "video", "videos", "hd", "4k", "mix"
+    )
+
+    // Minimum verified score required to accept a lyrics record (rejects mismatches cleanly).
+    private const val MIN_ACCEPTABLE_SCORE = 120
+    private const val REJECTED_SCORE = Int.MIN_VALUE / 4
 
     fun parseLrc(lrc: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
@@ -45,7 +82,7 @@ object LyricsApi {
             val matches = multiTimeRegex.findAll(trimmed).toList()
             if (matches.isEmpty()) continue
             val text = trimmed.replace(multiTimeRegex, "").trim()
-            if (text.isEmpty() || text.startsWith("♪") && text.length == 1) continue
+            if (text.isEmpty() || (text.startsWith("♪") && text.length == 1)) continue
             for (m in matches) {
                 val minutes = m.groupValues[1].toFloatOrNull() ?: continue
                 val secondsRaw = m.groupValues[2].replace(':', '.')
@@ -57,90 +94,312 @@ object LyricsApi {
         return out.sortedBy { it.at }
     }
 
-    private fun cleanForLyrics(raw: String): String {
+    internal fun cleanForLyrics(raw: String): String {
         return raw
-            .replace(cleanTagRegex, "")
-            .replace(cleanFeatRegex, "")
+            .replace(cleanBracketFeatRegex, "")
+            .replace(cleanBracketNoiseRegex, "")
+            .replace(cleanTrailingFeatRegex, "")
             .replace(cleanPipeRegex, "")
             .replace(cleanTopicRegex, "")
             .replace(cleanVevoRegex, "")
+            .replace(cleanChannelSuffixRegex, "")
+            .replace(whitespaceRegex, " ")
+            .trim()
+            .trim('"', '“', '”', '«', '»', '\'')
+    }
+
+    internal fun normalizeForMatch(raw: String): String {
+        val decomposed = Normalizer.normalize(raw, Normalizer.Form.NFD)
+        return decomposed
+            .replace(diacriticsRegex, "")
+            .lowercase(Locale.ROOT)
+            .replace(nonAlnumRegex, " ")
             .replace(whitespaceRegex, " ")
             .trim()
     }
 
-    private fun scoreRecord(
+    private fun tokenize(norm: String): Set<String> {
+        if (norm.isBlank()) return emptySet()
+        return norm.split(" ").filter { it.isNotEmpty() }.toSet()
+    }
+
+    private fun significantTokens(tokens: Set<String>): Set<String> {
+        val stop = setOf("the", "a", "an", "of", "to", "in", "on", "el", "la", "los", "las", "de", "del", "en", "y")
+        val filtered = tokens.filterNot { it in stop || it.length < 2 }.toSet()
+        return filtered.ifEmpty { tokens }
+    }
+
+    private fun extractArtistParts(rawArtist: String): List<String> {
+        val cleaned = cleanForLyrics(rawArtist)
+        if (cleaned.isBlank()) return emptyList()
+        return cleaned.split(artistSplitRegex)
+            .map { normalizeForMatch(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    private fun isGenericUploader(artistNorm: String): Boolean {
+        if (artistNorm.isBlank()) return true
+        val toks = tokenize(artistNorm)
+        if (toks.isEmpty()) return true
+        return toks.all { it in genericArtistTerms }
+    }
+
+    private fun detectedVariants(raw: String): Set<String> {
+        val norm = normalizeForMatch(raw)
+        if (norm.isEmpty()) return emptySet()
+        return variantKeywords.filter { kw ->
+            val kwNorm = normalizeForMatch(kw)
+            Regex("""\b${Regex.escape(kwNorm)}\b""").containsMatchIn(norm)
+        }.toSet()
+    }
+
+    private fun titleSimilarityScore(recTitleNorm: String, targetTitleNorm: String): Int {
+        if (recTitleNorm.isBlank() || targetTitleNorm.isBlank()) return REJECTED_SCORE
+        if (recTitleNorm == targetTitleNorm) return 140
+
+        val recTokens = significantTokens(tokenize(recTitleNorm))
+        val targetTokens = significantTokens(tokenize(targetTitleNorm))
+        if (recTokens.isEmpty() || targetTokens.isEmpty()) return REJECTED_SCORE
+
+        val intersection = recTokens.intersect(targetTokens).size
+        if (intersection == 0) return REJECTED_SCORE
+
+        val targetCoverage = intersection.toFloat() / targetTokens.size
+        val recCoverage = intersection.toFloat() / recTokens.size
+        val jaccard = intersection.toFloat() / recTokens.union(targetTokens).size
+
+        // Whole-word containment check for subtitle extensions like "(From Barbie)" or "Pt. 2"
+        val minSize = minOf(recTokens.size, targetTokens.size)
+        if (minSize >= 2 && (targetCoverage >= 1f || recCoverage >= 1f) && jaccard >= 0.55f) {
+            return 95 + (jaccard * 30).toInt()
+        }
+        if (jaccard >= 0.72f) {
+            return 100 + (jaccard * 25).toInt()
+        }
+        if (targetCoverage >= 0.65f && recCoverage >= 0.60f) {
+            return 72 + (jaccard * 30).toInt()
+        }
+        // Reject partial single-word collisions like "Love" vs "I Love You So" or "Stay" vs "Stay With Me"
+        return REJECTED_SCORE
+    }
+
+    private fun artistSimilarityScore(
+        recArtistRaw: String,
+        targetArtistRaw: String,
+        allowMissingArtistMatch: Boolean,
+        durationDiffSec: Int?
+    ): Int {
+        val recArtistNorm = normalizeForMatch(cleanForLyrics(recArtistRaw))
+        val targetParts = extractArtistParts(targetArtistRaw)
+        if (targetParts.isEmpty()) {
+            // If we have no target artist at all, only accept if duration is very tightly verified
+            return if (durationDiffSec != null && durationDiffSec <= 5) 20 else REJECTED_SCORE
+        }
+
+        val recParts = extractArtistParts(recArtistRaw)
+        var bestPartScore = REJECTED_SCORE
+
+        for (targetPart in targetParts) {
+            if (targetPart == recArtistNorm) return 110
+            if (recParts.any { it == targetPart }) return 100
+
+            val tToks = significantTokens(tokenize(targetPart))
+            val rToks = significantTokens(tokenize(recArtistNorm))
+            if (tToks.isNotEmpty() && rToks.isNotEmpty()) {
+                val overlap = tToks.intersect(rToks).size
+                if (overlap > 0) {
+                    val tCov = overlap.toFloat() / tToks.size
+                    val rCov = overlap.toFloat() / rToks.size
+                    if (tCov >= 1f || (tToks.size >= 2 && tCov >= 0.66f)) {
+                        bestPartScore = maxOf(bestPartScore, 75)
+                    } else if (rCov >= 1f && rToks.size >= 2) {
+                        bestPartScore = maxOf(bestPartScore, 65)
+                    } else if (tToks.size == 1 && targetPart.length >= 4 && rToks.contains(targetPart)) {
+                        bestPartScore = maxOf(bestPartScore, 68)
+                    }
+                }
+            }
+            // Safe substring match only for reasonably long exact artist names with word boundaries
+            if (targetPart.length >= 4 && Regex("""\b${Regex.escape(targetPart)}\b""").containsMatchIn(recArtistNorm)) {
+                bestPartScore = maxOf(bestPartScore, 72)
+            }
+        }
+
+        if (bestPartScore > REJECTED_SCORE) return bestPartScore
+
+        // Narrow exception: generic uploader channels (e.g. "Letras HD", "Top Hits Music")
+        // ONLY accepted if title matched exactly AND duration matches tightly (<= 5s).
+        if (allowMissingArtistMatch && durationDiffSec != null && durationDiffSec <= 5) {
+            return 10
+        }
+        return REJECTED_SCORE
+    }
+
+    internal fun scoreCandidateFields(
+        recTitleRaw: String,
+        recArtistRaw: String,
+        recAlbumRaw: String,
+        recDurSec: Int,
+        instrumental: Boolean,
+        rawSynced: String?,
+        rawPlain: String?,
+        targetTitle: String,
+        targetArtist: String,
+        durationSec: Int,
+        rawTitleForVariants: String = targetTitle,
+        allowGenericArtistBypass: Boolean = false
+    ): Int {
+        if (instrumental) return REJECTED_SCORE
+        if (rawSynced.isNullOrBlank() && rawPlain.isNullOrBlank()) return REJECTED_SCORE
+
+        val cleanTargetTitle = cleanForLyrics(targetTitle).ifBlank { targetTitle.trim() }
+        val recTitleNorm = normalizeForMatch(cleanForLyrics(recTitleRaw).ifBlank { recTitleRaw })
+        val targetTitleNorm = normalizeForMatch(cleanTargetTitle)
+
+        // 1. Hard gate: Title MUST genuinely match
+        val titleScore = titleSimilarityScore(recTitleNorm, targetTitleNorm)
+        if (titleScore <= REJECTED_SCORE) return REJECTED_SCORE
+
+        // 2. Duration check (computed before artist gate for generic-channel verification)
+        val durationDiff = if (durationSec > 15 && recDurSec > 15) abs(recDurSec - durationSec) else null
+        if (durationDiff != null && durationDiff > 45) {
+            return REJECTED_SCORE
+        }
+
+        // 3. Hard gate: Artist MUST genuinely match (except strict exact-title + tight-duration generic channel case)
+        val targetArtistNorm = normalizeForMatch(cleanForLyrics(targetArtist))
+        val canBypassArtist = allowGenericArtistBypass &&
+            titleScore >= 140 &&
+            (isGenericUploader(targetArtistNorm) || (durationDiff != null && durationDiff <= 4))
+        val artistScore = artistSimilarityScore(
+            recArtistRaw = recArtistRaw,
+            targetArtistRaw = targetArtist,
+            allowMissingArtistMatch = canBypassArtist,
+            durationDiffSec = durationDiff
+        )
+        if (artistScore <= REJECTED_SCORE) return REJECTED_SCORE
+
+        var score = titleScore + artistScore
+
+        // 4. Duration fidelity adjustment
+        if (durationDiff != null) {
+            score += when {
+                durationDiff <= 2 -> 90
+                durationDiff <= 5 -> 65
+                durationDiff <= 10 -> 35
+                durationDiff <= 18 -> 5
+                durationDiff <= 30 -> -45
+                else -> -100
+            }
+        }
+
+        // 5. Variant protection: avoid matching covers/karaoke/remixes/slowed/live against studio tracks
+        val targetVariants = detectedVariants(rawTitleForVariants)
+        val recVariants = detectedVariants(recTitleRaw) + detectedVariants(recAlbumRaw)
+        if (recVariants != targetVariants) {
+            val unwantedRec = recVariants - targetVariants
+            val missingTarget = targetVariants - recVariants
+            if (unwantedRec.any { it in setOf("karaoke", "instrumental", "cover", "parody", "parodia", "slowed", "sped up", "speed up", "nightcore", "8d", "mashup") }) {
+                return REJECTED_SCORE
+            }
+            if (unwantedRec.isNotEmpty()) score -= 55
+            if (missingTarget.isNotEmpty()) score -= 45
+        }
+
+        // 6. Synced lyrics & completeness are tie-breakers AFTER identity passes (never overpower mismatches!)
+        val parsedCount = if (!rawSynced.isNullOrBlank()) parseLrc(rawSynced).size else 0
+        if (!rawSynced.isNullOrBlank() && parsedCount > 0) {
+            score += 55
+            score += parsedCount.coerceAtMost(25)
+            if (parsedCount < 6) score -= 45
+        } else if (!rawPlain.isNullOrBlank()) {
+            val plainLines = rawPlain.lines().count { it.isNotBlank() }
+            if (plainLines < 4) return REJECTED_SCORE
+            score += plainLines.coerceAtMost(20)
+        }
+
+        return score
+    }
+
+    internal fun scoreRecord(
         item: JSONObject,
         targetTitle: String,
         targetArtist: String,
-        durationSec: Int
+        durationSec: Int,
+        rawTitleForVariants: String = targetTitle,
+        allowGenericArtistBypass: Boolean = false
     ): Int {
         val rawSynced = item.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
         val rawPlain = item.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-        if (rawSynced == null && rawPlain == null) return -10_000
+        return scoreCandidateFields(
+            recTitleRaw = item.optString("trackName", ""),
+            recArtistRaw = item.optString("artistName", ""),
+            recAlbumRaw = item.optString("albumName", ""),
+            recDurSec = item.optDouble("duration", 0.0).toInt(),
+            instrumental = item.optBoolean("instrumental", false),
+            rawSynced = rawSynced,
+            rawPlain = rawPlain,
+            targetTitle = targetTitle,
+            targetArtist = targetArtist,
+            durationSec = durationSec,
+            rawTitleForVariants = rawTitleForVariants,
+            allowGenericArtistBypass = allowGenericArtistBypass
+        )
+    }
 
-        var score = 0
+    private fun scoreFreeTextQueryRecord(item: JSONObject, query: String): Int {
+        if (item.optBoolean("instrumental", false)) return REJECTED_SCORE
+        val rawSynced = item.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+        val rawPlain = item.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
+        if (rawSynced == null && rawPlain == null) return REJECTED_SCORE
+
+        val qNorm = normalizeForMatch(cleanForLyrics(query).ifBlank { query })
+        val qTokens = significantTokens(tokenize(qNorm))
+        if (qTokens.isEmpty()) return REJECTED_SCORE
+
+        val recCombinedNorm = normalizeForMatch("${item.optString("artistName", "")} ${item.optString("trackName", "")}")
+        val recTokens = significantTokens(tokenize(recCombinedNorm))
+        val matched = qTokens.intersect(recTokens).size
+        val coverage = matched.toFloat() / qTokens.size
+        if (matched == 0 || coverage < 0.6f) return REJECTED_SCORE
+
+        var score = (coverage * 180).toInt()
+        val recTitleNorm = normalizeForMatch(item.optString("trackName", ""))
+        if (recTitleNorm == qNorm) score += 80
+        else if (recCombinedNorm == qNorm) score += 100
+
         val parsedCount = if (rawSynced != null) parseLrc(rawSynced).size else 0
-        if (rawSynced != null && parsedCount > 0) {
-            score += 200
-            // Prefer complete lyrics over short/partial snippets
-            score += parsedCount.coerceAtMost(80)
-            if (parsedCount < 8) score -= 90
-        } else if (rawPlain != null) {
-            score += rawPlain.lines().count { it.isNotBlank() }.coerceAtMost(40)
-        }
-
-        val recTitle = item.optString("trackName", "").lowercase().trim()
-        val recArtist = item.optString("artistName", "").lowercase().trim()
-        val tLow = targetTitle.lowercase().trim()
-        val aLow = targetArtist.lowercase().trim()
-
-        if (tLow.isNotEmpty()) {
-            when {
-                recTitle == tLow -> score += 80
-                recTitle.contains(tLow) || tLow.contains(recTitle) -> score += 45
-                else -> score -= 25
-            }
-        }
-        if (aLow.isNotEmpty()) {
-            when {
-                recArtist == aLow -> score += 70
-                recArtist.contains(aLow) || aLow.contains(recArtist) -> score += 40
-                else -> score -= 15
-            }
-        }
-
-        val recDur = item.optDouble("duration", 0.0).toInt()
-        if (durationSec > 10 && recDur > 10) {
-            val diff = kotlin.math.abs(recDur - durationSec)
-            score += when {
-                diff <= 2 -> 120
-                diff <= 5 -> 85
-                diff <= 10 -> 45
-                diff <= 20 -> 10
-                diff <= 40 -> -40
-                else -> -120
-            }
-        }
+        if (rawSynced != null && parsedCount >= 6) score += 50
         return score
     }
 
     private fun pickBestRecord(
         arr: JSONArray,
-        targetTitle: String = "",
-        targetArtist: String = "",
-        durationSec: Int = 0
-    ): JSONObject? {
+        targetTitle: String,
+        targetArtist: String,
+        durationSec: Int,
+        rawTitleForVariants: String,
+        allowGenericArtistBypass: Boolean
+    ): Pair<JSONObject, Int>? {
         var best: JSONObject? = null
         var bestScore = Int.MIN_VALUE
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val sc = scoreRecord(item, targetTitle, targetArtist, durationSec)
+            val sc = scoreRecord(
+                item = item,
+                targetTitle = targetTitle,
+                targetArtist = targetArtist,
+                durationSec = durationSec,
+                rawTitleForVariants = rawTitleForVariants,
+                allowGenericArtistBypass = allowGenericArtistBypass
+            )
             if (sc > bestScore) {
                 bestScore = sc
                 best = item
             }
         }
-        return if (bestScore > -5000) best else null
+        return if (best != null && bestScore >= MIN_ACCEPTABLE_SCORE) best to bestScore else null
     }
 
     private fun recordToResult(record: JSONObject): LyricsResult? {
@@ -155,63 +414,127 @@ object LyricsApi {
         title: String,
         artist: String,
         trackId: String? = null,
-        durationSec: Int = 0
+        durationSec: Int = 0,
+        rawTitle: String = title,
+        channelTitle: String = ""
     ): Result<LyricsResult> =
         withContext(Dispatchers.IO) {
             val cleanTitle = cleanForLyrics(title).ifBlank { title.trim() }
-            val primaryArtist = cleanForLyrics(artist)
-                .split(",", "&", "/", " x ", " X ")
+            val cleanArtist = cleanForLyrics(artist).ifBlank { artist.trim() }
+            val primaryArtist = cleanArtist
+                .split(artistSplitRegex)
                 .firstOrNull()?.trim().orEmpty()
-                .ifBlank { cleanForLyrics(artist) }
-            val cacheKey = "${cleanTitle.lowercase()}::${primaryArtist.lowercase()}::${if (durationSec > 10) durationSec / 5 else 0}"
+                .ifBlank { cleanArtist }
+            val cacheKey = "${normalizeForMatch(cleanTitle)}::${normalizeForMatch(primaryArtist)}::${if (durationSec > 10) durationSec / 5 else 0}"
             synchronized(cache) {
                 cache[cacheKey]?.let { return@withContext Result.success(it) }
             }
 
             try {
-                val encTitle = URLEncoder.encode(cleanTitle, "UTF-8")
-                val encArtist = URLEncoder.encode(primaryArtist, "UTF-8")
                 var bestRecord: JSONObject? = null
                 var bestScore = Int.MIN_VALUE
 
-                fun consider(candidate: JSONObject?) {
+                fun consider(candidate: JSONObject?, t: String, a: String, allowBypass: Boolean) {
                     if (candidate == null) return
-                    val sc = scoreRecord(candidate, cleanTitle, primaryArtist, durationSec)
-                    if (sc > bestScore) {
+                    val sc = scoreRecord(
+                        item = candidate,
+                        targetTitle = t,
+                        targetArtist = a,
+                        durationSec = durationSec,
+                        rawTitleForVariants = rawTitle,
+                        allowGenericArtistBypass = allowBypass
+                    )
+                    if (sc >= MIN_ACCEPTABLE_SCORE && sc > bestScore) {
                         bestScore = sc
                         bestRecord = candidate
                     }
                 }
 
-                // 1. Exact match (with duration hint if available)
-                val durParam = if (durationSec > 10) "&duration=$durationSec" else ""
-                val exactResponse = httpGet("https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist$durParam")
-                if (exactResponse.first == 200) {
-                    consider(JSONObject(exactResponse.second))
-                }
+                suspend fun tryPair(pairTitle: String, pairArtist: String, allowBypass: Boolean) {
+                    val encTitle = URLEncoder.encode(pairTitle, "UTF-8")
+                    val encArtist = URLEncoder.encode(pairArtist, "UTF-8")
 
-                // 2. Structured search by track + artist (duration-aware & completeness-aware)
-                if (bestScore < 330) {
-                    val searchResp = httpGet("https://lrclib.net/api/search?track_name=$encTitle&artist_name=$encArtist")
-                    if (searchResp.first == 200) {
-                        consider(pickBestRecord(JSONArray(searchResp.second), cleanTitle, primaryArtist, durationSec))
+                    // 1. Exact endpoint (with duration hint when known)
+                    if (pairArtist.isNotBlank()) {
+                        val durParam = if (durationSec > 15) "&duration=$durationSec" else ""
+                        val exactResp = httpGet("https://lrclib.net/api/get?track_name=$encTitle&artist_name=$encArtist$durParam")
+                        if (exactResp.first == 200) {
+                            consider(JSONObject(exactResp.second), pairTitle, pairArtist, allowBypass)
+                        }
+                    }
+
+                    // 2. Structured search by track + artist
+                    if (bestScore < 280 && pairArtist.isNotBlank()) {
+                        val searchResp = httpGet("https://lrclib.net/api/search?track_name=$encTitle&artist_name=$encArtist")
+                        if (searchResp.first == 200) {
+                            val picked = pickBestRecord(
+                                JSONArray(searchResp.second),
+                                pairTitle,
+                                pairArtist,
+                                durationSec,
+                                rawTitle,
+                                allowBypass
+                            )
+                            if (picked != null && picked.second > bestScore) {
+                                bestScore = picked.second
+                                bestRecord = picked.first
+                            }
+                        }
+                    }
+
+                    // 3. Combined free-text query (handles "Artist A, Artist B - Title" variations)
+                    if (bestScore < 230) {
+                        val q = URLEncoder.encode("$pairArtist $pairTitle".trim(), "UTF-8")
+                        val qResp = httpGet("https://lrclib.net/api/search?q=$q")
+                        if (qResp.first == 200) {
+                            val picked = pickBestRecord(
+                                JSONArray(qResp.second),
+                                pairTitle,
+                                pairArtist,
+                                durationSec,
+                                rawTitle,
+                                allowBypass
+                            )
+                            if (picked != null && picked.second > bestScore) {
+                                bestScore = picked.second
+                                bestRecord = picked.first
+                            }
+                        }
                     }
                 }
 
-                // 3. Broad free-text query fallback (handles "Artist - Title" YouTube variations)
-                if (bestScore < 260) {
-                    val q = URLEncoder.encode("$primaryArtist $cleanTitle".trim(), "UTF-8")
-                    val qResp = httpGet("https://lrclib.net/api/search?q=$q")
-                    if (qResp.first == 200) {
-                        consider(pickBestRecord(JSONArray(qResp.second), cleanTitle, primaryArtist, durationSec))
-                    }
+                // Attempt primary parsed (title, artist)
+                tryPair(cleanTitle, primaryArtist, allowBypass = false)
+
+                // If channel name differs meaningfully from primaryArtist (e.g. collaboration/label), try full artist string
+                if (bestScore < MIN_ACCEPTABLE_SCORE && cleanArtist != primaryArtist) {
+                    tryPair(cleanTitle, cleanArtist, allowBypass = false)
                 }
 
-                // 4. Title-only fallback if artist was a channel name / mismatch
-                if (bestScore < 200 && cleanTitle.length >= 3) {
-                    val tResp = httpGet("https://lrclib.net/api/search?q=$encTitle")
+                // Attempt swapped (artist, title) if raw YouTube title was likely "Title - Artist"
+                if (bestScore < MIN_ACCEPTABLE_SCORE && primaryArtist.isNotBlank() && cleanTitle.isNotBlank() &&
+                    normalizeForMatch(primaryArtist) != normalizeForMatch(cleanTitle)
+                ) {
+                    tryPair(primaryArtist, cleanTitle, allowBypass = false)
+                }
+
+                // Narrow strict fallback ONLY for generic uploader channels with exact title + tight duration match
+                if (bestScore < MIN_ACCEPTABLE_SCORE && cleanTitle.length >= 3 && durationSec > 15) {
+                    val encTitle = URLEncoder.encode(cleanTitle, "UTF-8")
+                    val tResp = httpGet("https://lrclib.net/api/search?track_name=$encTitle")
                     if (tResp.first == 200) {
-                        consider(pickBestRecord(JSONArray(tResp.second), cleanTitle, primaryArtist, durationSec))
+                        val picked = pickBestRecord(
+                            JSONArray(tResp.second),
+                            cleanTitle,
+                            primaryArtist,
+                            durationSec,
+                            rawTitle,
+                            allowGenericArtistBypass = true
+                        )
+                        if (picked != null && picked.second > bestScore) {
+                            bestScore = picked.second
+                            bestRecord = picked.first
+                        }
                     }
                 }
 
@@ -221,7 +544,6 @@ object LyricsApi {
                     return@withContext Result.success(result)
                 }
 
-                // Fall back to bundled sample lyrics for sample tracks when lrclib has no match
                 trackId?.let { Catalog.sampleLyricsFor(it) }?.let { sample ->
                     return@withContext Result.success(sample)
                 }
@@ -245,32 +567,22 @@ object LyricsApi {
                 if (code == 200) {
                     val arr = JSONArray(body)
                     var best: JSONObject? = null
-                    var fallback: JSONObject? = null
+                    var bestScore = Int.MIN_VALUE
                     for (i in 0 until arr.length()) {
                         val item = arr.optJSONObject(i) ?: continue
-                        val hasSynced = !item.optString("syncedLyrics", "").isNullOrBlank() && item.optString("syncedLyrics") != "null"
-                        val hasPlain = !item.optString("plainLyrics", "").isNullOrBlank() && item.optString("plainLyrics") != "null"
-                        if (hasSynced) {
+                        val sc = scoreFreeTextQueryRecord(item, clean)
+                        if (sc > bestScore) {
+                            bestScore = sc
                             best = item
-                            break
                         }
-                        if (hasPlain && fallback == null) fallback = item
                     }
-                    val chosen = best ?: fallback
+                    val chosen = if (best != null && bestScore >= 100) best else null
                     if (chosen != null) {
                         val trackName = chosen.optString("trackName", clean)
                         val artistName = chosen.optString("artistName", "LRCLIB")
-                        val rawSynced = chosen.optString("syncedLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-                        val rawPlain = chosen.optString("plainLyrics", "").takeIf { it.isNotBlank() && it != "null" }
-                        val synced = rawSynced?.let { parseLrc(it) }?.takeIf { it.isNotEmpty() }
-                        if (synced != null || rawPlain != null) {
-                            return@withContext Result.success(
-                                Triple(
-                                    trackName,
-                                    artistName,
-                                    LyricsResult(synced = synced, plain = rawPlain?.trim(), source = "LRCLIB")
-                                )
-                            )
+                        val res = recordToResult(chosen)
+                        if (res != null) {
+                            return@withContext Result.success(Triple(trackName, artistName, res))
                         }
                     }
                 }
@@ -285,32 +597,34 @@ object LyricsApi {
     }
 
     /**
-     * Album name for a song, read from the same LRCLIB record that holds its lyrics.
-     * Returns null when LRCLIB does not know the song; YouTube itself reports no album.
+     * Album name for a song, verified against normalized title + artist from LRCLIB.
      */
     suspend fun fetchAlbumName(title: String, artist: String): String? =
         withContext(Dispatchers.IO) {
-            val key = "${title.lowercase().trim()}::${artist.lowercase().trim()}"
+            val key = "${normalizeForMatch(cleanForLyrics(title))}::${normalizeForMatch(cleanForLyrics(artist))}"
             synchronized(albumCache) {
                 albumCache[key]?.let { return@withContext it.takeIf { name -> name.isNotEmpty() } }
             }
             val found = runCatching {
-                val encTitle = URLEncoder.encode(title.trim(), "UTF-8")
-                val encArtist = URLEncoder.encode(artist.trim(), "UTF-8")
+                val encTitle = URLEncoder.encode(cleanForLyrics(title).ifBlank { title.trim() }, "UTF-8")
+                val encArtist = URLEncoder.encode(cleanForLyrics(artist).ifBlank { artist.trim() }, "UTF-8")
                 val (code, body) = httpGet("https://lrclib.net/api/search?track_name=$encTitle&artist_name=$encArtist")
                 if (code != 200) return@runCatching null
                 val arr = JSONArray(body)
-                var name: String? = null
+                var bestName: String? = null
+                var bestScore = Int.MIN_VALUE
                 for (i in 0 until arr.length()) {
-                    val candidate = arr.optJSONObject(i)?.optString("albumName", "")?.trim().orEmpty()
-                    if (candidate.isNotEmpty() && candidate != "null") {
-                        name = candidate
-                        break
+                    val item = arr.optJSONObject(i) ?: continue
+                    val candidate = item.optString("albumName", "").trim()
+                    if (candidate.isEmpty() || candidate == "null") continue
+                    val sc = scoreRecord(item, title, artist, durationSec = 0)
+                    if (sc >= MIN_ACCEPTABLE_SCORE && sc > bestScore) {
+                        bestScore = sc
+                        bestName = candidate
                     }
                 }
-                name
+                bestName
             }.getOrNull()
-            // A failed request is not cached, so the next visit retries it.
             if (found != null) synchronized(albumCache) { albumCache[key] = found }
             found
         }
@@ -325,7 +639,7 @@ object LyricsApi {
             requestMethod = "GET"
             connectTimeout = 6000
             readTimeout = 6000
-            setRequestProperty("User-Agent", "VIBEATS/9.0 (Android)")
+            setRequestProperty("User-Agent", "VIBEATS/27.2 (Android)")
             setRequestProperty("Accept", "application/json")
         }
         return try {

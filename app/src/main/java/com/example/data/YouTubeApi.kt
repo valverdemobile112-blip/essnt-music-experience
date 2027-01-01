@@ -54,13 +54,14 @@ object YouTubeApi {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
     private val EXTRACT_NOISE_REGEX = Regex(
-        """\s*[\(\[](official|oficial|audio|video|lyric|lyrics|visualizer|hd|4k|video oficial|mv)[^)\]]*[\)\]]""",
+        """\s*[\(\[](?:official|oficial|audio|video|lyric|lyrics|letra|visualizer|hd|4k|video oficial|audio oficial|lyric video|mv|en vivo|live|clip|subtitulad[oa]|sub español|remastered|remaster)[^)\]]*[\)\]]""",
         RegexOption.IGNORE_CASE
     )
-    private val EXTRACT_PIPE_REGEX = Regex("""\s*\|\s*.*$""")
+    private val EXTRACT_PIPE_REGEX = Regex("""\s*[|•]\s*.*$""")
     private val EXTRACT_DASH_SPLIT_REGEX = Regex("""\s+[-–—]\s+""")
     private val TOPIC_SUFFIX_REGEX = Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE)
     private val VEVO_SUFFIX_REGEX = Regex("""VEVO$""", RegexOption.IGNORE_CASE)
+    private val CHANNEL_NOISE_SUFFIX_REGEX = Regex("""\s*(?:official|oficial|music|canal oficial|records|entertainment|tv)$""", RegexOption.IGNORE_CASE)
     private val WHITESPACE_REGEX = Regex("""\s+""")
     private val FEAT_WORD_REGEX = Regex("""\b(feat\.?|ft\.?|con|with)\b""", RegexOption.IGNORE_CASE)
     private val SEARCH_SYMBOLS_REGEX = Regex("""[|•·()\[\]"']""")
@@ -827,15 +828,28 @@ object YouTubeApi {
         val cleaned = rawTitle
             .replace(EXTRACT_NOISE_REGEX, "")
             .replace(EXTRACT_PIPE_REGEX, "")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+            .trim('"', '“', '”', '«', '»', '\'')
+        val cleanChannel = channelTitle
+            .replace(TOPIC_SUFFIX_REGEX, "")
+            .replace(VEVO_SUFFIX_REGEX, "")
+            .replace(CHANNEL_NOISE_SUFFIX_REGEX, "")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
         val parts = cleaned.split(EXTRACT_DASH_SPLIT_REGEX, limit = 2)
         return if (parts.size == 2) {
-            parts[0].trim() to parts[1].trim()
+            val left = parts[0].trim().trim('"', '“', '”', '«', '»', '\'')
+            val right = parts[1].trim().trim('"', '“', '”', '«', '»', '\'')
+            val chNorm = normalizeText(cleanChannel)
+            val leftNorm = normalizeText(left)
+            val rightNorm = normalizeText(right)
+            // If the video title is formatted "Song Title - Artist" (channel matches right side), flip it.
+            val rightMatchesChannel = chNorm.length >= 3 &&
+                (rightNorm == chNorm || rightNorm.contains(chNorm) || chNorm.contains(rightNorm)) &&
+                !(leftNorm == chNorm || leftNorm.contains(chNorm) || chNorm.contains(leftNorm))
+            if (rightMatchesChannel) right to left else left to right
         } else {
-            val cleanChannel = channelTitle
-                .replace(TOPIC_SUFFIX_REGEX, "")
-                .replace(VEVO_SUFFIX_REGEX, "")
-                .trim()
             cleanChannel to cleaned
         }
     }

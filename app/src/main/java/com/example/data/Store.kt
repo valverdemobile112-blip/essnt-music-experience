@@ -271,10 +271,13 @@ data class EssntUiState(
 
 class EssntStore(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("essnt_music_v2", Context.MODE_PRIVATE)
+    private val migrationPrefs = application.getSharedPreferences("vibeats_v28_migrations", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val defaultOAuthClientId = application.getString(R.string.google_oauth_client_id)
     private val cloudRepo by lazy { CloudProfileRepository(application) }
     private val offlineDownloads by lazy { OfflineDownloadManager(application) }
+    val vibeFlameManager by lazy { com.example.vibeflame.VibeFlameManager(application) }
+    val vibeFlame: StateFlow<com.example.vibeflame.VibeFlameState> get() = vibeFlameManager.state
 
     private val _state = MutableStateFlow(loadInitialState())
     val state: StateFlow<EssntUiState> = _state.asStateFlow()
@@ -344,6 +347,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var lastUnifiedTickElapsedMs: Long = 0L
     private var unifiedSubTick: Int = 0
     private var listeningAccumSec: Float = 0f
+    private var vibeFlameAccumSec: Float = 0f
     private var activeListeningVideoId: String? = null
     private var completedCurrentYtVideoId: String? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -413,6 +417,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         hardwareAudioMonitor.start()
         loadHomeCharts(force = false)
         backfillMissingReplayAlbums()
+        if (migrationPrefs.getBoolean("v28_stats_reset_just_applied", false)) {
+            migrationPrefs.edit().remove("v28_stats_reset_just_applied").apply()
+            persistLater()
+        }
+        vibeFlameManager.refreshToday()
         if (_state.value.ytTokens != null) {
             syncYouTubeAccount()
         }
@@ -447,7 +456,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             val cleanSearchHistory = p.searchHistory.filterNot {
                 it.equals("KAIRO", true) || it.equals("Marea Baja", true) || it.equals("Neón Sur", true)
             }
-            val cleanSeconds = if (p.sample) 0L else p.seconds
+            val needsV28Reset = !migrationPrefs.getBoolean("v28_stats_reset_done", false)
+            if (needsV28Reset) {
+                migrationPrefs.edit()
+                    .putBoolean("v28_stats_reset_done", true)
+                    .putBoolean("v28_stats_reset_just_applied", true)
+                    .apply()
+            }
+            val cleanSeconds = if (p.sample || needsV28Reset) 0L else p.seconds
+            val cleanReplayPlays = if (needsV28Reset) emptyList() else p.replayPlays.filter { it.track.videoId !in YouTubeApi.LEGACY_BROKEN_VIDEO_IDS }
 
             val cleanAccounts = p.accounts.filterNot {
                 it.id == "acc-umberto" || it.email.equals("umbertonicolas4@gmail.com", true)
@@ -500,7 +517,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 localTracks = p.localTracks,
                 ytHistory = cleanYtHistory,
                 ytLiked = cleanYtLiked,
-                replayPlays = p.replayPlays.filter { it.track.videoId !in brokenIds },
+                replayPlays = cleanReplayPlays,
                 ytOAuthClientId = defaultOAuthClientId,
                 ytTokens = p.ytTokens,
                 ytProfile = cleanYtProfile,
@@ -670,7 +687,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 listeningAccumSec = 0f
             }
             val stepSec = (deltaMs / 1000f) * s.playbackSpeed.coerceIn(0.5f, 2f)
-            listeningAccumSec += deltaMs / 1000f
+            val realElapsedSec = (deltaMs / 1000f)
+            listeningAccumSec += realElapsedSec
+            vibeFlameAccumSec += realElapsedSec
+            if (vibeFlameAccumSec >= 1f) {
+                val wholeFlameSec = vibeFlameAccumSec.toLong().coerceIn(1L, 5L)
+                vibeFlameAccumSec -= wholeFlameSec.toFloat()
+                vibeFlameManager.recordEffectiveSeconds(wholeFlameSec)
+            }
             val nextFloat = if (dur > 0f) (s.ytPositionSec + stepSec).coerceAtMost(dur) else s.ytPositionSec + stepSec
             val justCompleted = completedCurrentYtVideoId != activeYtId && (
                 (dur > 0f && nextFloat >= dur * 0.50f && nextFloat >= 20f) || nextFloat >= 35f
@@ -738,11 +762,22 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             crossfadeTriggeredForTrackId = track.id
             next(auto = true)
         } else {
+            val isLocalEffectivelyPlaying = if (mp != null && loadedLocalUri == track.localUri && track.localUri != null) {
+                runCatching { mp.isPlaying }.getOrDefault(false)
+            } else true
+            if (isLocalEffectivelyPlaying) {
+                vibeFlameAccumSec += (deltaMs / 1000f)
+                if (vibeFlameAccumSec >= 1f) {
+                    val wholeFlameSec = vibeFlameAccumSec.toLong().coerceIn(1L, 5L)
+                    vibeFlameAccumSec -= wholeFlameSec.toFloat()
+                    vibeFlameManager.recordEffectiveSeconds(wholeFlameSec)
+                }
+            }
             _state.update {
                 it.copy(
                     position = nextPosSec,
                     positionMs = clampedMs,
-                    seconds = if (isFullSecond) it.seconds + 1 else it.seconds
+                    seconds = if (isFullSecond && isLocalEffectivelyPlaying) it.seconds + 1 else it.seconds
                 )
             }
         }
@@ -1670,6 +1705,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         if (durationJustArrived) {
             syncPlaybackService()
+            val ytKey = "yt:${activeYt.videoId}"
+            val existing = _state.value.lyricsMap[ytKey]
+            if (existing != null && existing.synced.isNullOrEmpty() && existing.plain.isNullOrBlank()) {
+                loadLyricsForYouTube(activeYt, force = true)
+            }
         }
 
         // Trigger overlapping dual-deck crossfade BEFORE the track finishes
@@ -2314,7 +2354,14 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(lyricsLoading = true, lyricsError = null) }
             val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
             val durSec = if (_state.value.activeYouTubeTrack?.videoId == yt.videoId) _state.value.ytDuration else 0
-            LyricsApi.fetchLyrics(title, artist, trackId = null, durationSec = durSec)
+            LyricsApi.fetchLyrics(
+                title = title,
+                artist = artist,
+                trackId = null,
+                durationSec = durSec,
+                rawTitle = yt.title,
+                channelTitle = yt.channelTitle
+            )
                 .onSuccess { lyrics ->
                     _state.update { it.copy(lyricsLoading = false, lyricsMap = it.lyricsMap + (key to lyrics)) }
                     lyrics.synced?.let { lines -> translateLyricsIfNeeded(key, lines.map { it.text }) }
