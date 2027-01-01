@@ -40,12 +40,22 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -168,6 +178,13 @@ fun AlbumScreen(
     )
 }
 
+enum class PlaylistSortOrder(val label: String) {
+    ORIGINAL("Original"),
+    TITLE("Título"),
+    ARTIST("Artista"),
+    DURATION("Duración")
+}
+
 @Composable
 fun PlaylistScreen(
     playlistId: String,
@@ -188,6 +205,9 @@ fun PlaylistScreen(
     onOpenTrackPicker: (String) -> Unit = {},
     onRemoveLocalFromPlaylist: (String, String) -> Unit = { _, _ -> },
     onRemoveYouTubeFromPlaylist: (String, String) -> Unit = { _, _ -> },
+    onRemoveBatchFromPlaylist: (String, Set<String>, Set<String>) -> Unit = { _, _, _ -> },
+    onAddYouTubeToPlaylist: (String, YouTubeTrack) -> Unit = { _, _ -> },
+    onAddLocalToPlaylist: (String, String) -> Unit = { _, _ -> },
     onOpenPlaylistMenu: (String) -> Unit = {},
     onOpenPlayer: () -> Unit = {}
 ) {
@@ -224,19 +244,87 @@ fun PlaylistScreen(
     val activeTitle = state.activeYouTubeTrack?.title ?: state.currentTrack?.title
 
     var playlistSearchQuery by remember { mutableStateOf("") }
-    val filteredTracks = remember(songs, playlistSearchQuery) {
-        if (playlistSearchQuery.isBlank()) songs
+    var sortOrder by remember { mutableStateOf(PlaylistSortOrder.ORIGINAL) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedLocalIds by remember { mutableStateOf(setOf<String>()) }
+    var selectedYtIds by remember { mutableStateOf(setOf<String>()) }
+
+    val filteredTracks = remember(songs, playlistSearchQuery, sortOrder) {
+        val base = if (playlistSearchQuery.isBlank()) songs
         else songs.filter {
             it.title.contains(playlistSearchQuery, ignoreCase = true) ||
-            Catalog.artistNames(it).contains(playlistSearchQuery, ignoreCase = true)
+                Catalog.artistNames(it).contains(playlistSearchQuery, ignoreCase = true)
+        }
+        when (sortOrder) {
+            PlaylistSortOrder.ORIGINAL -> base
+            PlaylistSortOrder.TITLE -> base.sortedBy { it.title.lowercase() }
+            PlaylistSortOrder.ARTIST -> base.sortedBy { Catalog.artistNames(it).lowercase() }
+            PlaylistSortOrder.DURATION -> base.sortedByDescending { it.duration }
         }
     }
-    val filteredYtTracks = remember(ytSongs, playlistSearchQuery) {
-        if (playlistSearchQuery.isBlank()) ytSongs
+    val filteredYtTracks = remember(ytSongs, playlistSearchQuery, sortOrder) {
+        val base = if (playlistSearchQuery.isBlank()) ytSongs
         else ytSongs.filter {
             it.title.contains(playlistSearchQuery, ignoreCase = true) ||
-            it.channelTitle.contains(playlistSearchQuery, ignoreCase = true)
+                it.channelTitle.contains(playlistSearchQuery, ignoreCase = true)
         }
+        when (sortOrder) {
+            PlaylistSortOrder.ORIGINAL -> base
+            PlaylistSortOrder.TITLE -> base.sortedBy { it.title.lowercase() }
+            PlaylistSortOrder.ARTIST -> base.sortedBy {
+                YouTubeApi.extractArtistAndTitle(it.title, it.channelTitle).first.lowercase()
+            }
+            PlaylistSortOrder.DURATION -> base.sortedByDescending { yt ->
+                state.replayPlays.firstOrNull { it.track.videoId == yt.videoId }?.durationSec ?: 0
+            }
+        }
+    }
+
+    // 7 smart suggestions based on dominant artists/terms inside the playlist
+    val suggestionSeed = remember(pl.id, pl.title, songs.map { it.id }, ytSongs.map { it.videoId }) {
+        val artistFreq = mutableMapOf<String, Int>()
+        songs.forEach { t ->
+            Catalog.artistNames(t).split(",", "&", "feat.", "ft.").forEach { part ->
+                val clean = part.trim()
+                if (clean.length > 2) artistFreq[clean] = (artistFreq[clean] ?: 0) + 1
+            }
+        }
+        ytSongs.forEach { yt ->
+            val (artist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+            val clean = artist.trim()
+            if (clean.length > 2) artistFreq[clean] = (artistFreq[clean] ?: 0) + 1
+        }
+        val topArtists = artistFreq.entries.sortedByDescending { it.value }.take(2).map { it.key }
+        when {
+            topArtists.isNotEmpty() -> topArtists.joinToString(" ") + " music"
+            pl.title.isNotBlank() && pl.title != "Canciones favoritas" -> "${pl.title} official audio"
+            else -> "top hits official audio"
+        }
+    }
+    var suggestedYtTracks by remember(pl.id, suggestionSeed) { mutableStateOf<List<YouTubeTrack>>(emptyList()) }
+    var suggestionsLoading by remember(pl.id, suggestionSeed) { mutableStateOf(false) }
+    val existingYtIds = remember(ytSongs) { ytSongs.map { it.videoId }.toSet() }
+    val existingLocalIds = remember(songs) { songs.map { it.id }.toSet() }
+    val fallbackCatalogSuggestions = remember(existingLocalIds, state.localTracks) {
+        (state.localTracks + Catalog.tracks)
+            .filter { it.id !in existingLocalIds }
+            .distinctBy { it.id }
+            .take(7)
+    }
+
+    LaunchedEffect(pl.id, suggestionSeed) {
+        suggestionsLoading = true
+        val res = YouTubeApi.searchOfficialAudio(suggestionSeed, maxResults = 16)
+        suggestionsLoading = false
+        res.onSuccess { list ->
+            suggestedYtTracks = list
+                .filter { it.videoId !in existingYtIds }
+                .distinctBy { it.videoId }
+                .take(7)
+        }
+    }
+    val visibleSuggestedYt = remember(suggestedYtTracks, existingYtIds) {
+        suggestedYtTracks.filter { it.videoId !in existingYtIds }.take(7)
     }
 
     CollectionTemplate(
@@ -294,9 +382,9 @@ fun PlaylistScreen(
             if (songs.isNotEmpty()) onShufflePlay(songs.map { it.id }, pl.title)
             else if (ytSongs.isNotEmpty()) onPlayYouTubeQueue(ytSongs.shuffled(), 0, pl.title)
         },
-        onTrackClick = { i -> onPlayTracks(songs.map { it.id }, i, pl.title) },
+        onTrackClick = { i -> onPlayTracks(filteredTracks.map { it.id }, i, pl.title) },
         onOpenTrackMenu = onOpenTrackMenu,
-        onPlayYouTubeTrack = { i -> onPlayYouTubeQueue(ytSongs, i, pl.title) },
+        onPlayYouTubeTrack = { i -> onPlayYouTubeQueue(filteredYtTracks, i, pl.title) },
         onLyricsYouTubeTrack = { yt ->
             val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
             onFetchLyricsForYouTube(title, artist)
@@ -307,6 +395,49 @@ fun PlaylistScreen(
         onSwipeAddLocal = onOpenTrackPicker,
         onSwipePlayNextYt = onPlayYouTubeNext,
         onSwipeRemoveYt = { vid -> onRemoveYouTubeFromPlaylist(pl.id, vid) },
+        sortOrder = sortOrder,
+        onSortOrderChange = { sortOrder = it },
+        selectionMode = selectionMode,
+        onToggleSelectionMode = {
+            selectionMode = !selectionMode
+            if (!selectionMode) {
+                selectedLocalIds = emptySet()
+                selectedYtIds = emptySet()
+            }
+        },
+        selectedLocalIds = selectedLocalIds,
+        selectedYtIds = selectedYtIds,
+        onToggleSelectLocal = { id ->
+            selectedLocalIds = if (id in selectedLocalIds) selectedLocalIds - id else selectedLocalIds + id
+        },
+        onToggleSelectYt = { vid ->
+            selectedYtIds = if (vid in selectedYtIds) selectedYtIds - vid else selectedYtIds + vid
+        },
+        onSelectAllVisible = {
+            val allLocal = filteredTracks.map { it.id }.toSet()
+            val allYt = filteredYtTracks.map { it.videoId }.toSet()
+            if (selectedLocalIds.size == allLocal.size && selectedYtIds.size == allYt.size) {
+                selectedLocalIds = emptySet()
+                selectedYtIds = emptySet()
+            } else {
+                selectedLocalIds = allLocal
+                selectedYtIds = allYt
+            }
+        },
+        onDeleteSelected = {
+            onRemoveBatchFromPlaylist(pl.id, selectedLocalIds, selectedYtIds)
+            selectedLocalIds = emptySet()
+            selectedYtIds = emptySet()
+            selectionMode = false
+        },
+        showSuggestions = isMine,
+        suggestionsLoading = suggestionsLoading,
+        suggestedYtTracks = visibleSuggestedYt,
+        suggestedCatalogTracks = if (visibleSuggestedYt.isEmpty()) fallbackCatalogSuggestions else emptyList(),
+        onAddSuggestedYt = { yt -> onAddYouTubeToPlaylist(pl.id, yt) },
+        onAddSuggestedLocal = { tid -> onAddLocalToPlaylist(pl.id, tid) },
+        onPlaySuggestedYt = { i -> onPlayYouTubeQueue(visibleSuggestedYt, i, "Sugerencias · ${pl.title}") },
+        onPlaySuggestedLocal = { i -> onPlayTracks(fallbackCatalogSuggestions.map { it.id }, i, "Sugerencias · ${pl.title}") },
         emptyAction = onExplore
     )
 }
@@ -346,6 +477,24 @@ private fun CollectionTemplate(
     onSwipeRemoveYt: (String) -> Unit = {},
     searchQuery: String = "",
     onSearchQueryChange: ((String) -> Unit)? = null,
+    sortOrder: PlaylistSortOrder = PlaylistSortOrder.ORIGINAL,
+    onSortOrderChange: ((PlaylistSortOrder) -> Unit)? = null,
+    selectionMode: Boolean = false,
+    onToggleSelectionMode: (() -> Unit)? = null,
+    selectedLocalIds: Set<String> = emptySet(),
+    selectedYtIds: Set<String> = emptySet(),
+    onToggleSelectLocal: (String) -> Unit = {},
+    onToggleSelectYt: (String) -> Unit = {},
+    onSelectAllVisible: () -> Unit = {},
+    onDeleteSelected: () -> Unit = {},
+    showSuggestions: Boolean = false,
+    suggestionsLoading: Boolean = false,
+    suggestedYtTracks: List<YouTubeTrack> = emptyList(),
+    suggestedCatalogTracks: List<Track> = emptyList(),
+    onAddSuggestedYt: (YouTubeTrack) -> Unit = {},
+    onAddSuggestedLocal: (String) -> Unit = {},
+    onPlaySuggestedYt: (Int) -> Unit = {},
+    onPlaySuggestedLocal: (Int) -> Unit = {},
     emptyAction: (() -> Unit)? = null
 ) {
     val visuals = LocalEssntVisuals.current
@@ -468,7 +617,130 @@ private fun CollectionTemplate(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("playlist_search_input")
                         )
+                    }
+                    if (onSortOrderChange != null && (hasAnyItems || searchQuery.isNotBlank())) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (canRemoveItems && onToggleSelectionMode != null && hasAnyItems) {
+                                item {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selectionMode) visuals.foreground else visuals.surface.copy(alpha = 0.72f),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (selectionMode) visuals.foreground else visuals.glassBorder
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onToggleSelectionMode)
+                                            .testTag("playlist_multiselect_toggle")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (selectionMode) Icons.Rounded.Close else Icons.Rounded.SelectAll,
+                                                contentDescription = if (selectionMode) "Salir de selección" else "Seleccionar varias",
+                                                tint = if (selectionMode) visuals.background else visuals.foreground,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = if (selectionMode) "Cancelar" else "Seleccionar",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (selectionMode) visuals.background else visuals.foreground
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            items(PlaylistSortOrder.entries) { opt ->
+                                val active = sortOrder == opt
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (active) visuals.accent else visuals.surface.copy(alpha = 0.65f),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        0.8.dp,
+                                        if (active) visuals.accent else visuals.glassBorder
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onSortOrderChange(opt) }
+                                        .testTag("playlist_sort_${opt.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        if (opt == PlaylistSortOrder.ORIGINAL && !active) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Sort,
+                                                contentDescription = null,
+                                                tint = visuals.mutedForeground,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = opt.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (active) Color.White else visuals.foreground
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (selectionMode) {
+                        val selectedCount = selectedLocalIds.size + selectedYtIds.size
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = visuals.surfaceElevated,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, visuals.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = "$selectedCount seleccionadas",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = visuals.foreground,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onSelectAllVisible) {
+                                    Text("Todas", color = visuals.accent)
+                                }
+                                Button(
+                                    onClick = onDeleteSelected,
+                                    enabled = selectedCount > 0,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFD63B3B),
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.height(48.dp).testTag("playlist_delete_selected_button")
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Eliminar", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -495,44 +767,242 @@ private fun CollectionTemplate(
                 }
             } else {
                 itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }) { i, track ->
-                    SwipeTrackRow(
-                        state = state,
-                        onSwipePlayNext = { onSwipePlayNextLocal(track.id) },
-                        onSwipeRemove = if (canRemoveItems) ({ onSwipeRemoveLocal(track.id) }) else null,
-                        onSwipeAddToPlaylist = if (!canRemoveItems) ({ onSwipeAddLocal(track.id) }) else null
-                    ) {
-                        TrackRow(
-                            track = track,
-                            isCurrent = !state.isPureYouTubeSession && currentTrackId == track.id,
-                            showDuration = true,
-                            onClick = { onTrackClick(i) },
-                            onMore = { onOpenTrackMenu(track.id) }
-                        )
+                    val isSelected = track.id in selectedLocalIds
+                    if (selectionMode) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleSelectLocal(track.id) }
+                                .padding(start = 12.dp, end = 6.dp)
+                        ) {
+                            IconButton(onClick = { onToggleSelectLocal(track.id) }) {
+                                Icon(
+                                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = if (isSelected) "Deseleccionar" else "Seleccionar",
+                                    tint = if (isSelected) visuals.accent else visuals.mutedForeground
+                                )
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                TrackRow(
+                                    track = track,
+                                    isCurrent = !state.isPureYouTubeSession && currentTrackId == track.id,
+                                    showDuration = true,
+                                    onClick = { onToggleSelectLocal(track.id) },
+                                    onMore = { onToggleSelectLocal(track.id) }
+                                )
+                            }
+                        }
+                    } else {
+                        SwipeTrackRow(
+                            state = state,
+                            onSwipePlayNext = { onSwipePlayNextLocal(track.id) },
+                            onSwipeRemove = if (canRemoveItems) ({ onSwipeRemoveLocal(track.id) }) else null,
+                            onSwipeAddToPlaylist = if (!canRemoveItems) ({ onSwipeAddLocal(track.id) }) else null
+                        ) {
+                            TrackRow(
+                                track = track,
+                                isCurrent = !state.isPureYouTubeSession && currentTrackId == track.id,
+                                showDuration = true,
+                                onClick = { onTrackClick(i) },
+                                onMore = { onOpenTrackMenu(track.id) }
+                            )
+                        }
                     }
                     if (i < tracks.lastIndex || ytTracks.isNotEmpty()) {
                         HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
                     }
                 }
                 itemsIndexed(ytTracks, key = { i, yt -> "pl-yt-${yt.videoId}-$i" }) { i, yt ->
-                    SwipeTrackRow(
-                        state = state,
-                        onSwipePlayNext = { onSwipePlayNextYt(yt) },
-                        onSwipeRemove = if (canRemoveItems) ({ onSwipeRemoveYt(yt.videoId) }) else null,
-                        onSwipeAddToPlaylist = if (!canRemoveItems) ({ onMoreYouTubeTrack(yt) }) else null
-                    ) {
-                        YouTubeTrackRow(
-                            track = yt,
-                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                            onClick = { onPlayYouTubeTrack(i) },
-                            onLyrics = { onLyricsYouTubeTrack(yt) },
-                            onMore = { onMoreYouTubeTrack(yt) },
-                            onOpenExternal = {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                    val isSelected = yt.videoId in selectedYtIds
+                    if (selectionMode) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleSelectYt(yt.videoId) }
+                                .padding(start = 12.dp, end = 6.dp)
+                        ) {
+                            IconButton(onClick = { onToggleSelectYt(yt.videoId) }) {
+                                Icon(
+                                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = if (isSelected) "Deseleccionar" else "Seleccionar",
+                                    tint = if (isSelected) visuals.accent else visuals.mutedForeground
+                                )
                             }
-                        )
+                            Box(modifier = Modifier.weight(1f)) {
+                                YouTubeTrackRow(
+                                    track = yt,
+                                    isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                                    onClick = { onToggleSelectYt(yt.videoId) },
+                                    onLyrics = { onLyricsYouTubeTrack(yt) },
+                                    onMore = { onToggleSelectYt(yt.videoId) },
+                                    onOpenExternal = {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        SwipeTrackRow(
+                            state = state,
+                            onSwipePlayNext = { onSwipePlayNextYt(yt) },
+                            onSwipeRemove = if (canRemoveItems) ({ onSwipeRemoveYt(yt.videoId) }) else null,
+                            onSwipeAddToPlaylist = if (!canRemoveItems) ({ onMoreYouTubeTrack(yt) }) else null
+                        ) {
+                            YouTubeTrackRow(
+                                track = yt,
+                                isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
+                                onClick = { onPlayYouTubeTrack(i) },
+                                onLyrics = { onLyricsYouTubeTrack(yt) },
+                                onMore = { onMoreYouTubeTrack(yt) },
+                                onOpenExternal = {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
+                                }
+                            )
+                        }
                     }
                     if (i < ytTracks.lastIndex) {
                         HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
+                    }
+                }
+            }
+
+            // 7 Smart Suggested Tracks below the last song of the playlist
+            if (showSuggestions && (suggestionsLoading || suggestedYtTracks.isNotEmpty() || suggestedCatalogTracks.isNotEmpty())) {
+                item {
+                    Spacer(modifier = Modifier.height(26.dp))
+                    HorizontalDivider(
+                        color = visuals.border.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Text(
+                            text = "SUGERENCIAS PARA TU PLAYLIST",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                letterSpacing = 1.4.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = visuals.mutedForeground
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "7 canciones recomendadas basadas en lo que más escuchas aquí",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = visuals.mutedForeground
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                if (suggestionsLoading && suggestedYtTracks.isEmpty()) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = visuals.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Buscando sugerencias acordes a tu playlist…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                    }
+                } else if (suggestedYtTracks.isNotEmpty()) {
+                    itemsIndexed(suggestedYtTracks.take(7), key = { _, yt -> "sugg-yt-${yt.videoId}" }) { i, yt ->
+                        val (artist, songTitle) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPlaySuggestedYt(i) }
+                                .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                        ) {
+                            RemoteCoverImage(
+                                url = yt.thumbnailUrl,
+                                highResVideoId = yt.videoId,
+                                radius = 10.dp,
+                                contentDescription = songTitle,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = songTitle,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = visuals.foreground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = artist,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = visuals.mutedForeground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onAddSuggestedYt(yt) },
+                                modifier = Modifier.testTag("playlist_add_suggestion_yt_${yt.videoId}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Añadir $songTitle a la playlist",
+                                    tint = visuals.foreground
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(suggestedCatalogTracks.take(7), key = { _, t -> "sugg-cat-${t.id}" }) { i, tr ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPlaySuggestedLocal(i) }
+                                .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                        ) {
+                            CoverImage(
+                                resId = Catalog.coverResOf(tr),
+                                size = 48.dp,
+                                radius = 10.dp,
+                                contentDescription = tr.title
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr.title,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = visuals.foreground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = Catalog.artistNames(tr),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = visuals.mutedForeground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onAddSuggestedLocal(tr.id) },
+                                modifier = Modifier.testTag("playlist_add_suggestion_local_${tr.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Añadir ${tr.title} a la playlist",
+                                    tint = visuals.foreground
+                                )
+                            }
+                        }
                     }
                 }
             }

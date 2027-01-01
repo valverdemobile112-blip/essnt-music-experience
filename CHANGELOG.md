@@ -1,5 +1,24 @@
 # Changelog — VIBEATS
 
+## [27.1.0] — 2027-01-01 (versionCode 2710 · Lanzamiento Público Global)
+### VIBEATS 27.1.0 — MY AURICULARS, LETRAS 60 FPS & VIBE AI GLOBAL
+- **01 My Auriculars (Centro de Control de Auriculares Bluetooth):**
+  - Nueva sección dedicada e independiente dentro de **Configuración** (`com.example.auriculars`), con tarjeta de acceso directo arriba de la grilla de 8 burbujas y entrada en búsqueda global.
+  - Diseño minimalista en **blanco puro (`#FFFFFF`)** con burbujas 3D flotantes en la zona superior (dashboard del dispositivo, fila exacta de 3 burbujas de batería **`AURICULAR IZQUIERDO (L) | ESTUCHE | AURICULAR DERECHO (R)`** con `--` honesto cuando el hardware no reporta dato individual, y controles de audio compatibles) y filas completamente **planas sin sombras ni relieve** en la zona inferior (*Efectos de Sonido*, *Gestos*, *Ajustes Avanzados* y *Ayuda y Soporte*).
+  - Detección automática inteligente en tiempo real mediante `BroadcastReceiver` (Caso A: 1 conectado → Dashboard; Caso B: múltiples → Selector; Caso C: ninguno → Estado vacío; Caso D: desconectado → Reconexión). Lectura real de códec A2DP, metadatos Bluetooth y disponibilidad de `Spatializer` (Android 13+). Sin valores falsos ni controles propietarios simulados.
+- **02 VIBE AI en Compilación Global (Release):**
+  - Corrección de la tarea Gradle `syncAppCheckSiteKey` para evitar sobrescribir o duplicar el recurso `recaptcha_site_key` cuando ya existe en `firebase_applet_config.xml` y cumplir con la API de variantes de AGP 9 (salida en `values/values.xml`).
+  - Se conserva `RecaptchaAppCheckProviderFactory` en builds de Release con la clave aprovisionada. *(Nota: en APKs instalados fuera de Google Play se requiere que la clave reCAPTCHA Enterprise de Android en Google Cloud incluya el SHA-1 de firma correspondiente para evitar HTTP 403).*
+- **03 Letras Sincronizadas 60 FPS + Elevación de Línea Completa:**
+  - Muestreo de progreso de YouTube reducido de `250 ms` a `100 ms` (10 Hz) e interpolación continua a **60 fps** (`withFrameNanos`) anclada al reloj monotónico, eliminando el atraso de lectura.
+  - Anticipación calibrada (`+0.38s` en YouTube, `+0.16s` en `MediaPlayer` local), iluminación progresiva palabra por palabra sin subrayados ni cajas/rectángulos, y animación spring de **elevación completa** (`translationY`, `scale` y sombra suave sobre el texto) cada vez que un verso se vuelve activo.
+- **04 Playlists Avanzadas (Multi-selección, Orden y 7 Sugerencias):**
+  - Nuevo modo **Seleccionar** en playlists propias con casillas múltiples, botón **Todas** y eliminación por lotes con **Deshacer** y sincronización en la nube (`removeBatchFromPlaylist`).
+  - Filtros de ordenación: **Original**, **Título**, **Artista** y **Duración**, además de la barra de búsqueda integrada.
+  - Sección **Sugerencias para tu playlist** debajo de la última canción con hasta **7 canciones recomendadas** basadas en los artistas/contenido dominante de la lista y botón `+` para añadirlas al instante.
+- **05 Calidad y Estabilidad:**
+  - Corrección de duplicado sintáctico en `VibeAiTest.kt`. Suite de pruebas unitarias (`testDebugUnitTest`), `assembleDebug` y `assembleRelease` ejecutados con éxito.
+
 ## [27.0.0] — 2027-01-01 (versionCode 2700 · Lanzamiento Público Global)
 ### VIBEATS 27.0.0 — THE NEXT MUSICAL EVOLUTION (ADVANCED PERFORM · 2027)
 - **01 Letras Sincronizadas Avanzadas (Iluminación progresiva palabra por palabra):**

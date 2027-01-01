@@ -512,9 +512,6 @@ class VibeAiTest {
 
     @Test
     fun localDebugSecretResolver_preservesExistingAndGeneratesOnlyWhenBlank() {
-
-    @Test
-    fun localDebugSecretResolver_preservesExistingAndGeneratesOnlyWhenBlank() {
         var calls = 0
         val existing = VibeAiAppCheckManager.resolveOrCreateLocalDebugSecret("existing-uuid-1234") {
             calls++

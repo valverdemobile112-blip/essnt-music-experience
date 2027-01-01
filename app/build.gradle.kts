@@ -12,23 +12,34 @@ plugins {
 val appCheckResDir = layout.buildDirectory.dir("generated/res/appcheck")
 
 val syncAppCheckSiteKey = tasks.register("syncAppCheckSiteKey") {
-    description = "Genera el recurso string recaptcha_site_key desde firebase-applet-config.json"
+    description = "Genera el recurso string recaptcha_site_key desde firebase-applet-config.json solo si no está ya provisto"
     val configFile = rootProject.file("firebase-applet-config.json")
+    val xmlConfigFile = file("src/main/res/values/firebase_applet_config.xml")
     inputs.file(configFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(xmlConfigFile).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.dir(appCheckResDir)
     doLast {
         val raw = if (configFile.exists()) configFile.readText() else ""
         val siteKey = Regex("\"recaptchaSiteKey\"\\s*:\\s*\"([^\"]*)\"")
-            .find(raw)?.groupValues?.get(1).orEmpty()
+            .find(raw)?.groupValues?.get(1).orEmpty().trim()
+        val xmlRaw = if (xmlConfigFile.exists()) xmlConfigFile.readText() else ""
+        val xmlHasKey = Regex("name=\"recaptcha_site_key\"[^>]*>\\s*([^<]+?)\\s*</string>")
+            .find(xmlRaw)?.groupValues?.get(1)?.trim().orEmpty().isNotEmpty()
         val outDir = appCheckResDir.get().asFile
-        outDir.mkdirs()
-        File(outDir, "values.xml").writeText(
-            """<?xml version="1.0" encoding="utf-8"?>
+        val valuesDir = File(outDir, "values")
+        val outFile = File(valuesDir, "values.xml")
+        if (siteKey.isNotEmpty() && !xmlHasKey) {
+            valuesDir.mkdirs()
+            outFile.writeText(
+                """<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="recaptcha_site_key" translatable="false">$siteKey</string>
 </resources>
 """
-        )
+            )
+        } else if (outFile.exists()) {
+            outFile.delete()
+        }
     }
 }
 
@@ -40,8 +51,8 @@ android {
         applicationId = "com.aistudio.essntmusic.xqkwmr"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2700
-        versionName = "27.0.0"
+        versionCode = 2710
+        versionName = "27.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -83,7 +94,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            res.srcDir(appCheckResDir)
+            res.directories.add(layout.buildDirectory.dir("generated/res/appcheck").get().asFile.absolutePath)
         }
     }
 

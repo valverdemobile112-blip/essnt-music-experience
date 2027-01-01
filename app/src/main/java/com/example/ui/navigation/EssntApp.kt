@@ -158,6 +158,7 @@ import com.example.ui.theme.parseHexColor
 import com.example.vibeai.VibeAiNavigationBridge
 import com.example.vibeai.ui.VibeAiHostScreen
 import com.example.data.YouTubeTrack
+import com.example.auriculars.MyAuricularsScreen
 import com.example.vibemint.VibeMintClosingScreen
 import com.example.vibemint.VibeMintStageScreen
 import com.example.vibemint.VibeMintWebViewScreen
@@ -206,6 +207,7 @@ sealed class Route {
     data class SettingsChoice(val sectionId: String, val itemKey: String) : Route()
     data object SettingsEqualizer : Route()
     data object SettingsDevices : Route()
+    data object MyAuriculars : Route()
     data class SettingsDeviceDetail(val deviceId: String) : Route()
     data object SettingsGestures : Route()
     data object SettingsStorageDiagnostics : Route()
@@ -326,6 +328,7 @@ fun EssntApp(
             SettingsDestinationKind.SCHEMA_CHOICE -> push(Route.SettingsChoice(sub.sectionId ?: "reproduccion", sub.itemKey ?: "velocidad"))
             SettingsDestinationKind.EQUALIZER_SCREEN -> push(Route.SettingsEqualizer)
             SettingsDestinationKind.DEVICES_HUB -> push(Route.SettingsDevices)
+            SettingsDestinationKind.MY_AURICULARS -> push(Route.MyAuriculars)
             SettingsDestinationKind.GESTURES_HUB -> push(Route.SettingsGestures)
             SettingsDestinationKind.STORAGE_DIAGNOSTICS -> push(Route.SettingsStorageDiagnostics)
             SettingsDestinationKind.NOTIFICATIONS_ACCESS -> push(Route.SettingsNotificationsAccess)
@@ -354,6 +357,7 @@ fun EssntApp(
         currentRoute is Route.SettingsChoice ||
         currentRoute is Route.SettingsEqualizer ||
         currentRoute is Route.SettingsDevices ||
+        currentRoute is Route.MyAuriculars ||
         currentRoute is Route.SettingsDeviceDetail ||
         currentRoute is Route.SettingsGestures ||
         currentRoute is Route.SettingsStorageDiagnostics ||
@@ -821,6 +825,21 @@ fun EssntApp(
                 onOpenTrackPicker = { tid -> store.openPlaylistPicker(tid) },
                 onRemoveLocalFromPlaylist = { pid, tid -> store.removeFromPlaylist(pid, tid) },
                 onRemoveYouTubeFromPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
+                onRemoveBatchFromPlaylist = { pid, localIds, ytIds -> store.removeBatchFromPlaylist(pid, localIds, ytIds) },
+                onAddYouTubeToPlaylist = { pid, yt ->
+                    if (store.addYouTubeToLocalPlaylist(pid, yt)) {
+                        store.showToast("Añadida a la playlist")
+                    } else {
+                        store.showToast("Ya está en esta playlist")
+                    }
+                },
+                onAddLocalToPlaylist = { pid, tid ->
+                    if (store.addToPlaylist(pid, tid)) {
+                        store.showToast("Añadida a la playlist")
+                    } else {
+                        store.showToast("Ya está en esta playlist")
+                    }
+                },
                 onOpenPlaylistMenu = { pid -> store.openPlaylistMenu(PlaylistMenuTarget.Local(pid)) },
                 onOpenPlayer = { showPlayer = true }
             )
@@ -973,7 +992,8 @@ fun EssntApp(
                 onBack = { pop() },
                 onOpenBubble = { push(Route.SettingsBubble(it)) },
                 onOpenSubSection = { _, sub -> navigateToSubSection(sub) },
-                onOpenUpdater = { push(Route.Updater) }
+                onOpenUpdater = { push(Route.Updater) },
+                onOpenMyAuriculars = { push(Route.MyAuriculars) }
             )
             is Route.SettingsBubble -> SettingsBubbleScreen(
                 bubbleId = r.bubbleId,
@@ -1043,6 +1063,14 @@ fun EssntApp(
                 onOpenDeviceDetail = { push(Route.SettingsDeviceDetail(it)) },
                 onRenameCurrentDevice = { store.renameCurrentDevice(it) },
                 onToggleSetting = { sec, key, v -> store.setSetting(sec, key, v) }
+            )
+            is Route.MyAuriculars -> MyAuricularsScreen(
+                state = state,
+                onBack = { pop() },
+                onOpenEqualizer = { push(Route.SettingsEqualizer) },
+                onOpenGesturesManager = { push(Route.SettingsGestures) },
+                onUpdateEqConfig = { transform -> store.updateEqualizerConfig(transform) },
+                onSelectEqPreset = { store.selectEqPreset(it) }
             )
             is Route.SettingsDeviceDetail -> DeviceDetailScreen(
                 deviceId = r.deviceId,

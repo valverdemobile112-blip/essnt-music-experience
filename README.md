@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v27.0.0
+  # VIBEATS · v27.1.0
 
-  **Reproductor y plataforma musical nativa para Android con identidad oficial v2, VIBE SING (Karaoke Experience 2027), navegación Liquid Glass 3.0 con morphing compacto/expandido, letras sincronizadas con iluminación progresiva palabra por palabra, calidad de audio Lossless First, búsqueda integrada en playlists, filtro estricto de contenido 100 % musical, asistente oficial VIBE AI (Google Gemini), y cierre conmemorativo de VibeMIT 2026 y bienvenida 2027.**
+  **Reproductor y plataforma musical nativa para Android con My Auriculars (Centro de Control Bluetooth en blanco puro 3D), letras sincronizadas a 60 fps con elevación de línea completa, playlists con multi-selección, orden y 7 sugerencias inteligentes, VIBE AI global con App Check corregido, VIBE SING, Liquid Glass 3.0 y cierre VibeMIT 2026.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
   ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass%203.0-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v27.0.0%20(build%202700)-FF2D55?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v27.1.0%20(build%202710)-FF2D55?style=for-the-badge)
 </div>
 
 ---

@@ -26,6 +26,7 @@ enum class SettingsDestinationKind {
     SCHEMA_CHOICE,        // Opens a specific Choice inside a schema section
     EQUALIZER_SCREEN,     // Opens the dedicated 7-band EQ & Presets screen
     DEVICES_HUB,          // Opens the dedicated Device Management center
+    MY_AURICULARS,        // Opens My Auriculars Headphone Control Center
     GESTURES_HUB,         // Opens the dedicated Independent Gesture Manager + Test Pad
     STORAGE_DIAGNOSTICS,  // Opens the granular Storage Breakdown + Diagnostics hub
     NOTIFICATIONS_ACCESS, // Opens Notifications & Accessibility hub
@@ -126,6 +127,15 @@ object SettingsArchitecture {
                     kind = SettingsDestinationKind.DEVICES_HUB,
                     sectionId = "dispositivos",
                     keywords = listOf("bluetooth", "auriculares", "parlante", "bateria", "hw", "modelo", "renombrar", "dispositivo")
+                ),
+                BubbleSubSection(
+                    id = "my_auriculars",
+                    groupLabel = "Dispositivos y Sesiones",
+                    title = "My Auriculars",
+                    subtitle = "Administra y personaliza tus auriculares",
+                    kind = SettingsDestinationKind.MY_AURICULARS,
+                    sectionId = "dispositivos",
+                    keywords = listOf("my auriculars", "auriculares", "headphones", "earbuds", "bluetooth", "bateria", "estuche", "espacial", "codec", "sonido", "gestos")
                 ),
                 BubbleSubSection(
                     id = "sesiones_activas",

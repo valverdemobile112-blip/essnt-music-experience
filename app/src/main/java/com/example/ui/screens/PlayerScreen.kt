@@ -145,6 +145,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -157,6 +158,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -173,9 +175,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -1720,7 +1724,7 @@ fun PlayerScreen(
                                 val lyricsKeyPreview = if (!isPureYt && track != null) track.id else activeYt?.let { "yt:${it.videoId}" }
                                 val previewLine = lyricsKeyPreview?.let { key ->
                                     val entry = state.lyricsMap[key]
-                                    val curSec = if (!isPureYt && track != null) state.positionMs / 1000f else state.ytPositionSec
+                                    val curSec = if (!isPureYt && track != null) state.positionMs / 1000f + 0.16f else state.ytPositionSec + 0.38f
                                     entry?.synced?.lastOrNull { it.at <= curSec }?.text?.takeIf { it.isNotBlank() }
                                 }
                                 Row(
@@ -3207,9 +3211,53 @@ private fun LyricsView(
 
     val synced = lyrics?.synced
     if (synced != null && synced.isNotEmpty()) {
-        // Slight lookahead (+0.18s) keeps each verse synced right as the vocalist enters,
-        // while yielding cleanly whenever the user manually scrolls through the lyrics.
-        val activeIdx = synced.indexOfLast { it.at <= positionSecFloat + 0.18f }
+        // 60fps smooth clock interpolation anchored to the real playback position.
+        // Snaps immediately on seeks, pauses cleanly when playback stops, and never drifts unchecked.
+        val isYouTubeSource = lyricsKey.startsWith("yt:")
+        val syncLeadSec = if (isYouTubeSource) 0.38f else 0.16f
+        val clockAnchor = remember(lyricsKey) {
+            object {
+                var basePosSec: Float = positionSecFloat
+                var baseNanos: Long = SystemClock.elapsedRealtimeNanos()
+            }
+        }
+        var smoothPosSec by remember(lyricsKey) { mutableFloatStateOf(positionSecFloat) }
+
+        LaunchedEffect(positionSecFloat, lyricsKey, isPlaying) {
+            val now = SystemClock.elapsedRealtimeNanos()
+            val predictedNow = if (isPlaying) {
+                clockAnchor.basePosSec + ((now - clockAnchor.baseNanos).coerceAtLeast(0L) / 1_000_000_000f).coerceAtMost(0.65f)
+            } else positionSecFloat
+            val drift = abs(positionSecFloat - predictedNow)
+            // Always snap immediately on pause, seek (> 0.45s jump), or initial sync
+            if (!isPlaying || drift > 0.45f || positionSecFloat < predictedNow - 0.12f) {
+                clockAnchor.basePosSec = positionSecFloat
+                clockAnchor.baseNanos = now
+                smoothPosSec = positionSecFloat
+            } else {
+                // Smooth anchor update without jumping backwards slightly on jittery IPC polls
+                clockAnchor.basePosSec = (positionSecFloat * 0.65f + predictedNow * 0.35f)
+                clockAnchor.baseNanos = now
+            }
+        }
+
+        LaunchedEffect(lyricsKey, isPlaying) {
+            if (!isPlaying) {
+                smoothPosSec = positionSecFloat
+                return@LaunchedEffect
+            }
+            while (true) {
+                withFrameNanos {
+                    val elapsedSec = ((SystemClock.elapsedRealtimeNanos() - clockAnchor.baseNanos)
+                        .coerceAtLeast(0L) / 1_000_000_000f)
+                        .coerceAtMost(0.55f)
+                    smoothPosSec = (clockAnchor.basePosSec + elapsedSec).coerceAtLeast(0f)
+                }
+            }
+        }
+
+        val calibratedPos = smoothPosSec + syncLeadSec
+        val activeIdx = synced.indexOfLast { it.at <= calibratedPos }
         LaunchedEffect(lyricsKey, activeIdx) {
             if (activeIdx >= 0) {
                 while (true) {
@@ -3285,76 +3333,96 @@ private fun LyricsView(
                     val translatedText = if (translationEnabled) translatedLines?.getOrNull(i) else null
                     val showTranslation = !translatedText.isNullOrBlank() &&
                         !translatedText.equals(line.text.trim(), ignoreCase = true)
-                    // Single smooth breathing swell ONCE when this line becomes active, then calm settle
-                    val breathWave = remember(lyricsKey, i) { Animatable(0f) }
+                    // Full-line elevation arrival animation: lifts smoothly upward into stage focus when active
+                    val liftAnim = remember(lyricsKey, i) { Animatable(0f) }
 
                     LaunchedEffect(isActive, isPlaying) {
                         if (isActive) {
                             if (isPlaying) {
-                                breathWave.snapTo(0f)
-                                breathWave.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
-                                )
-                                breathWave.animateTo(
-                                    targetValue = 0.28f,
-                                    animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                                liftAnim.snapTo(0.15f)
+                                liftAnim.animateTo(
+                                    targetValue = 1.0f,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 280f)
                                 )
                             } else {
-                                breathWave.animateTo(0.28f, tween(220))
+                                liftAnim.animateTo(0.92f, tween(220))
                             }
                         } else {
-                            breathWave.animateTo(0f, tween(260))
+                            liftAnim.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
                         }
                     }
 
-                    val targetScale = if (isActive) 1.0f + (breathWave.value * 0.065f) else 0.96f
+                    val targetScale = if (isActive) 1.0f + (liftAnim.value * 0.055f) else 0.96f
+                    val elevationOffsetPx = with(density) {
+                        val dpLift = when {
+                            isActive -> lerp(8.dp, (-6).dp, liftAnim.value.coerceIn(0f, 1.15f))
+                            isPast -> (-2).dp
+                            else -> 6.dp
+                        }
+                        dpLift.toPx()
+                    }
                     val alpha by animateFloatAsState(
                         targetValue = when {
                             isActive -> 1f
                             isPast -> 0.34f
-                            else -> 0.50f
+                            else -> 0.44f
                         },
-                        animationSpec = tween(260),
+                        animationSpec = tween(240),
                         label = "lyricAlpha"
                     )
                     val startPad by animateDpAsState(
-                        targetValue = if (isActive) 8.dp else 0.dp,
-                        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                        targetValue = if (isActive) 6.dp else 0.dp,
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
                         label = "lyricIndent"
                     )
 
                     val words = remember(line.text) { line.text.split(Regex("\\s+")).filter { it.isNotEmpty() } }
                     val nextLineAt = synced.getOrNull(i + 1)?.at ?: (line.at + 4.2f)
-                    val lineDuration = (nextLineAt - line.at).coerceAtLeast(0.8f)
-                    val elapsedInLine = (positionSecFloat - line.at).coerceAtLeast(0f)
-                    val lineProgress = (elapsedInLine / lineDuration).coerceIn(0f, 1f)
+                    val lineDuration = (nextLineAt - line.at).coerceAtLeast(0.75f)
+                    val vocalDuration = (lineDuration * 0.88f).coerceAtLeast(0.55f)
+                    val elapsedInLine = (calibratedPos - line.at).coerceAtLeast(0f)
+                    val lineProgress = (elapsedInLine / vocalDuration).coerceIn(0f, 1f)
 
+                    // Direct word-by-word progressive illumination — NO underlines, NO boxes, NO rectangles,
+                    // constant FontWeight per line so glyphs never jitter or reflow horizontally.
                     val annotatedText = remember(line.text, isActive, isPast, lineProgress, words.size) {
                         buildAnnotatedString {
                             if (!isActive) {
-                                val c = OnArt.fg.copy(alpha = if (isPast) 0.34f else 0.44f)
-                                withStyle(SpanStyle(color = c)) {
+                                val c = OnArt.fg.copy(alpha = if (isPast) 0.34f else 0.42f)
+                                withStyle(
+                                    SpanStyle(
+                                        color = c,
+                                        textDecoration = TextDecoration.None
+                                    )
+                                ) {
                                     append(line.text)
                                 }
                             } else {
+                                val count = words.size.coerceAtLeast(1)
                                 words.forEachIndexed { wIdx, word ->
-                                    val wordStart = wIdx.toFloat() / words.size.coerceAtLeast(1)
-                                    val wordEnd = (wIdx + 1).toFloat() / words.size.coerceAtLeast(1)
-                                    val (wordColor, wordWeight) = when {
-                                        lineProgress >= wordEnd -> {
-                                            Color.White to FontWeight.Black
-                                        }
-                                        lineProgress < wordStart -> {
-                                            OnArt.fg.copy(alpha = 0.40f) to FontWeight.Bold
-                                        }
-                                        else -> {
-                                            val wFrac = ((lineProgress - wordStart) / (wordEnd - wordStart)).coerceIn(0f, 1f)
-                                            val r = androidx.compose.ui.graphics.lerp(OnArt.fg.copy(alpha = 0.40f), Color.White, wFrac)
-                                            r to if (wFrac > 0.4f) FontWeight.Black else FontWeight.Bold
-                                        }
+                                    val wordStart = wIdx.toFloat() / count
+                                    val wordEnd = (wIdx + 1).toFloat() / count
+                                    val wordFrac = ((lineProgress - wordStart) / (wordEnd - wordStart)).coerceIn(0f, 1f)
+                                    val smoothFrac = wordFrac * wordFrac * (3f - 2f * wordFrac)
+                                    val pendingColor = OnArt.fg.copy(alpha = 0.36f)
+                                    val activeColor = Color.White
+                                    val litColor = androidx.compose.ui.graphics.lerp(pendingColor, activeColor, smoothFrac)
+                                    val glyphGlow = if (smoothFrac > 0.1f) {
+                                        Shadow(
+                                            color = Color.White.copy(alpha = 0.32f * smoothFrac),
+                                            offset = Offset(0f, 0f),
+                                            blurRadius = 14f * smoothFrac
+                                        )
+                                    } else {
+                                        null
                                     }
-                                    withStyle(SpanStyle(color = wordColor, fontWeight = wordWeight)) {
+                                    withStyle(
+                                        SpanStyle(
+                                            color = litColor,
+                                            textDecoration = TextDecoration.None,
+                                            shadow = glyphGlow
+                                        )
+                                    ) {
                                         append(word)
                                     }
                                     if (wIdx < words.lastIndex) {
@@ -3368,18 +3436,31 @@ private fun LyricsView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .zIndex(if (isActive) 2f else 0f)
                             .graphicsLayer {
+                                translationY = elevationOffsetPx
                                 scaleX = targetScale
                                 scaleY = targetScale
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                             }
                             .clickable { onSeek(line.at.toInt()) }
-                            .padding(start = startPad, top = 5.dp, bottom = 5.dp, end = 6.dp)
+                            .padding(start = startPad, top = 6.dp, bottom = 6.dp, end = 6.dp)
                     ) {
                         Text(
                             text = annotatedText,
-                            fontSize = if (isActive) fontSize * 1.06f else fontSize,
-                            lineHeight = (if (isActive) fontSize * 1.06f else fontSize) * 1.24f
+                            style = TextStyle(
+                                fontSize = if (isActive) fontSize * 1.04f else fontSize,
+                                lineHeight = (if (isActive) fontSize * 1.04f else fontSize) * 1.24f,
+                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                textDecoration = TextDecoration.None,
+                                shadow = if (isActive && liftAnim.value > 0.2f) {
+                                    Shadow(
+                                        color = Color.Black.copy(alpha = 0.30f * liftAnim.value),
+                                        offset = Offset(0f, 6f * liftAnim.value),
+                                        blurRadius = 16f
+                                    )
+                                } else null
+                            )
                         )
                         if (showTranslation) {
                             Spacer(modifier = Modifier.height(3.dp))
@@ -3388,7 +3469,8 @@ private fun LyricsView(
                                 fontSize = (fontSize.value * 0.62f).sp,
                                 lineHeight = (fontSize.value * 0.80f).sp,
                                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                                color = OnArt.fg.copy(alpha = (alpha * 0.82f).coerceIn(0.28f, 0.9f))
+                                color = OnArt.fg.copy(alpha = (alpha * 0.82f).coerceIn(0.28f, 0.9f)),
+                                textDecoration = TextDecoration.None
                             )
                         }
                     }

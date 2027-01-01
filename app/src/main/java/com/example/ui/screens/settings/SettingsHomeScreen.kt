@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.HorizontalDivider
@@ -71,7 +72,8 @@ fun SettingsHomeScreen(
     onBack: () -> Unit,
     onOpenBubble: (String) -> Unit,
     onOpenSubSection: (String, BubbleSubSection) -> Unit,
-    onOpenUpdater: () -> Unit
+    onOpenUpdater: () -> Unit,
+    onOpenMyAuriculars: () -> Unit = {}
 ) {
     BackHandler {
         onBack()
@@ -273,6 +275,63 @@ fun SettingsHomeScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // Dedicated My Auriculars Headphone Control Center Entry Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = visuals.surface,
+                    border = BorderStroke(1.dp, visuals.border),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(onClick = onOpenMyAuriculars)
+                        .testTag("settings_my_auriculars_card")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White)
+                                .border(0.8.dp, Color(0xFFE6E9EF), RoundedCornerShape(16.dp))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = "My Auriculars",
+                                tint = Color(0xFF141820),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "My Auriculars",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = "Administra y personaliza tus auriculares",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = visuals.mutedForeground
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = visuals.mutedForeground
+                        )
                     }
                 }
             }

@@ -3496,6 +3496,43 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun removeBatchFromPlaylist(
+        playlistId: String,
+        localTrackIds: Set<String>,
+        ytVideoIds: Set<String>
+    ) {
+        if (localTrackIds.isEmpty() && ytVideoIds.isEmpty()) return
+        val before = _state.value.playlists
+        var removedCount = 0
+        var updated: Playlist? = null
+        _state.update { s ->
+            s.copy(playlists = s.playlists.map { pl ->
+                if (pl.id == playlistId) {
+                    val newLocal = pl.trackIds.filterNot { it in localTrackIds }
+                    val newYt = pl.ytTracks.filterNot { it.videoId in ytVideoIds }
+                    removedCount = (pl.trackIds.size - newLocal.size) + (pl.ytTracks.size - newYt.size)
+                    pl.copy(trackIds = newLocal, ytTracks = newYt).also { updated = it }
+                } else pl
+            })
+        }
+        persistLater()
+        val pl = updated
+        if (pl != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+            viewModelScope.launch { cloudRepo.upsertPlaylist(pl) }
+        }
+        if (removedCount > 0) {
+            val label = if (removedCount == 1) "1 canción quitada" else "$removedCount canciones quitadas"
+            showToast(label, "Deshacer") {
+                _state.update { it.copy(playlists = before) }
+                persistLater()
+                val restored = before.firstOrNull { it.id == playlistId }
+                if (restored != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)) {
+                    viewModelScope.launch { cloudRepo.upsertPlaylist(restored) }
+                }
+            }
+        }
+    }
+
     fun addYouTubeToLocalPlaylist(playlistId: String, yt: YouTubeTrack): Boolean {
         val target = _state.value.playlists.firstOrNull { it.id == playlistId } ?: return false
         if (target.ytTracks.any { it.videoId == yt.videoId }) return false

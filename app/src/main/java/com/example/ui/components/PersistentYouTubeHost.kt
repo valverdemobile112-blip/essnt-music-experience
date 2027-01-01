@@ -1248,7 +1248,7 @@ private fun buildYouTubePlayerHtml(
                 } catch (_) {}
               };
 
-              // Calm 250ms polling loop (4 Hz) for progress sync, ended detection, and API boot retry.
+              // High-precision 100ms polling loop (10 Hz) for real-time progress and fluid lyrics sync.
               setInterval(function() {
                 if (!window.EssntYtBridge) return;
                 var now = Date.now();
@@ -1293,7 +1293,7 @@ private fun buildYouTubePlayerHtml(
                     }
                   }
                 } catch (_) {}
-              }, 250);
+              }, 100);
             </script>
           </body>
         </html>
