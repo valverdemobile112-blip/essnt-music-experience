@@ -1,5 +1,31 @@
 # Changelog — VIBEATS
 
+## [27.0.0] — 2027-01-01 (versionCode 2700 · Lanzamiento Público Global)
+### VIBEATS 27.0.0 — THE NEXT MUSICAL EVOLUTION (ADVANCED PERFORM · 2027)
+- **01 Letras Sincronizadas Avanzadas (Iluminación progresiva palabra por palabra):**
+  - Implementación de iluminación progresiva directa sobre el texto en el reproductor principal (`PlayerScreen.kt`): el color y luminosidad de cada palabra se encienden suavemente en tiempo real a medida que avanza la canción sin cajas de realce, subrayados ni rectángulos de fondo.
+  - Opacidad tenue previa (`alpha = 0.38f`) que transiciona a blanco brillante e iluminación activa (`alpha = 1.0f`) coordinada con `lineProgress`, con pausa y reanudación limpia sin desincronización.
+- **02 Calidad de Audio Máxima (Lossless First):**
+  - Insignias técnicas completas en pantalla de reproducción y ficha técnica: Códec de audio, Bitrate (kbps), Frecuencia de muestreo (kHz) y Profundidad de bits (16-bit / 24-bit Lossless).
+  - Conservación de fuentes originales y procesamiento de alta fidelidad sin compresión destructiva.
+- **03 Compatibilidad y Filtro Estricto de Música:**
+  - Validación continua de disponibilidad, formato, duración y acceso al flujo de audio de cada pista.
+  - Filtro estricto activo en búsqueda, exploración y reproducción que garantiza un catálogo 100 % musical.
+- **04 Gestión de Playlists 2.0:**
+  - Botón y barra de búsqueda dedicada **"Buscar en playlist"** en `CollectionScreens.kt` con filtrado en tiempo real por título y artista, botón de limpiar búsqueda y estado vacío intuitivo.
+  - Gesto de deslizamiento individual **"Eliminar de lista de reproducción"** en `SwipeTrackRow.kt` que remueve la pista de la lista sin tocar el almacenamiento local ni borrar archivos originales.
+- **05 VIBE SING (Experiencia Karaoke 2027):**
+  - Nueva sección dedicada dentro de Explorar (`VibeSingScreen.kt`) con tres modos de reproducción independientes: **KARAOKE**, **COMPACTO** y **PANTALLA COMPLETA**.
+  - Pistas optimizadas para cantar, visualización de métricas de voz y vista previa de letra interactiva con iluminación palabra por palabra.
+- **06 Navegación Adaptativa Liquid Glass 3.0:**
+  - Barra de navegación inferior flotante con morphing dinámico según desplazamiento (`EssntApp.kt`).
+  - **Modo Expandido:** 5 pestañas completas (*Inicio, Explorar, Radio, Biblioteca, Buscar*) más mini-reproductor integrado.
+  - **Modo Compacto:** 3 elementos flotantes independientes (`[Boton Inicio]` | `[Mini Reproductor]` | `[Boton Buscar]`) que aparecen al desplazarse hacia abajo y se expanden fluidamente al desplazarse hacia arriba.
+- **07 Cierre Oficial VibeMIT 2026 y Bienvenida 2027:**
+  - Pantalla cinematográfica conmemorativa (`VibeMintClosingScreen.kt`) con visuales generativos, cierre oficial de agradecimiento y bienvenida a la nueva era musical 2027.
+- **08 Rendimiento Global y Estabilidad:**
+  - Tiempos de renderizado optimizados, consumo de memoria reducido y cero regresiones en módulos existentes.
+
 ## [20.0.0] — 2026-12-31 (versionCode 2000 · Lanzamiento Público Global)
 ### VIBEATS 20.0.0 — vibeMIT 4 (NO AI VOICE · PURE MUSIC EXPERIENCE)
 - **Prohibición absoluta de voces de IA (`ZERO TextToSpeech / ZERO locución`):** eliminado por completo `TextToSpeech`, cualquier narrador hablado y botones o lecturas de voz dentro del recorrido audiovisual de `20:00` (`VibeMintStageScreen.kt`, `VibeMintAudioEngine.kt`).

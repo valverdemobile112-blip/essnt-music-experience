@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +61,8 @@ fun ExploreScreen(
     bottomPadding: Dp,
     onOpenGenre: (String) -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenVibeSing: () -> Unit,
+    onOpenVibeMintClosing: () -> Unit,
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
     onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
@@ -115,7 +119,75 @@ fun ExploreScreen(
             }
         }
 
-        // Genres Grid (2 columns) — tapping loads real YouTube Music tracks for that genre
+        // V27.0.0 Special Features Banners: Vibe Sing & VibeMIT 2026/2027
+        item {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 20.dp)
+            ) {
+                // Vibe Sing Banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF6D28D9), Color(0xFFD946EF), Color(0xFFFF1EB8))
+                            )
+                        )
+                        .clickable(onClick = onOpenVibeSing)
+                        .padding(18.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Text("VIBE SING · 2027", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                            }
+                            Text("Karaoke Inteligente", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black), color = Color.White)
+                            Text("Sincronización palabra por palabra", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+                        }
+                    }
+                }
+
+                // VibeMIT Closing & Welcome Banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF0F2C6B), Color(0xFF4F46E5), Color(0xFF9333EA))
+                            )
+                        )
+                        .clickable(onClick = onOpenVibeMintClosing)
+                        .padding(18.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF00E5FF), modifier = Modifier.size(18.dp))
+                                Text("CIERRE VIBEMIT 2026", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color(0xFF00E5FF))
+                            }
+                            Text("Bienvenido 2027", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black), color = Color.White)
+                            Text("Video cinematográfico oficial", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        // Genres Grid (2 columns)
         item {
             SectionTitle(title = "Géneros y categorías")
             val genreChunks = remember { Catalog.genres.chunked(2) }
@@ -151,65 +223,6 @@ fun ExploreScreen(
                                 )
                             }
                         }
-                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-
-        // Tendencias / Éxitos reales de YouTube Music
-        item {
-            SectionTitle(
-                title = "Tendencias y éxitos",
-                action = "Actualizar",
-                onAction = onRetryHomeCharts
-            )
-        }
-        when {
-            state.homeChartsLoading && state.homeCharts.isEmpty() -> {
-                item {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
-                    ) {
-                        CircularProgressIndicator(color = visuals.foreground, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                        Text("Cargando éxitos en vivo…", style = MaterialTheme.typography.bodyMedium, color = visuals.mutedForeground)
-                    }
-                }
-            }
-            state.homeCharts.isEmpty() -> {
-                item {
-                    EmptyState(
-                        icon = Icons.Rounded.VideoLibrary,
-                        title = "Sin tendencias disponibles",
-                        body = state.homeChartsError ?: "Verifica YOUTUBE_API_KEY en Secrets y vuelve a intentar.",
-                        actionLabel = "Reintentar",
-                        onAction = onRetryHomeCharts
-                    )
-                }
-            }
-            else -> {
-                itemsIndexed(state.homeCharts, key = { _, t -> "explore-${t.videoId}" }) { i, yt ->
-                    SwipeTrackRow(
-                        state = state,
-                        onSwipePlayNext = { onPlayYouTubeNext(yt) },
-                        onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
-                    ) {
-                        YouTubeTrackRow(
-                            track = yt,
-                            rank = i + 1,
-                            isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                            onClick = { onPlayYouTubeQueue(state.homeCharts, i, "Tendencias · YouTube") },
-                            onLyrics = {
-                                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                                onFetchLyricsForYouTube(title, artist)
-                            },
-                            onMore = { onOpenYouTubeTrackMenu(yt) },
-                            onOpenExternal = {
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
-                            }
-                        )
                     }
                 }
             }

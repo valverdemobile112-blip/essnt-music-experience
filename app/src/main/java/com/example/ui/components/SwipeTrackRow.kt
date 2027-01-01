@@ -176,7 +176,7 @@ fun SwipeTrackRow(
                     )
                 } else if (dir == SwipeToDismissBoxValue.EndToStart && showLeftVisual) {
                     Text(
-                        text = if (leftActionRemove) "Eliminar" else "Añadir a lista",
+                        text = if (leftActionRemove) "Eliminar de lista de reproducción" else "Añadir a lista",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = fgColor
                     )

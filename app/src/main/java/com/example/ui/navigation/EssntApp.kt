@@ -157,8 +157,11 @@ import com.example.ui.theme.extractAmbientCoverColors
 import com.example.ui.theme.parseHexColor
 import com.example.vibeai.VibeAiNavigationBridge
 import com.example.vibeai.ui.VibeAiHostScreen
+import com.example.data.YouTubeTrack
+import com.example.vibemint.VibeMintClosingScreen
 import com.example.vibemint.VibeMintStageScreen
 import com.example.vibemint.VibeMintWebViewScreen
+import com.example.vibemint.VibeSingScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -214,6 +217,8 @@ sealed class Route {
     data object SettingsAccountHub : Route()
     data object VibeAi : Route()
     data object VibeMint3 : Route()
+    data object VibeSing : Route()
+    data object VibeMintClosing : Route()
 }
 
 @Composable
@@ -633,6 +638,8 @@ fun EssntApp(
                                 bottomPadding = effectiveBottomPadding,
                                 onOpenGenre = { push(Route.Genre(it)) },
                                 onOpenSearch = { currentTab = MainTab.SEARCH },
+                                onOpenVibeSing = { push(Route.VibeSing) },
+                                onOpenVibeMintClosing = { push(Route.VibeMintClosing) },
                                 onPlayYouTubeQueue = { list, i, src ->
                                     store.playYouTubeQueue(list, i, src)
                                 },
@@ -739,6 +746,17 @@ fun EssntApp(
                 onOpenVibeMint3 = { push(Route.VibeMint3) }
             )
             is Route.VibeMint3 -> VibeMintWebViewScreen(
+                state = state,
+                onClose = { pop() }
+            )
+            is Route.VibeSing -> VibeSingScreen(
+                state = state,
+                onClose = { pop() },
+                onPlayYouTubeQueue = { list: List<YouTubeTrack>, i: Int, src: String -> store.playYouTubeQueue(list, i, src) },
+                onTogglePlay = { store.togglePlay() },
+                onNext = { store.next() }
+            )
+            is Route.VibeMintClosing -> VibeMintClosingScreen(
                 state = state,
                 onClose = { pop() }
             )
@@ -1254,8 +1272,9 @@ fun EssntApp(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        CollapsedSearchNavButton(
-                            onSearch = { currentTab = MainTab.SEARCH }
+                        CollapsedHomeNavButton(
+                            isSelected = currentTab == MainTab.HOME,
+                            onHome = { currentTab = MainTab.HOME }
                         )
                         if (showMiniPlayer) {
                             MiniPlayerBar(
@@ -1270,9 +1289,12 @@ fun EssntApp(
                                         miniPlayerBounds = coords.boundsInRoot()
                                     }
                             )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
-                        CollapsedPlusNavButton(
-                            onExpand = { navCollapsed = false }
+                        CollapsedSearchNavButton(
+                            isSelected = currentTab == MainTab.SEARCH,
+                            onSearch = { currentTab = MainTab.SEARCH }
                         )
                     }
                 } else {
@@ -1614,9 +1636,23 @@ fun EssntApp(
 
 @Composable
 private fun CollapsedSearchNavButton(
+    isSelected: Boolean = false,
     onSearch: () -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
+    val pillColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            if (visuals.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.12f)
+        } else Color.Transparent,
+        animationSpec = tween(220),
+        label = "collapsedSearchPill"
+    )
+    val itemTint by animateColorAsState(
+        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.78f),
+        animationSpec = tween(200),
+        label = "collapsedSearchTint"
+    )
+
     LiquidGlassSurface(
         shape = CircleShape,
         navTranslucent = true,
@@ -1629,12 +1665,15 @@ private fun CollapsedSearchNavButton(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(pillColor)
         ) {
             Icon(
-                imageVector = Icons.Rounded.Search,
+                imageVector = if (isSelected) Icons.Rounded.Search else Icons.Outlined.Search,
                 contentDescription = "Buscar",
-                tint = visuals.foreground,
+                tint = itemTint,
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -1642,29 +1681,46 @@ private fun CollapsedSearchNavButton(
 }
 
 @Composable
-private fun CollapsedPlusNavButton(
-    onExpand: () -> Unit
+private fun CollapsedHomeNavButton(
+    isSelected: Boolean = false,
+    onHome: () -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
+    val pillColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            if (visuals.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.12f)
+        } else Color.Transparent,
+        animationSpec = tween(220),
+        label = "collapsedHomePill"
+    )
+    val itemTint by animateColorAsState(
+        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.78f),
+        animationSpec = tween(200),
+        label = "collapsedHomeTint"
+    )
+
     LiquidGlassSurface(
         shape = CircleShape,
         navTranslucent = true,
         elevation = 18.dp,
         modifier = Modifier
             .size(54.dp)
-            .semantics { contentDescription = "Expandir navegación" }
-            .clickable(onClick = onExpand)
-            .testTag("collapsed_nav_expand_button")
+            .semantics { contentDescription = "Ir a Inicio" }
+            .clickable(onClick = onHome)
+            .testTag("collapsed_nav_home_button")
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(pillColor)
         ) {
             Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = "Expandir barra de navegación",
-                tint = visuals.foreground,
-                modifier = Modifier.size(26.dp)
+                imageVector = if (isSelected) Icons.Rounded.Home else Icons.Outlined.Home,
+                contentDescription = "Inicio",
+                tint = itemTint,
+                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -1673,66 +1729,120 @@ private fun CollapsedPlusNavButton(
 @Composable
 private fun FloatingLiquidGlassNavBar(
     selected: MainTab,
-    onSelect: (MainTab) -> Unit
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val visuals = LocalEssntVisuals.current
-    LiquidGlassSurface(
-        shape = RoundedCornerShape(34.dp),
-        navTranslucent = true,
-        elevation = 20.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(68.dp)
-            .testTag("floating_bottom_nav")
+    val primaryTabs = remember {
+        listOf(MainTab.HOME, MainTab.EXPLORE, MainTab.RADIO, MainTab.LIBRARY)
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
+        // Main 4-tab capsule (Home, Explore, Radio, Library)
+        LiquidGlassSurface(
+            shape = RoundedCornerShape(34.dp),
+            navTranslucent = true,
+            elevation = 20.dp,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .weight(1f)
+                .height(68.dp)
+                .testTag("floating_bottom_nav")
         ) {
-            MainTab.entries.forEach { tab ->
-                val isSelected = tab == selected
-                val pillColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        if (visuals.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.11f)
-                    } else Color.Transparent,
-                    animationSpec = tween(220),
-                    label = "navPill"
-                )
-                val itemTint by animateColorAsState(
-                    targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
-                    animationSpec = tween(200),
-                    label = "navTint"
-                )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(56.dp)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(pillColor)
-                        .clickable { onSelect(tab) }
-                        .testTag("nav_tab_${tab.name.lowercase()}")
-                ) {
-                    Icon(
-                        imageVector = if (isSelected) tab.selectedIcon else tab.icon,
-                        contentDescription = tab.label,
-                        tint = itemTint,
-                        modifier = Modifier.size(22.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                primaryTabs.forEach { tab ->
+                    val isSelected = tab == selected
+                    val pillColor by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            if (visuals.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.11f)
+                        } else Color.Transparent,
+                        animationSpec = tween(220),
+                        label = "navPill"
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = itemTint,
-                        maxLines = 1
+                    val itemTint by animateColorAsState(
+                        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
+                        animationSpec = tween(200),
+                        label = "navTint"
                     )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(pillColor)
+                            .clickable { onSelect(tab) }
+                            .testTag("nav_tab_${tab.name.lowercase()}")
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) tab.selectedIcon else tab.icon,
+                            contentDescription = tab.label,
+                            tint = itemTint,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = itemTint,
+                            maxLines = 1
+                        )
+                    }
                 }
+            }
+        }
+
+        // Search Button OUTSIDE the main capsule (as shown in reference image)
+        val isSearchSelected = selected == MainTab.SEARCH
+        val searchPillColor by animateColorAsState(
+            targetValue = if (isSearchSelected) {
+                if (visuals.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.11f)
+            } else Color.Transparent,
+            animationSpec = tween(220),
+            label = "navSearchPill"
+        )
+        val searchTint by animateColorAsState(
+            targetValue = if (isSearchSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
+            animationSpec = tween(200),
+            label = "navSearchTint"
+        )
+
+        LiquidGlassSurface(
+            shape = CircleShape,
+            navTranslucent = true,
+            elevation = 20.dp,
+            modifier = Modifier
+                .size(68.dp)
+                .semantics { contentDescription = "Buscar" }
+                .clickable { onSelect(MainTab.SEARCH) }
+                .testTag("floating_search_button")
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(searchPillColor)
+            ) {
+                Icon(
+                    imageVector = if (isSearchSelected) Icons.Rounded.Search else Icons.Outlined.Search,
+                    contentDescription = "Buscar",
+                    tint = searchTint,
+                    modifier = Modifier.size(26.dp)
+                )
             }
         }
     }

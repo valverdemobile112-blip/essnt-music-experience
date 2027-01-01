@@ -172,9 +172,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -3321,6 +3324,47 @@ private fun LyricsView(
                         label = "lyricIndent"
                     )
 
+                    val words = remember(line.text) { line.text.split(Regex("\\s+")).filter { it.isNotEmpty() } }
+                    val nextLineAt = synced.getOrNull(i + 1)?.at ?: (line.at + 4.2f)
+                    val lineDuration = (nextLineAt - line.at).coerceAtLeast(0.8f)
+                    val elapsedInLine = (positionSecFloat - line.at).coerceAtLeast(0f)
+                    val lineProgress = (elapsedInLine / lineDuration).coerceIn(0f, 1f)
+
+                    val annotatedText = remember(line.text, isActive, isPast, lineProgress, words.size) {
+                        buildAnnotatedString {
+                            if (!isActive) {
+                                val c = OnArt.fg.copy(alpha = if (isPast) 0.34f else 0.44f)
+                                withStyle(SpanStyle(color = c)) {
+                                    append(line.text)
+                                }
+                            } else {
+                                words.forEachIndexed { wIdx, word ->
+                                    val wordStart = wIdx.toFloat() / words.size.coerceAtLeast(1)
+                                    val wordEnd = (wIdx + 1).toFloat() / words.size.coerceAtLeast(1)
+                                    val (wordColor, wordWeight) = when {
+                                        lineProgress >= wordEnd -> {
+                                            Color.White to FontWeight.Black
+                                        }
+                                        lineProgress < wordStart -> {
+                                            OnArt.fg.copy(alpha = 0.40f) to FontWeight.Bold
+                                        }
+                                        else -> {
+                                            val wFrac = ((lineProgress - wordStart) / (wordEnd - wordStart)).coerceIn(0f, 1f)
+                                            val r = androidx.compose.ui.graphics.lerp(OnArt.fg.copy(alpha = 0.40f), Color.White, wFrac)
+                                            r to if (wFrac > 0.4f) FontWeight.Black else FontWeight.Bold
+                                        }
+                                    }
+                                    withStyle(SpanStyle(color = wordColor, fontWeight = wordWeight)) {
+                                        append(word)
+                                    }
+                                    if (wIdx < words.lastIndex) {
+                                        append(" ")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3333,11 +3377,9 @@ private fun LyricsView(
                             .padding(start = startPad, top = 5.dp, bottom = 5.dp, end = 6.dp)
                     ) {
                         Text(
-                            text = line.text,
+                            text = annotatedText,
                             fontSize = if (isActive) fontSize * 1.06f else fontSize,
-                            lineHeight = (if (isActive) fontSize * 1.06f else fontSize) * 1.24f,
-                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
-                            color = OnArt.fg.copy(alpha = alpha)
+                            lineHeight = (if (isActive) fontSize * 1.06f else fontSize) * 1.24f
                         )
                         if (showTranslation) {
                             Spacer(modifier = Modifier.height(3.dp))

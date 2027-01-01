@@ -40,8 +40,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -220,6 +223,22 @@ fun PlaylistScreen(
     } else null
     val activeTitle = state.activeYouTubeTrack?.title ?: state.currentTrack?.title
 
+    var playlistSearchQuery by remember { mutableStateOf("") }
+    val filteredTracks = remember(songs, playlistSearchQuery) {
+        if (playlistSearchQuery.isBlank()) songs
+        else songs.filter {
+            it.title.contains(playlistSearchQuery, ignoreCase = true) ||
+            Catalog.artistNames(it).contains(playlistSearchQuery, ignoreCase = true)
+        }
+    }
+    val filteredYtTracks = remember(ytSongs, playlistSearchQuery) {
+        if (playlistSearchQuery.isBlank()) ytSongs
+        else ytSongs.filter {
+            it.title.contains(playlistSearchQuery, ignoreCase = true) ||
+            it.channelTitle.contains(playlistSearchQuery, ignoreCase = true)
+        }
+    }
+
     CollectionTemplate(
         state = state,
         title = pl.title,
@@ -253,8 +272,10 @@ fun PlaylistScreen(
                 }
             }
         },
-        tracks = songs,
-        ytTracks = ytSongs,
+        tracks = filteredTracks,
+        ytTracks = filteredYtTracks,
+        searchQuery = playlistSearchQuery,
+        onSearchQueryChange = { playlistSearchQuery = it },
         canRemoveItems = isMine,
         currentTrackId = state.currentTrackId,
         bottomPadding = bottomPadding,
@@ -323,6 +344,8 @@ private fun CollectionTemplate(
     onSwipeAddLocal: (String) -> Unit = {},
     onSwipePlayNextYt: (YouTubeTrack) -> Unit = {},
     onSwipeRemoveYt: (String) -> Unit = {},
+    searchQuery: String = "",
+    onSearchQueryChange: ((String) -> Unit)? = null,
     emptyAction: (() -> Unit)? = null
 ) {
     val visuals = LocalEssntVisuals.current
@@ -421,18 +444,54 @@ private fun CollectionTemplate(
                         Spacer(modifier = Modifier.weight(0.2f))
                     }
                     Spacer(modifier = Modifier.height(16.dp))
+                    if (onSearchQueryChange != null) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = { Text("BUSCAR EN PLAYLIST", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = visuals.mutedForeground) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = "Buscar en playlist", tint = visuals.mutedForeground, modifier = Modifier.size(20.dp))
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { onSearchQueryChange("") }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda", tint = visuals.foreground, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = visuals.accent,
+                                unfocusedBorderColor = visuals.glassBorder
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 
             if (!hasAnyItems) {
                 item {
-                    EmptyState(
-                        icon = Icons.Rounded.MusicNote,
-                        title = "Lista vacía",
-                        body = "Añade canciones desde el menú de tres puntitos de cualquier canción.",
-                        actionLabel = if (emptyAction != null) "Explorar música" else null,
-                        onAction = emptyAction
-                    )
+                    if (searchQuery.isNotBlank()) {
+                        EmptyState(
+                            icon = Icons.Rounded.Search,
+                            title = "Sin coincidencias en esta playlist",
+                            body = "No se encontraron canciones que coincidan con \"$searchQuery\".",
+                            actionLabel = "Restaurar lista completa",
+                            onAction = { onSearchQueryChange?.invoke("") }
+                        )
+                    } else {
+                        EmptyState(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Lista vacía",
+                            body = "Añade canciones desde el menú de tres puntitos de cualquier canción.",
+                            actionLabel = if (emptyAction != null) "Explorar música" else null,
+                            onAction = emptyAction
+                        )
+                    }
                 }
             } else {
                 itemsIndexed(tracks, key = { i, t -> "${t.id}-$i" }) { i, track ->

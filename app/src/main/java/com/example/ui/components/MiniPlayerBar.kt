@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.Catalog
 import com.example.data.EssntUiState
 import com.example.ui.theme.LocalEssntVisuals
@@ -66,7 +67,7 @@ fun MiniPlayerBar(
         animationSpec = tween(durationMillis = 220),
         label = "miniBarHeight"
     )
-    val artSize = if (compact) 36.dp else 42.dp
+    val artSize = if (compact) 38.dp else 42.dp
 
     val title = if (localTrack != null) localTrack.title else ytTrack!!.title
     val subtitle = if (localTrack != null) Catalog.artistNames(localTrack) else ytTrack!!.channelTitle
@@ -88,21 +89,21 @@ fun MiniPlayerBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(barHeight)
-                    .padding(start = if (compact) 9.dp else 10.dp, end = if (compact) 4.dp else 6.dp)
+                    .padding(start = if (compact) 8.dp else 10.dp, end = if (compact) 4.dp else 6.dp)
             ) {
                 if (state.isPureYouTubeSession && ytTrack != null) {
                     RemoteCoverImage(
                         url = ytTrack.thumbnailUrl,
                         highResVideoId = ytTrack.videoId,
                         size = artSize,
-                        radius = if (compact) 18.dp else 12.dp,
+                        radius = if (compact) 10.dp else 12.dp,
                         contentDescription = title
                     )
                 } else if (localTrack != null) {
                     CoverImage(
                         resId = Catalog.coverResOf(localTrack),
                         size = artSize,
-                        radius = if (compact) 18.dp else 12.dp,
+                        radius = if (compact) 10.dp else 12.dp,
                         contentDescription = title
                     )
                 }
@@ -112,21 +113,25 @@ fun MiniPlayerBar(
                         if (isExplicit && !compact) ExplicitBadge()
                         Text(
                             text = title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = if (compact) 13.sp else 14.sp
+                            ),
                             color = visuals.foreground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (!compact) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = visuals.mutedForeground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = if (compact) 11.sp else 12.sp,
+                            fontWeight = FontWeight.Normal
+                        ),
+                        color = visuals.mutedForeground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 IconButton(
                     onClick = onTogglePlay,
@@ -136,19 +141,21 @@ fun MiniPlayerBar(
                         imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.playing) "Pausar" else "Reproducir",
                         tint = visuals.foreground,
-                        modifier = Modifier.size(if (compact) 25.dp else 28.dp)
+                        modifier = Modifier.size(if (compact) 26.dp else 28.dp)
                     )
                 }
-                IconButton(
-                    onClick = onNext,
-                    modifier = Modifier.testTag("mini_next_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Siguiente",
-                        tint = visuals.foreground,
-                        modifier = Modifier.size(if (compact) 24.dp else 26.dp)
-                    )
+                if (!compact) {
+                    IconButton(
+                        onClick = onNext,
+                        modifier = Modifier.testTag("mini_next_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Siguiente",
+                            tint = visuals.foreground,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
             }
             if (localTrack != null || state.ytDuration > 0) {
