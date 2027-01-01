@@ -3229,14 +3229,14 @@ private fun LyricsView(
                 clockAnchor.basePosSec + ((now - clockAnchor.baseNanos).coerceAtLeast(0L) / 1_000_000_000f).coerceAtMost(0.65f)
             } else positionSecFloat
             val drift = abs(positionSecFloat - predictedNow)
-            // Always snap immediately on pause, seek (> 0.45s jump), or initial sync
-            if (!isPlaying || drift > 0.45f || positionSecFloat < predictedNow - 0.12f) {
+            // Always snap immediately on pause, seek (> 0.35s jump), backward correction, or initial sync
+            if (!isPlaying || drift > 0.35f || positionSecFloat < predictedNow - 0.08f) {
                 clockAnchor.basePosSec = positionSecFloat
                 clockAnchor.baseNanos = now
                 smoothPosSec = positionSecFloat
             } else {
                 // Smooth anchor update without jumping backwards slightly on jittery IPC polls
-                clockAnchor.basePosSec = (positionSecFloat * 0.65f + predictedNow * 0.35f)
+                clockAnchor.basePosSec = (positionSecFloat * 0.72f + predictedNow * 0.28f)
                 clockAnchor.baseNanos = now
             }
         }
@@ -3250,7 +3250,7 @@ private fun LyricsView(
                 withFrameNanos {
                     val elapsedSec = ((SystemClock.elapsedRealtimeNanos() - clockAnchor.baseNanos)
                         .coerceAtLeast(0L) / 1_000_000_000f)
-                        .coerceAtMost(0.55f)
+                        .coerceAtMost(0.45f)
                     smoothPosSec = (clockAnchor.basePosSec + elapsedSec).coerceAtLeast(0f)
                 }
             }
@@ -3258,8 +3258,11 @@ private fun LyricsView(
 
         val calibratedPos = smoothPosSec + syncLeadSec
         val activeIdx = synced.indexOfLast { it.at <= calibratedPos }
+        var lastAutoScrollTarget by remember(lyricsKey) { mutableStateOf(-1) }
         LaunchedEffect(lyricsKey, activeIdx) {
             if (activeIdx >= 0) {
+                val targetIndex = (activeIdx - 2).coerceAtLeast(0)
+                if (targetIndex == lastAutoScrollTarget) return@LaunchedEffect
                 while (true) {
                     val lastManual = scrollClock.lastManualAtMs
                     val elapsedSinceManual = SystemClock.elapsedRealtime() - lastManual
@@ -3273,8 +3276,9 @@ private fun LyricsView(
                     }
                     break
                 }
+                lastAutoScrollTarget = targetIndex
                 runCatching {
-                    listState.animateScrollToItem(index = (activeIdx - 2).coerceAtLeast(0))
+                    listState.animateScrollToItem(index = targetIndex)
                 }
             }
         }
@@ -3457,6 +3461,32 @@ private fun LyricsView(
                 .then(lyricsSwipeExitModifier)
                 .nestedScroll(revealScrollConnection)
         ) {
+            item(key = "$lyricsKey-plain-badge") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .clip(CircleShape)
+                        .background(OnArt.fill)
+                        .border(0.8.dp, OnArt.fg.copy(alpha = 0.20f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("lyrics_unsynced_badge")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FormatQuote,
+                        contentDescription = null,
+                        tint = OnArt.dim,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Letra sin sincronización temporal",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = OnArt.dim,
+                        maxLines = 1
+                    )
+                }
+            }
             itemsIndexed(plainLines, key = { i, _ -> "$lyricsKey-plain-$i" }) { _, lineText ->
                 Text(
                     text = lineText.ifEmpty { " " },

@@ -1034,23 +1034,29 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         val durationMs = (crossfadeSec.coerceIn(1, 12) * 1000L)
         val startElapsed = SystemClock.elapsedRealtime()
         fadeOutJob = viewModelScope.launch {
-            while (isActive) {
+            while (isActive && outgoingPlayer === player) {
                 val elapsed = SystemClock.elapsedRealtime() - startElapsed
                 val t = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 val targetVol = _state.value.volume
-                val v = (targetVol * cos(t * (PI / 2.0)).toFloat()).coerceIn(0f, 1f)
-                runCatching { outgoingPlayer?.setVolume(v, v) }
+                val gain = CrossfadeMath.outgoingGain(t)
+                val v = (targetVol * gain).coerceIn(0f, 1f)
+                runCatching { if (outgoingPlayer === player) player.setVolume(v, v) }
                 if (t >= 1f) break
-                delay(40L)
+                delay(32L)
             }
-            releaseOutgoingPlayer()
+            if (outgoingPlayer === player) {
+                releaseOutgoingPlayer()
+            }
         }
     }
 
     private fun releaseOutgoingPlayer() {
-        runCatching { outgoingPlayer?.stop() }
-        runCatching { outgoingPlayer?.release() }
+        val toRelease = outgoingPlayer
         outgoingPlayer = null
+        if (toRelease != null) {
+            runCatching { if (toRelease.isPlaying) toRelease.stop() }
+            runCatching { toRelease.release() }
+        }
     }
 
     private fun syncAudioEngine(track: Track?, play: Boolean, seekToSec: Int? = null) {
@@ -1114,18 +1120,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                         val durationMs = (crossfadeSec.coerceIn(1, 12) * 1000L)
                         val startElapsed = SystemClock.elapsedRealtime()
                         fadeJob = viewModelScope.launch {
-                            while (isActive) {
+                            while (isActive && mediaPlayer === mp) {
                                 val elapsed = SystemClock.elapsedRealtime() - startElapsed
                                 val t = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                                 val currentTarget = _state.value.volume
-                                val gain = sin(t * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
-                                val v = currentTarget * gain
-                                runCatching { mediaPlayer?.setVolume(v, v) }
+                                val gain = CrossfadeMath.incomingGain(t)
+                                val v = (currentTarget * gain).coerceIn(0f, 1f)
+                                runCatching { if (mediaPlayer === mp) mp.setVolume(v, v) }
                                 if (t >= 1f) break
-                                delay(40L)
+                                delay(32L)
                             }
-                            val finalVol = _state.value.volume
-                            runCatching { mediaPlayer?.setVolume(finalVol, finalVol) }
+                            if (mediaPlayer === mp) {
+                                val finalVol = _state.value.volume
+                                runCatching { mp.setVolume(finalVol, finalVol) }
+                            }
                         }
                     } else {
                         fadeJob?.cancel()
@@ -1359,7 +1367,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 ytPositionSec = 0f,
                 ytDuration = 0,
                 ytDurationSec = 0f,
-                ytCrossfadeFactor = if (shouldCrossfadeDecks) 0.04f else 1f,
+                ytCrossfadeFactor = if (shouldCrossfadeDecks) 0.0f else 1f,
                 ytQueue = distinct,
                 ytQueueIndex = startIndex,
                 ytHistory = updatedHist,
@@ -1370,7 +1378,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
 
         // Directly command the WebView deck on main Looper so background skips never wait for Compose!
-        val initVolPct = ((before.volume * (if (shouldCrossfadeDecks) 0.04f else 1f)) * 100f).toInt().coerceIn(0, 100)
+        val initVolPct = ((before.volume * (if (shouldCrossfadeDecks) 0.0f else 1f)) * 100f).toInt().coerceIn(0, 100)
         if (!shouldCrossfadeDecks) {
             unifiedCrossfadeJob?.cancel()
             ytFadeOutJob?.cancel()
@@ -1476,13 +1484,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         val durationMs = (crossfadeSec.coerceIn(1, 12) * 1000L)
         unifiedCrossfadeJob = viewModelScope.launch {
-            // Wait up to 4.0s until the incoming deck genuinely starts playing so we never fade into silence.
-            // Retry play command once at 1.6s if WebView buffering stalled.
+            // Keep outgoing track playing smoothly at 100% until incoming deck genuinely starts playing
+            // (up to 5.5s) so slow connections never fade into silence.
             val waitStart = SystemClock.elapsedRealtime()
             var retriedPlayCount = 0
-            while (SystemClock.elapsedRealtime() - waitStart < 2800L) {
+            while (SystemClock.elapsedRealtime() - waitStart < 5500L) {
                 val cur = _state.value
                 if (!cur.playing || cur.activeYtDeck != incomingDeck) {
+                    YouTubeDeckController.setVolume(outgoingDeck, 0, computeYtBoostFactor(), cur.isUltraAudioActive, cur.isExtremeModeActive, cur.extremeIntensity)
+                    YouTubeDeckController.setPlaying(outgoingDeck, false)
                     _state.update {
                         if (it.activeYtDeck == incomingDeck) {
                             it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f)
@@ -1490,18 +1500,23 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     }
                     return@launch
                 }
-                if (ytActiveVideoHasStarted || cur.ytPositionSec > 0.25f) break
+                if (ytActiveVideoHasStarted || cur.ytPositionSec > 0.20f) break
                 val waited = SystemClock.elapsedRealtime() - waitStart
-                if ((retriedPlayCount == 0 && waited >= 900L) || (retriedPlayCount == 1 && waited >= 1800L)) {
+                if ((retriedPlayCount == 0 && waited >= 900L) ||
+                    (retriedPlayCount == 1 && waited >= 1900L) ||
+                    (retriedPlayCount == 2 && waited >= 3200L)
+                ) {
                     retriedPlayCount++
                     YouTubeDeckController.setPlaying(incomingDeck, true)
                 }
-                delay(65L)
+                delay(55L)
             }
             val fadeStart = SystemClock.elapsedRealtime()
             while (isActive) {
                 val s = _state.value
                 if (!s.playing || s.activeYouTubeTrack == null || s.activeYtDeck != incomingDeck) {
+                    YouTubeDeckController.setVolume(outgoingDeck, 0, computeYtBoostFactor(), s.isUltraAudioActive, s.isExtremeModeActive, s.extremeIntensity)
+                    YouTubeDeckController.setPlaying(outgoingDeck, false)
                     _state.update {
                         if (it.activeYtDeck == incomingDeck) {
                             it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f)
@@ -1511,8 +1526,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 }
                 val elapsed = SystemClock.elapsedRealtime() - fadeStart
                 val t = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                val outGain = cos(t * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
-                val inGain = sin(t * (PI / 2.0)).toFloat().coerceIn(0.04f, 1f)
+                val outGain = CrossfadeMath.outgoingGain(t)
+                val inGain = CrossfadeMath.incomingGain(t)
                 val boost = computeYtBoostFactor()
                 val ultra = s.isUltraAudioActive
                 val ext = s.isExtremeModeActive
@@ -1531,7 +1546,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (t >= 1f) break
-                delay(45L)
+                delay(32L)
             }
             val done = _state.value
             if (done.activeYtDeck != incomingDeck) return@launch
@@ -1592,6 +1607,10 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             explicitUserPaused = true
             unifiedCrossfadeJob?.cancel()
             ytFadeOutJob?.cancel()
+            if (s.outgoingYouTubeTrack != null) {
+                YouTubeDeckController.setVolume(s.outgoingYtDeck, 0, computeYtBoostFactor(), s.isUltraAudioActive, s.isExtremeModeActive, s.extremeIntensity)
+                YouTubeDeckController.setPlaying(s.outgoingYtDeck, false)
+            }
             if (s.playing) {
                 _state.update {
                     it.copy(
@@ -3621,6 +3640,51 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             showToast("Quitada “${removedTitle ?: "canción"}”", "Deshacer") {
                 _state.update { it.copy(playlists = before) }
                 persistLater()
+            }
+        }
+    }
+
+    /**
+     * Removes a single video from the currently opened YouTube playlist (ONLY from that playlist).
+     * Calls real YouTube Data API v3 DELETE when OAuth token is active; restores on Undo.
+     */
+    fun removeFromYouTubePlaylist(playlistId: String, videoId: String) {
+        val beforeItems = _state.value.selectedYtPlaylistItems
+        val beforePlaylists = _state.value.ytUserPlaylists
+        val targetTrack = beforeItems.firstOrNull { it.videoId == videoId } ?: return
+        val newItems = beforeItems.filterNot { it.videoId == videoId }
+        _state.update { s ->
+            s.copy(
+                selectedYtPlaylistItems = if (s.selectedYtPlaylist?.id == playlistId) newItems else s.selectedYtPlaylistItems,
+                ytUserPlaylists = s.ytUserPlaylists.map { pl ->
+                    if (pl.id == playlistId) pl.copy(itemCount = (pl.itemCount - 1).coerceAtLeast(0)) else pl
+                }
+            )
+        }
+        persistLater()
+
+        var undone = false
+        showToast("Eliminada “${targetTrack.title}” de esta playlist", "Deshacer") {
+            undone = true
+            _state.update { s ->
+                s.copy(
+                    selectedYtPlaylistItems = if (s.selectedYtPlaylist?.id == playlistId) beforeItems else s.selectedYtPlaylistItems,
+                    ytUserPlaylists = beforePlaylists
+                )
+            }
+            persistLater()
+        }
+
+        val token = _state.value.ytTokens?.accessToken?.takeIf { it.isNotBlank() }
+        if (token != null) {
+            viewModelScope.launch {
+                delay(2600L) // give Undo window before issuing destructive remote DELETE
+                if (undone) return@launch
+                val res = YouTubeAccountApi.removeVideoFromPlaylist(token, playlistId, videoId)
+                res.onFailure {
+                    // Revert cleanly only on hard permission error? Keep honest message without breaking local state.
+                    showToast("Quitada en VIBEATS; no se pudo sincronizar con YouTube")
+                }
             }
         }
     }

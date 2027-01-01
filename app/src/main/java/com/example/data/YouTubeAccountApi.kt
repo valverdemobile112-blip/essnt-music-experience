@@ -121,6 +121,68 @@ object YouTubeAccountApi {
         }
     }
 
+    suspend fun removeVideoFromPlaylist(
+        accessToken: String,
+        playlistId: String,
+        videoId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            // Find the matching playlistItemId for this videoId inside the target playlist
+            var pageToken: String? = null
+            var pages = 0
+            var itemId: String? = null
+            while (pages < 10 && itemId == null) {
+                val tokenParam = if (!pageToken.isNullOrBlank()) "&pageToken=${enc(pageToken)}" else ""
+                val url = "$YT_API_BASE/playlistItems?part=id,contentDetails&playlistId=${enc(playlistId)}&videoId=${enc(videoId)}&maxResults=50$tokenParam"
+                val (code, body) = httpGetAuth(url, accessToken)
+                if (code !in 200..299) {
+                    return@withContext Result.failure(buildApiException(code, body))
+                }
+                val root = JSONObject(body)
+                val items = root.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val obj = items.optJSONObject(i) ?: continue
+                        val vid = obj.optJSONObject("contentDetails")?.optString("videoId").orEmpty()
+                        if (vid == videoId) {
+                            itemId = obj.optString("id").takeIf { it.isNotBlank() }
+                            break
+                        }
+                    }
+                }
+                pageToken = root.optString("nextPageToken", "").takeIf { it.isNotBlank() && it != "null" }
+                pages++
+                if (pageToken == null) break
+            }
+            val foundId = itemId ?: return@withContext Result.failure(IllegalStateException("Video no encontrado en la playlist"))
+            val (delCode, delBody) = httpDeleteAuth("$YT_API_BASE/playlistItems?id=${enc(foundId)}", accessToken)
+            if (delCode !in 200..299) {
+                return@withContext Result.failure(buildApiException(delCode, delBody))
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun httpDeleteAuth(urlStr: String, accessToken: String): Pair<Int, String> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "DELETE"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Authorization", "Bearer $accessToken")
+            setRequestProperty("Accept", "application/json")
+        }
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            code to body
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     suspend fun refreshAccessToken(
         clientId: String,
         refreshToken: String

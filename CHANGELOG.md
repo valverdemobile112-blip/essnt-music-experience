@@ -1,5 +1,23 @@
 # Changelog — VIBEATS
 
+## [28.1.0] — 2027-01-01 (versionCode 2810 · Lanzamiento Público Global)
+### VIBEATS 28.1.0 — FINAL PLAYBACK & NAVIGATION UPDATE
+- **01 Crossfade Dual-Deck Real con Curva S Equal-Power (`CrossfadeMath.kt`, `Store.kt`):**
+  - Transición simultánea real mediante curva S (`smoothstep`) mapeada a ganancia `cos`/`sin` **equal-power** para audio local (`MediaPlayer`) y doble reproductor YouTube WebView.
+  - Eliminado el salto inicial (`0.04f` → `0.0f`), ampliada la espera de arranque real del deck entrante (`2800 ms` → `5500 ms` con 3 reintentos de reproducción) para evitar caídas al silencio mientras carga WebView, y ticks a `32 ms` con guardias de identidad ante saltos rápidos o pausas explícitas.
+- **02 Sincronización y Claridad de Letras (`PlayerScreen.kt`):**
+  - Ajuste de tolerancia de deriva (`0.35 s` y corrección hacia atrás `0.08 s`) y prevención de saltos redundantes de `animateScrollToItem` manteniendo intacta la iluminación uniforme de enunciado completo.
+  - Nueva etiqueta discreta **"Letra sin sincronización temporal"** cuando solo hay letra plana disponible.
+- **03 Playlists de YouTube — Buscador Interno y Eliminación Individual (`CollectionScreens.kt`, `GlobalSheets.kt`, `Store.kt`, `YouTubeAccountApi.kt`):**
+  - Nueva barra de búsqueda instantánea (`Buscar en playlist`) por título o artista/canal con botón para limpiar y estado vacío dedicado.
+  - Eliminación individual únicamente de esa playlist mediante gesto **deslizar** y menú de 3 puntos (**"Eliminar de esta playlist"**) con ventana de **Deshacer** y `DELETE /youtube/v3/playlistItems` real cuando hay token OAuth válido.
+- **04 Liquid Glass 2.0 y Rediseño de los 5 Botones de Navegación (`LiquidGlass.kt`, `VibeNavIcons.kt`, `EssntApp.kt`):**
+  - Superficie `LiquidGlassSurface` renovada con relleno calibrado, reflejo cáustico diagonal, brillo especular superior, rebote inferior sutil y borde refractivo doble manteniendo el contenido frontal nítido.
+  - Nuevos íconos vectoriales en Canvas (`Inicio`, `Explorar`, `Radio`, `Biblioteca`, `Buscar`) integrados en barra inferior, barra lateral (`NavigationRail`) y botones colapsados, conservando la estructura, rutas, colores y dimensiones propias de VIBEATS.
+- **05 Pruebas y Publicación:**
+  - Nueva suite `PlaybackAndPlaylistTest.kt` (5 tests). **93/93 tests unitarios**, `assembleDebug`, `assembleRelease` y `lintVitalRelease` completados sin errores.
+  - Eliminadas versiones anteriores en `lanzamientos/` y publicados `VIBEATS-v28.1.0-release.apk`, `VIBEATS-v28.1.0-debug.apk` y sus `.sha256`.
+
 ## [28.0.0] — 2027-01-01 (versionCode 2800 · Lanzamiento Público Global)
 ### VIBEATS 28.0.0 — VIBE FLAME (12 NIVELES 3D), PRECISIÓN REAL DE MINUTOS & LIQUID GLASS ARTWORK
 - **01 VIBE FLAME — Sistema completo de rachas musicales con 12 niveles y llamas 3D (`com.example.vibeflame`):**

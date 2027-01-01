@@ -109,6 +109,7 @@ import com.example.ui.components.GlobalSheetsHost
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.PersistentYouTubePlayerCard
+import com.example.ui.components.VibeNavIcon
 import com.example.ui.components.rememberRemoteBitmap
 import com.example.ui.screens.AlbumScreen
 import com.example.ui.screens.ArtistProfileScreen
@@ -892,6 +893,12 @@ fun EssntApp(
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
+                onOpenYouTubeTrackMenuWithPlaylist = { yt, ctxPid -> store.openYouTubeTrackMenu(yt, ctxPid) },
+                onRemoveTrack = { vid ->
+                    state.selectedYtPlaylist?.let { pl ->
+                        store.removeFromYouTubePlaylist(pl.id, vid)
+                    }
+                },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
             )
@@ -1602,6 +1609,7 @@ fun EssntApp(
             onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
             onAddYouTubeToLocalPlaylist = { pid, yt -> store.addYouTubeToLocalPlaylist(pid, yt) },
             onRemoveYouTubeFromLocalPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
+            onRemoveFromYouTubePlaylist = { pid, vid -> store.removeFromYouTubePlaylist(pid, vid) },
             onCreatePlaylistWithYouTubeTrack = { title, yt ->
                 store.createLocalPlaylistWithYouTubeTrack(title, yt = yt)
             },
@@ -1718,11 +1726,12 @@ private fun CollapsedSearchNavButton(
                 .clip(CircleShape)
                 .background(pillColor)
         ) {
-            Icon(
-                imageVector = if (isSelected) Icons.Rounded.Search else Icons.Outlined.Search,
-                contentDescription = "Buscar",
+            VibeNavIcon(
+                tab = MainTab.SEARCH,
+                selected = isSelected,
                 tint = itemTint,
-                modifier = Modifier.size(24.dp)
+                contentDescription = "Buscar",
+                size = 24.dp
             )
         }
     }
@@ -1764,11 +1773,12 @@ private fun CollapsedHomeNavButton(
                 .clip(CircleShape)
                 .background(pillColor)
         ) {
-            Icon(
-                imageVector = if (isSelected) Icons.Rounded.Home else Icons.Outlined.Home,
-                contentDescription = "Inicio",
+            VibeNavIcon(
+                tab = MainTab.HOME,
+                selected = isSelected,
                 tint = itemTint,
-                modifier = Modifier.size(24.dp)
+                contentDescription = "Inicio",
+                size = 24.dp
             )
         }
     }
@@ -1832,11 +1842,12 @@ private fun FloatingLiquidGlassNavBar(
                             .clickable { onSelect(tab) }
                             .testTag("nav_tab_${tab.name.lowercase()}")
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) tab.selectedIcon else tab.icon,
-                            contentDescription = tab.label,
+                        VibeNavIcon(
+                            tab = tab,
+                            selected = isSelected,
                             tint = itemTint,
-                            modifier = Modifier.size(22.dp)
+                            contentDescription = tab.label,
+                            size = 22.dp
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -1885,11 +1896,12 @@ private fun FloatingLiquidGlassNavBar(
                     .clip(CircleShape)
                     .background(searchPillColor)
             ) {
-                Icon(
-                    imageVector = if (isSearchSelected) Icons.Rounded.Search else Icons.Outlined.Search,
-                    contentDescription = "Buscar",
+                VibeNavIcon(
+                    tab = MainTab.SEARCH,
+                    selected = isSearchSelected,
                     tint = searchTint,
-                    modifier = Modifier.size(26.dp)
+                    contentDescription = "Buscar",
+                    size = 26.dp
                 )
             }
         }
@@ -1944,11 +1956,12 @@ private fun FloatingLiquidGlassSideRail(
                         .clickable { onSelect(tab) }
                         .testTag("rail_tab_${tab.name.lowercase()}")
                 ) {
-                    Icon(
-                        imageVector = if (isSelected) tab.selectedIcon else tab.icon,
-                        contentDescription = tab.label,
+                    VibeNavIcon(
+                        tab = tab,
+                        selected = isSelected,
                         tint = itemTint,
-                        modifier = Modifier.size(21.dp)
+                        contentDescription = tab.label,
+                        size = 21.dp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(

@@ -135,6 +135,7 @@ fun GlobalSheetsHost(
     onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
     onAddYouTubeToLocalPlaylist: (String, YouTubeTrack) -> Boolean = { _, _ -> false },
     onRemoveYouTubeFromLocalPlaylist: (String, String) -> Unit = { _, _ -> },
+    onRemoveFromYouTubePlaylist: (String, String) -> Unit = { _, _ -> },
     onCreatePlaylistWithYouTubeTrack: (String, YouTubeTrack) -> Unit = { _, _ -> },
     onSwitchAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
@@ -404,9 +405,13 @@ fun GlobalSheetsHost(
                 state.menuYouTubeContextPlaylistId?.let { ctxPlId ->
                     SheetMenuItem(
                         icon = Icons.Rounded.DeleteOutline,
-                        label = "Quitar de esta lista"
+                        label = "Eliminar de esta playlist"
                     ) {
-                        onRemoveYouTubeFromLocalPlaylist(ctxPlId, menuYt.videoId)
+                        if (ctxPlId.startsWith("yt:")) {
+                            onRemoveFromYouTubePlaylist(ctxPlId.removePrefix("yt:"), menuYt.videoId)
+                        } else {
+                            onRemoveYouTubeFromLocalPlaylist(ctxPlId, menuYt.videoId)
+                        }
                         onCloseYouTubeTrackMenu()
                     }
                 }

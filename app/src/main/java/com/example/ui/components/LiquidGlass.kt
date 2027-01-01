@@ -62,8 +62,9 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.mixColor
 
 /**
- * Advanced Liquid Glass surface: translucent frosted tint, subtle top specular sheen,
- * delicate refractive border, and soft ambient elevation shadow.
+ * Liquid Glass 2.0 surface: calibrated optical frosted crystal tint, diagonal caustic sheen,
+ * razor-thin top specular highlight rim, subtle bottom bounce glow, dual-edge refractive border,
+ * and layered ambient/contact elevation shadows. Foreground children stay crisp and unblurred.
  */
 @Composable
 fun LiquidGlassSurface(
@@ -76,46 +77,48 @@ fun LiquidGlassSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val visuals = LocalEssntVisuals.current
+    val isDarkGlass = visuals.isDark || tintOverride != null
     val baseFill = tintOverride ?: when {
-        navTranslucent -> visuals.navGlassFill
+        navTranslucent -> if (visuals.isDark) {
+            mixColor(visuals.navGlassFill, Color(0xFF0E0F14), 0.24f)
+                .copy(alpha = visuals.navGlassFill.alpha.coerceIn(0.70f, 0.88f))
+        } else {
+            mixColor(visuals.navGlassFill, Color(0xFFF6F7FA), 0.28f)
+                .copy(alpha = visuals.navGlassFill.alpha.coerceIn(0.78f, 0.92f))
+        }
         strong -> visuals.glassFillStrong
         else -> visuals.glassFill
     }
-    val shadowAmbient = if (visuals.isDark) Color.Black.copy(alpha = if (navTranslucent) 0.42f else 0.6f) else Color.Black.copy(alpha = 0.14f)
-    val shadowSpot = if (visuals.isDark) Color.Black.copy(alpha = if (navTranslucent) 0.50f else 0.72f) else Color.Black.copy(alpha = 0.18f)
+    val shadowAmbient = if (visuals.isDark) {
+        Color.Black.copy(alpha = if (navTranslucent) 0.46f else 0.58f)
+    } else {
+        Color.Black.copy(alpha = if (navTranslucent) 0.14f else 0.12f)
+    }
+    val shadowSpot = if (visuals.isDark) {
+        Color.Black.copy(alpha = if (navTranslucent) 0.56f else 0.72f)
+    } else {
+        Color.Black.copy(alpha = if (navTranslucent) 0.20f else 0.17f)
+    }
 
-    val sheenBrush = Brush.linearGradient(
-        colors = if (visuals.isDark || tintOverride != null) {
+    val blurFactor = visuals.blurStrength.coerceIn(0.55f, 1.35f)
+    val borderBrush = Brush.linearGradient(
+        colors = if (isDarkGlass) {
             listOf(
-                Color.White.copy(alpha = (if (navTranslucent) 0.22f else 0.14f) * visuals.blurStrength),
-                Color.White.copy(alpha = if (navTranslucent) 0.06f else 0.03f),
-                Color.Transparent
+                Color.White.copy(alpha = if (navTranslucent) 0.48f else 0.34f),
+                Color.White.copy(alpha = if (navTranslucent) 0.16f else 0.12f),
+                Color.White.copy(alpha = if (navTranslucent) 0.09f else 0.07f),
+                Color.White.copy(alpha = if (navTranslucent) 0.28f else 0.20f)
             )
         } else {
             listOf(
-                Color.White.copy(alpha = if (navTranslucent) 0.76f else 0.85f),
-                Color.White.copy(alpha = if (navTranslucent) 0.24f else 0.30f),
-                Color.White.copy(alpha = 0.08f)
+                Color.White.copy(alpha = 0.96f),
+                Color.Black.copy(alpha = if (navTranslucent) 0.08f else 0.06f),
+                Color.Black.copy(alpha = if (navTranslucent) 0.14f else 0.10f),
+                Color.White.copy(alpha = 0.72f)
             )
         },
         start = Offset(0f, 0f),
-        end = Offset(0f, 260f)
-    )
-
-    val borderBrush = Brush.linearGradient(
-        colors = if (visuals.isDark || tintOverride != null) {
-            listOf(
-                Color.White.copy(alpha = if (navTranslucent) 0.38f else 0.28f),
-                Color.White.copy(alpha = if (navTranslucent) 0.14f else 0.10f),
-                Color.White.copy(alpha = if (navTranslucent) 0.24f else 0.18f)
-            )
-        } else {
-            listOf(
-                Color.White.copy(alpha = 0.95f),
-                Color.Black.copy(alpha = if (navTranslucent) 0.12f else 0.08f),
-                Color.Black.copy(alpha = if (navTranslucent) 0.14f else 0.10f)
-            )
-        }
+        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
     )
 
     Box(
@@ -129,10 +132,86 @@ fun LiquidGlassSurface(
             .clip(shape)
             .background(baseFill)
             .drawWithContent {
-                drawRect(brush = sheenBrush)
+                val w = size.width
+                val h = size.height
+
+                // Layer 1: Diagonal caustic sheen (optical refraction across curved glass)
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = if (isDarkGlass) {
+                            listOf(
+                                Color.White.copy(alpha = (if (navTranslucent) 0.22f else 0.15f) * blurFactor),
+                                Color.White.copy(alpha = (if (navTranslucent) 0.07f else 0.04f) * blurFactor),
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (navTranslucent) 0.05f else 0.025f)
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = if (navTranslucent) 0.78f else 0.86f),
+                                Color.White.copy(alpha = if (navTranslucent) 0.28f else 0.34f),
+                                Color.White.copy(alpha = 0.04f),
+                                Color.White.copy(alpha = 0.22f)
+                            )
+                        },
+                        start = Offset(0f, 0f),
+                        end = Offset(w * 0.42f, h)
+                    )
+                )
+
+                // Layer 2: Focused top specular highlight band (crisp upper glass meniscus)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.White.copy(alpha = if (isDarkGlass) (if (navTranslucent) 0.20f else 0.12f) else 0.62f),
+                            0.18f to Color.White.copy(alpha = if (isDarkGlass) 0.04f else 0.16f),
+                            0.42f to Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = h
+                    )
+                )
+
+                // Layer 3: Subtle bottom internal bounce glow for dimensional thickness
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.72f to Color.Transparent,
+                            1.0f to if (isDarkGlass) {
+                                Color.White.copy(alpha = if (navTranslucent) 0.075f else 0.045f)
+                            } else {
+                                Color.Black.copy(alpha = if (navTranslucent) 0.045f else 0.03f)
+                            }
+                        ),
+                        startY = 0f,
+                        endY = h
+                    )
+                )
+
+                // Layer 4: Foreground content stays sharp & unblurred
                 drawContent()
+
+                // Layer 5: Delicate top inner specular rim hairline (inset inside bounds)
+                val rimStroke = 1.dp.toPx()
+                val rimInsetX = (w * 0.10f).coerceAtMost(24.dp.toPx())
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = if (isDarkGlass) 0.42f else 0.90f),
+                            Color.White.copy(alpha = if (isDarkGlass) 0.22f else 0.65f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(rimInsetX, rimStroke * 1.15f),
+                    end = Offset((w - rimInsetX).coerceAtLeast(rimInsetX), rimStroke * 1.15f),
+                    strokeWidth = rimStroke
+                )
             }
-            .border(width = if (navTranslucent) 1.dp else 0.9.dp, brush = borderBrush, shape = shape),
+            .border(
+                width = if (navTranslucent) 1.dp else 0.9.dp,
+                brush = borderBrush,
+                shape = shape
+            ),
         content = content
     )
 }

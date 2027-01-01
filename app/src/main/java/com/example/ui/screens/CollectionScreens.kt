@@ -1258,6 +1258,8 @@ fun YouTubePlaylistScreen(
     onPlayYouTubeQueue: (List<YouTubeTrack>, Int, String) -> Unit,
     onFetchLyricsForYouTube: (String, String) -> Unit,
     onOpenYouTubeTrackMenu: (YouTubeTrack) -> Unit,
+    onOpenYouTubeTrackMenuWithPlaylist: ((YouTubeTrack, String?) -> Unit)? = null,
+    onRemoveTrack: (String) -> Unit = {},
     onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
     onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
     onOpenYouTubePlaylistMenu: (YouTubePlaylist, List<YouTubeTrack>) -> Unit = { _, _ -> },
@@ -1272,6 +1274,18 @@ fun YouTubePlaylistScreen(
         return
     }
     val songs = state.selectedYtPlaylistItems
+    var searchQuery by remember(pl.id) { mutableStateOf("") }
+    val filteredSongs = remember(songs, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) {
+            songs
+        } else {
+            songs.filter { yt ->
+                yt.title.contains(q, ignoreCase = true) ||
+                    yt.channelTitle.contains(q, ignoreCase = true)
+            }
+        }
+    }
     val isDownloaded = state.downloadedPlaylists.any { it.id == "yt_${pl.id}" }
 
     Box(modifier = Modifier.fillMaxSize().background(visuals.background)) {
@@ -1317,7 +1331,11 @@ fun YouTubePlaylistScreen(
                     )
                     Text(
                         text = buildString {
-                            append("${songs.size.takeIf { it > 0 } ?: pl.itemCount} videos · YouTube")
+                            if (searchQuery.isNotBlank() && songs.isNotEmpty()) {
+                                append("${filteredSongs.size} de ${songs.size} resultados · YouTube")
+                            } else {
+                                append("${songs.size.takeIf { it > 0 } ?: pl.itemCount} videos · YouTube")
+                            }
                             if (isDownloaded) append(" · Descargada")
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -1351,7 +1369,51 @@ fun YouTubePlaylistScreen(
                             Text("Reproducir", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                         }
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
+                    if (songs.isNotEmpty() || searchQuery.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    "Buscar en playlist",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = visuals.mutedForeground
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = "Buscar en playlist",
+                                    tint = visuals.mutedForeground,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Limpiar búsqueda",
+                                            tint = visuals.foreground,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = visuals.accent,
+                                unfocusedBorderColor = visuals.glassBorder
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .testTag("yt_playlist_search_input")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
             }
 
@@ -1373,28 +1435,74 @@ fun YouTubePlaylistScreen(
                         EmptyState(Icons.Rounded.MusicNote, "Playlist vacía", "No se encontraron videos reproducibles en esta playlist.")
                     }
                 }
+                filteredSongs.isEmpty() -> {
+                    item {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 28.dp, vertical = 32.dp)
+                                .testTag("yt_playlist_search_empty")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = visuals.mutedForeground,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Text(
+                                text = "Sin coincidencias",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = visuals.foreground
+                            )
+                            Text(
+                                text = "No encontramos \"$searchQuery\" en esta playlist.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = visuals.mutedForeground,
+                                textAlign = TextAlign.Center
+                            )
+                            TextButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("yt_playlist_clear_search_button")
+                            ) {
+                                Text("Limpiar búsqueda", color = visuals.accent)
+                            }
+                        }
+                    }
+                }
                 else -> {
-                    itemsIndexed(songs, key = { _, y -> "ytpl-item-${y.videoId}" }) { i, yt ->
+                    itemsIndexed(filteredSongs, key = { _, y -> "ytpl-item-${y.videoId}" }) { i, yt ->
                         SwipeTrackRow(
                             state = state,
                             onSwipePlayNext = { onPlayYouTubeNext(yt) },
+                            onSwipeRemove = { onRemoveTrack(yt.videoId) },
                             onSwipeAddToPlaylist = { onOpenYouTubePlaylistPicker(yt) }
                         ) {
                             YouTubeTrackRow(
                                 track = yt,
                                 isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                                onClick = { onPlayYouTubeQueue(songs, i, pl.title) },
+                                onClick = {
+                                    val realIdx = songs.indexOfFirst { it.videoId == yt.videoId }.coerceAtLeast(0)
+                                    onPlayYouTubeQueue(songs, realIdx, pl.title)
+                                },
                                 onLyrics = {
                                     val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
                                     onFetchLyricsForYouTube(title, artist)
                                 },
-                                onMore = { onOpenYouTubeTrackMenu(yt) },
+                                onMore = {
+                                    if (onOpenYouTubeTrackMenuWithPlaylist != null) {
+                                        onOpenYouTubeTrackMenuWithPlaylist(yt, "yt:${pl.id}")
+                                    } else {
+                                        onOpenYouTubeTrackMenu(yt)
+                                    }
+                                },
                                 onOpenExternal = {
                                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(yt.url))) }
                                 }
                             )
                         }
-                        if (i < songs.lastIndex) {
+                        if (i < filteredSongs.lastIndex) {
                             HorizontalDivider(color = visuals.border.copy(alpha = 0.5f), modifier = Modifier.padding(start = 84.dp, end = 20.dp))
                         }
                     }
