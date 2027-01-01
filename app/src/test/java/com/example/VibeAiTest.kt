@@ -2,6 +2,7 @@ package com.example
 
 import com.example.vibeai.VibeAiActionChip
 import com.example.vibeai.VibeAiAppCheckManager
+import com.example.vibeai.VibeAiAppCheckProviderKind
 import com.example.vibeai.VibeAiAttachment
 import com.example.vibeai.VibeAiAttachmentKind
 import com.example.vibeai.VibeAiConversation
@@ -487,6 +488,30 @@ class VibeAiTest {
         assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("short-key"))
         assertFalse(VibeAiAppCheckManager.isValidRecaptchaSiteKey("AIzaSyNotARecaptchaSiteKey1234567890"))
     }
+
+@Test
+    fun appCheckProviderSelection_prefersRecaptchaThenDebugThenUnconfigured() {
+        val validKey = "6LcoPFUuAAAAAI4uSxeCWOlgYjMHeAgXMlhruCpP"
+        assertEquals(
+            VibeAiAppCheckProviderKind.RECAPTCHA,
+            VibeAiAppCheckManager.selectAppCheckProviderKind(validKey, isDebugBuild = true)
+        )
+        assertEquals(
+            VibeAiAppCheckProviderKind.RECAPTCHA,
+            VibeAiAppCheckManager.selectAppCheckProviderKind(validKey, isDebugBuild = false)
+        )
+        assertEquals(
+            VibeAiAppCheckProviderKind.DEBUG,
+            VibeAiAppCheckManager.selectAppCheckProviderKind("", isDebugBuild = true)
+        )
+        assertEquals(
+            VibeAiAppCheckProviderKind.UNCONFIGURED,
+            VibeAiAppCheckManager.selectAppCheckProviderKind("", isDebugBuild = false)
+        )
+    }
+
+    @Test
+    fun localDebugSecretResolver_preservesExistingAndGeneratesOnlyWhenBlank() {
 
     @Test
     fun localDebugSecretResolver_preservesExistingAndGeneratesOnlyWhenBlank() {

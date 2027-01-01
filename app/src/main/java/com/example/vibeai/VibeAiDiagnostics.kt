@@ -348,7 +348,7 @@ object VibeAiDiagnostics {
         VibeAiErrorCategory.FIREBASE_INIT ->
             "Firebase no terminó de inicializarse correctamente en esta sesión. Cierra y vuelve a abrir VIBEATS para reintentar."
         VibeAiErrorCategory.APP_CHECK_UNCONFIGURED ->
-            "La validación de seguridad de Firebase App Check no está configurada correctamente en esta compilación. Actualiza a la versión oficial de VIBEATS."
+            "A esta compilación le falta la validación de seguridad de Firebase App Check, así que Gemini no acepta sus solicitudes. Pega tu clave de reCAPTCHA Enterprise en el campo «recaptchaSiteKey» de firebase-applet-config.json y vuelve a compilar, o instala una versión debug y autoriza su token debug una sola vez en Firebase Console → App Check."
         VibeAiErrorCategory.APP_CHECK_DEBUG_UNREGISTERED ->
             "Esta versión personal (debug) necesita autorizar su token de dispositivo una sola vez: toca «Copiar token debug» aquí abajo, abre Firebase Console → App Check → Android (`com.aistudio.essntmusic.xqkwmr`) → Administrar tokens de depuración, pégalo y guarda."
         VibeAiErrorCategory.APP_CHECK_INVALID_TOKEN ->

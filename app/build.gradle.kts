@@ -6,6 +6,32 @@ plugins {
     alias(libs.plugins.google.services)
 }
 
+// El sitio de reCAPTCHA Enterprise de Firebase App Check vive en un único lugar:
+// firebase-applet-config.json. Esta tarea lo convierte en el recurso string que lee la app,
+// de modo que la validación de seguridad de VIBE AI funcione sin tocar el código de Kotlin.
+val appCheckResDir = layout.buildDirectory.dir("generated/res/appcheck")
+
+val syncAppCheckSiteKey = tasks.register("syncAppCheckSiteKey") {
+    description = "Genera el recurso string recaptcha_site_key desde firebase-applet-config.json"
+    val configFile = rootProject.file("firebase-applet-config.json")
+    inputs.file(configFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(appCheckResDir)
+    doLast {
+        val raw = if (configFile.exists()) configFile.readText() else ""
+        val siteKey = Regex("\"recaptchaSiteKey\"\\s*:\\s*\"([^\"]*)\"")
+            .find(raw)?.groupValues?.get(1).orEmpty()
+        val outDir = appCheckResDir.get().asFile
+        outDir.mkdirs()
+        File(outDir, "values.xml").writeText(
+            """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recaptcha_site_key" translatable="false">$siteKey</string>
+</resources>
+"""
+        )
+    }
+}
+
 android {
     namespace = "com.example"
     compileSdk = 36
@@ -55,12 +81,20 @@ android {
         buildConfig = true
     }
 
+    sourceSets {
+        getByName("main") {
+            res.srcDir(appCheckResDir)
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
 }
+
+tasks.named("preBuild") { dependsOn(syncAppCheckSiteKey) }
 
 secrets {
     propertiesFileName = ".env"

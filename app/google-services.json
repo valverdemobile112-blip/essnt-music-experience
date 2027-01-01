@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "909743592597",
+    "project_id": "gen-lang-client-0620879859",
+    "storage_bucket": "gen-lang-client-0620879859.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:909743592597:android:e8cc90f417c97d8a17379c",
+        "android_client_info": {
+          "package_name": "com.aistudio.essntmusic.xqkwmr"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "909743592597-sn3tpncdq2tdjg45502klf5fu4b53rbc.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDB0QtN1vtmBuoUQA52g-U99kyiAZCgdGI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "909743592597-sn3tpncdq2tdjg45502klf5fu4b53rbc.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

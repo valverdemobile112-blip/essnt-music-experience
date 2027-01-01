@@ -21,6 +21,12 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
+enum class VibeAiAppCheckProviderKind {
+    RECAPTCHA,
+    DEBUG,
+    UNCONFIGURED
+}
+
 private const val TAG = "AppCheckInit"
 
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
@@ -73,6 +79,20 @@ object VibeAiAppCheckManager {
             clean.length >= 20
     }
 
+    /**
+     * Decide qué proveedor de atestación de App Check debe instalar la compilación.
+     * Una clave válida de reCAPTCHA Enterprise manda en cualquier tipo de build; si no la hay,
+     * las compilaciones debug usan el secreto local y las release quedan sin configurar.
+     */
+    internal fun selectAppCheckProviderKind(
+        siteKey: String,
+        isDebugBuild: Boolean
+    ): VibeAiAppCheckProviderKind = when {
+        isValidRecaptchaSiteKey(siteKey) -> VibeAiAppCheckProviderKind.RECAPTCHA
+        isDebugBuild -> VibeAiAppCheckProviderKind.DEBUG
+        else -> VibeAiAppCheckProviderKind.UNCONFIGURED
+    }
+
     internal fun resolveOrCreateLocalDebugSecret(
         existingSecret: String?,
         generator: () -> String = { UUID.randomUUID().toString() }
@@ -112,7 +132,31 @@ object VibeAiAppCheckManager {
             val projectId = app.options.projectId.orEmpty()
             val appCheck = FirebaseAppCheck.getInstance(app)
 
-            if (BuildConfig.DEBUG) {
+            val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
+            val siteKey = if (resId != 0) context.getString(resId).trim() else ""
+
+            // reCAPTCHA Enterprise valida compilaciones debug y release sin registrar
+            // dispositivo por dispositivo, así que se usa siempre que exista una clave válida.
+            val providerKind = selectAppCheckProviderKind(siteKey, BuildConfig.DEBUG)
+            if (providerKind == VibeAiAppCheckProviderKind.RECAPTCHA) {
+                if (providerInstalledFlag.compareAndSet(false, true)) {
+                    appCheck.installAppCheckProviderFactory(
+                        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+                    )
+                    appCheck.setTokenAutoRefreshEnabled(true)
+                    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed with auto-refresh enabled.")
+                }
+                status = VibeAiAppCheckStatus(
+                    firebaseInitialized = true,
+                    providerInstalled = true,
+                    configValid = true,
+                    isDebugBuild = BuildConfig.DEBUG,
+                    providerName = "reCAPTCHA Enterprise",
+                    projectId = projectId,
+                    signingCertSha1 = certSha1,
+                    lastError = ""
+                )
+            } else if (providerKind == VibeAiAppCheckProviderKind.DEBUG) {
                 val persistenceKey = app.persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
@@ -159,8 +203,6 @@ object VibeAiAppCheckManager {
                     lastError = ""
                 )
             } else {
-                val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
-                val siteKey = if (resId != 0) context.getString(resId).trim() else ""
                 when {
                     resId == 0 -> {
                         val err = "Recurso recaptcha_site_key no encontrado"
