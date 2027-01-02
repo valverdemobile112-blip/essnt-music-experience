@@ -31,4 +31,20 @@ object CrossfadeMath {
         val inG = incomingGain(t)
         return outG * outG + inG * inG
     }
+
+    /**
+     * Gentle entry gain curve (smooth floor 0.05 -> 1.0) so songs enter softly and cleanly
+     * without an initial abrupt pop, even when crossfade is disabled.
+     */
+    fun smoothEntryGain(t: Float): Float {
+        val e = smoothstep(t)
+        val curved = sin(e * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
+        return (0.05f + 0.95f * curved).coerceIn(0f, 1f)
+    }
+
+    /** Smooth exit taper (1.0 -> 0.0) so outgoing tracks never cut abruptly mid-waveform. */
+    fun smoothExitGain(t: Float): Float {
+        val e = smoothstep(t)
+        return cos(e * (PI / 2.0)).toFloat().coerceIn(0f, 1f)
+    }
 }

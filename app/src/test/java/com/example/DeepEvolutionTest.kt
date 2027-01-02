@@ -220,5 +220,47 @@ class DeepEvolutionTest {
         val res = com.example.data.LyricsProviderRegistry.lookup("Song", "Artist", providers = listOf(f1))
         assertTrue(res.isFailure)
     }
+
+    @Test
+    fun playlistSuggestions_derivesTailoredQueries_andSelects7UniqueRelevantTracks() {
+        val existing = listOf(
+            YouTubeTrack("ex1", "Bad Bunny - Tití Me Preguntó", "Bad Bunny", "", "https://youtube.com/watch?v=ex1"),
+            YouTubeTrack("ex2", "FEID - LUNA", "Feid", "", "https://youtube.com/watch?v=ex2")
+        )
+        val queries = SmartQueueEngine.buildPlaylistSuggestionQueries(
+            playlistTitle = "Perreo Nocturno",
+            localTracks = emptyList(),
+            ytTracks = existing
+        )
+        assertTrue(queries.isNotEmpty())
+        assertTrue("Expected query anchored to Bad Bunny or Feid, got $queries", queries.first().contains("Bad Bunny", ignoreCase = true))
+
+        val candidates = listOf(
+            YouTubeTrack("ex1", "Bad Bunny - Tití Me Preguntó", "Bad Bunny", "", "https://youtube.com/watch?v=ex1"),
+            YouTubeTrack("dupByName", "FEID - LUNA (Official Video)", "Feid", "", "https://youtube.com/watch?v=dupByName"),
+            YouTubeTrack("s1", "Bad Bunny - Monaco", "Bad Bunny", "", "https://youtube.com/watch?v=s1"),
+            YouTubeTrack("s2", "Feid - Classy 101", "Feid", "", "https://youtube.com/watch?v=s2"),
+            YouTubeTrack("s3", "Mora - La Inocente", "Mora", "", "https://youtube.com/watch?v=s3"),
+            YouTubeTrack("s4", "Rauw Alejandro - Todo De Ti", "Rauw Alejandro", "", "https://youtube.com/watch?v=s4"),
+            YouTubeTrack("s5", "Karol G - Provenza", "Karol G", "", "https://youtube.com/watch?v=s5"),
+            YouTubeTrack("otherPop", "Mozart - Symphony 40", "Classical", "", "https://youtube.com/watch?v=otherPop")
+        )
+        val fallback = listOf(
+            YouTubeTrack("f1", "Quevedo - Columbia", "Quevedo", "", "https://youtube.com/watch?v=f1"),
+            YouTubeTrack("f2", "Myke Towers - Lala", "Myke Towers", "", "https://youtube.com/watch?v=f2"),
+            YouTubeTrack("f3", "Ozuna - Caramelo", "Ozuna", "", "https://youtube.com/watch?v=f3")
+        )
+        val selected = SmartQueueEngine.selectPlaylistSuggestions(
+            targetCount = 7,
+            candidates = candidates,
+            existingLocalTracks = emptyList(),
+            existingYtTracks = existing,
+            fallbackPool = fallback
+        )
+        assertEquals(7, selected.size)
+        assertFalse(selected.any { it.videoId == "ex1" || it.videoId == "ex2" || it.videoId == "dupByName" })
+        // Artist matches from the playlist rank at the very top
+        assertTrue(selected.take(2).map { it.videoId }.containsAll(listOf("s1", "s2")))
+    }
 }
 

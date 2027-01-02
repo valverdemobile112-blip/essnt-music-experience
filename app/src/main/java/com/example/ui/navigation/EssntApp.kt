@@ -19,7 +19,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -312,10 +314,13 @@ fun EssntApp(
     val extremeModeEnabled = state.isExtremeModeActive
     val extremeIntensity = state.extremeIntensity
 
+    var lastNavWasBack by remember { mutableStateOf(false) }
+
     fun push(route: Route) {
         if (route is Route.Player) {
             showPlayer = true
         } else if (backStack.lastOrNull() != route) {
+            lastNavWasBack = false
             backStack.add(route)
         }
     }
@@ -324,6 +329,7 @@ fun EssntApp(
         if (showPlayer) {
             showPlayer = false
         } else if (backStack.size > 1) {
+            lastNavWasBack = true
             backStack.removeAt(backStack.lastIndex)
         }
     }
@@ -587,12 +593,29 @@ fun EssntApp(
             }
         }
 
-        // Active Screen Content with fluid transitions (stays visible underneath PlayerScreen swipe-down)
+        // Active Screen Content with fluid directional transitions across screens and menus
         AnimatedContent(
             targetState = currentRoute,
             transitionSpec = {
-                fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                    fadeOut(tween(150))
+                if (visuals.reduceMotion) {
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                } else {
+                    val isBackward = lastNavWasBack || targetState is Route.Tabs
+                    if (isBackward) {
+                        (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 6 } +
+                            fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(240))) togetherWith
+                            (slideOutHorizontally(tween(230, easing = FastOutSlowInEasing)) { it / 4 } +
+                                fadeOut(tween(170)))
+                    } else {
+                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 4 } +
+                            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(260))) togetherWith
+                            (slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 8 } +
+                                fadeOut(tween(170)) +
+                                scaleOut(targetScale = 0.985f, animationSpec = tween(220)))
+                    }
+                }
             },
             label = "routeTransition",
             modifier = Modifier
@@ -607,8 +630,20 @@ fun EssntApp(
                     AnimatedContent(
                         targetState = currentTab,
                         transitionSpec = {
-                            fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                                fadeOut(tween(150))
+                            if (visuals.reduceMotion) {
+                                fadeIn(tween(140)) togetherWith fadeOut(tween(110))
+                            } else {
+                                val fromIdx = MainTab.entries.indexOf(initialState)
+                                val toIdx = MainTab.entries.indexOf(targetState)
+                                val forward = toIdx >= fromIdx
+                                val inOffset = if (forward) { w: Int -> (w * 0.10f).toInt() } else { w: Int -> -(w * 0.10f).toInt() }
+                                val outOffset = if (forward) { w: Int -> -(w * 0.08f).toInt() } else { w: Int -> (w * 0.08f).toInt() }
+                                (slideInHorizontally(tween(240, easing = FastOutSlowInEasing), inOffset) +
+                                    fadeIn(tween(210, easing = FastOutSlowInEasing)) +
+                                    scaleIn(initialScale = 0.985f, animationSpec = tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(200, easing = FastOutSlowInEasing), outOffset) +
+                                        fadeOut(tween(150)))
+                            }
                         },
                         label = "tabTransition"
                     ) { tab ->
@@ -839,17 +874,44 @@ fun EssntApp(
                 onRemoveYouTubeFromPlaylist = { pid, vid -> store.removeYouTubeFromLocalPlaylist(pid, vid) },
                 onRemoveBatchFromPlaylist = { pid, localIds, ytIds -> store.removeBatchFromPlaylist(pid, localIds, ytIds) },
                 onAddYouTubeToPlaylist = { pid, yt ->
-                    if (store.addYouTubeToLocalPlaylist(pid, yt)) {
-                        store.showToast("Añadida a la playlist")
-                    } else {
-                        store.showToast("Ya está en esta playlist")
+                    when {
+                        pid == "liked" -> {
+                            val alreadyLiked = state.ytLiked.any { it.videoId == yt.videoId }
+                            if (alreadyLiked) {
+                                store.showToast("Ya está en Canciones favoritas")
+                            } else {
+                                store.toggleYtLike(yt)
+                                store.showToast("Añadida a Canciones favoritas")
+                            }
+                        }
+                        state.playlists.any { it.id == pid } -> {
+                            if (store.addYouTubeToLocalPlaylist(pid, yt)) {
+                                store.showToast("Añadida a la playlist")
+                            } else {
+                                store.showToast("Ya está en esta playlist")
+                            }
+                        }
+                        else -> store.openYouTubePlaylistPicker(yt)
                     }
                 },
                 onAddLocalToPlaylist = { pid, tid ->
-                    if (store.addToPlaylist(pid, tid)) {
-                        store.showToast("Añadida a la playlist")
-                    } else {
-                        store.showToast("Ya está en esta playlist")
+                    when {
+                        pid == "liked" -> {
+                            if (tid in state.liked) {
+                                store.showToast("Ya está en Canciones favoritas")
+                            } else {
+                                store.toggleLike(tid)
+                                store.showToast("Añadida a Canciones favoritas")
+                            }
+                        }
+                        state.playlists.any { it.id == pid } -> {
+                            if (store.addToPlaylist(pid, tid)) {
+                                store.showToast("Añadida a la playlist")
+                            } else {
+                                store.showToast("Ya está en esta playlist")
+                            }
+                        }
+                        else -> store.openPlaylistPicker(tid)
                     }
                 },
                 onOpenPlaylistMenu = { pid -> store.openPlaylistMenu(PlaylistMenuTarget.Local(pid)) },
@@ -917,6 +979,13 @@ fun EssntApp(
                 },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
+                onAddSuggestionToPlaylist = { pl, yt ->
+                    if (state.ytTokens?.accessToken?.isNotBlank() == true) {
+                        store.addVideoToYouTubePlaylist(pl, yt)
+                    } else {
+                        store.openYouTubePlaylistPicker(yt)
+                    }
+                },
                 onOpenYouTubePlaylistMenu = { pl, tracks -> store.openPlaylistMenu(PlaylistMenuTarget.YouTube(pl, tracks)) },
                 onOpenPlayer = { showPlayer = true }
             )
@@ -1356,7 +1425,7 @@ fun EssntApp(
                 } else {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AnimatedVisibility(
                             visible = showMiniPlayer,
@@ -1701,13 +1770,13 @@ private fun CollapsedSearchNavButton(
     val visuals = LocalEssntVisuals.current
     val pillColor by animateColorAsState(
         targetValue = if (isSelected) {
-            if (visuals.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.12f)
+            if (visuals.isDark) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.60f)
         } else Color.Transparent,
         animationSpec = tween(220),
         label = "collapsedSearchPill"
     )
     val itemTint by animateColorAsState(
-        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.78f),
+        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.80f),
         animationSpec = tween(200),
         label = "collapsedSearchTint"
     )
@@ -1717,7 +1786,7 @@ private fun CollapsedSearchNavButton(
         navTranslucent = true,
         elevation = 18.dp,
         modifier = Modifier
-            .size(54.dp)
+            .size(56.dp)
             .semantics { contentDescription = "Buscar o explorar" }
             .clickable(onClick = onSearch)
             .testTag("collapsed_nav_search_button")
@@ -1734,7 +1803,7 @@ private fun CollapsedSearchNavButton(
                 selected = isSelected,
                 tint = itemTint,
                 contentDescription = "Buscar",
-                size = 24.dp
+                size = 27.dp
             )
         }
     }
@@ -1748,13 +1817,13 @@ private fun CollapsedHomeNavButton(
     val visuals = LocalEssntVisuals.current
     val pillColor by animateColorAsState(
         targetValue = if (isSelected) {
-            if (visuals.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.12f)
+            if (visuals.isDark) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.60f)
         } else Color.Transparent,
         animationSpec = tween(220),
         label = "collapsedHomePill"
     )
     val itemTint by animateColorAsState(
-        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.78f),
+        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.80f),
         animationSpec = tween(200),
         label = "collapsedHomeTint"
     )
@@ -1764,7 +1833,7 @@ private fun CollapsedHomeNavButton(
         navTranslucent = true,
         elevation = 18.dp,
         modifier = Modifier
-            .size(54.dp)
+            .size(56.dp)
             .semantics { contentDescription = "Ir a Inicio" }
             .clickable(onClick = onHome)
             .testTag("collapsed_nav_home_button")
@@ -1781,7 +1850,7 @@ private fun CollapsedHomeNavButton(
                 selected = isSelected,
                 tint = itemTint,
                 contentDescription = "Inicio",
-                size = 24.dp
+                size = 27.dp
             )
         }
     }
@@ -1805,12 +1874,12 @@ private fun FloatingLiquidGlassNavBar(
     ) {
         // Main 4-tab capsule (Home, Explore, Radio, Library)
         LiquidGlassSurface(
-            shape = RoundedCornerShape(34.dp),
+            shape = RoundedCornerShape(35.dp),
             navTranslucent = true,
             elevation = 20.dp,
             modifier = Modifier
                 .weight(1f)
-                .height(68.dp)
+                .height(70.dp)
                 .testTag("floating_bottom_nav")
         ) {
             Row(
@@ -1824,13 +1893,13 @@ private fun FloatingLiquidGlassNavBar(
                     val isSelected = tab == selected
                     val pillColor by animateColorAsState(
                         targetValue = if (isSelected) {
-                            if (visuals.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.11f)
+                            if (visuals.isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.56f)
                         } else Color.Transparent,
                         animationSpec = tween(220),
                         label = "navPill"
                     )
                     val itemTint by animateColorAsState(
-                        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
+                        targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.78f),
                         animationSpec = tween(200),
                         label = "navTint"
                     )
@@ -1839,8 +1908,8 @@ private fun FloatingLiquidGlassNavBar(
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .height(56.dp)
-                            .clip(RoundedCornerShape(28.dp))
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(29.dp))
                             .background(pillColor)
                             .clickable { onSelect(tab) }
                             .testTag("nav_tab_${tab.name.lowercase()}")
@@ -1850,13 +1919,13 @@ private fun FloatingLiquidGlassNavBar(
                             selected = isSelected,
                             tint = itemTint,
                             contentDescription = tab.label,
-                            size = 22.dp
+                            size = 26.dp
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = itemTint,
                             maxLines = 1
@@ -1870,13 +1939,13 @@ private fun FloatingLiquidGlassNavBar(
         val isSearchSelected = selected == MainTab.SEARCH
         val searchPillColor by animateColorAsState(
             targetValue = if (isSearchSelected) {
-                if (visuals.isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.11f)
+                if (visuals.isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.56f)
             } else Color.Transparent,
             animationSpec = tween(220),
             label = "navSearchPill"
         )
         val searchTint by animateColorAsState(
-            targetValue = if (isSearchSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
+            targetValue = if (isSearchSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.78f),
             animationSpec = tween(200),
             label = "navSearchTint"
         )
@@ -1886,7 +1955,7 @@ private fun FloatingLiquidGlassNavBar(
             navTranslucent = true,
             elevation = 20.dp,
             modifier = Modifier
-                .size(68.dp)
+                .size(70.dp)
                 .semantics { contentDescription = "Buscar" }
                 .clickable { onSelect(MainTab.SEARCH) }
                 .testTag("floating_search_button")
@@ -1904,7 +1973,7 @@ private fun FloatingLiquidGlassNavBar(
                     selected = isSearchSelected,
                     tint = searchTint,
                     contentDescription = "Buscar",
-                    size = 26.dp
+                    size = 30.dp
                 )
             }
         }
@@ -1938,13 +2007,13 @@ private fun FloatingLiquidGlassSideRail(
                 val isSelected = tab == selected
                 val pillColor by animateColorAsState(
                     targetValue = if (isSelected) {
-                        if (visuals.isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.12f)
+                        if (visuals.isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.56f)
                     } else Color.Transparent,
                     animationSpec = tween(220),
                     label = "sideRailPill"
                 )
                 val itemTint by animateColorAsState(
-                    targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.72f),
+                    targetValue = if (isSelected) visuals.foreground else visuals.foreground.copy(alpha = 0.78f),
                     animationSpec = tween(200),
                     label = "sideRailTint"
                 )
@@ -1953,8 +2022,8 @@ private fun FloatingLiquidGlassSideRail(
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(24.dp))
                         .background(pillColor)
                         .clickable { onSelect(tab) }
                         .testTag("rail_tab_${tab.name.lowercase()}")
@@ -1964,13 +2033,13 @@ private fun FloatingLiquidGlassSideRail(
                         selected = isSelected,
                         tint = itemTint,
                         contentDescription = tab.label,
-                        size = 21.dp
+                        size = 24.dp
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         ),
                         color = itemTint,
                         maxLines = 1

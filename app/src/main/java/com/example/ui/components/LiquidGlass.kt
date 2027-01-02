@@ -78,43 +78,44 @@ fun LiquidGlassSurface(
 ) {
     val visuals = LocalEssntVisuals.current
     val isDarkGlass = visuals.isDark || tintOverride != null
+    val alphaScale = visuals.glassAlphaScale.coerceIn(0.65f, 1.35f)
     val baseFill = tintOverride ?: when {
         navTranslucent -> if (visuals.isDark) {
-            mixColor(visuals.navGlassFill, Color(0xFF0E0F14), 0.24f)
-                .copy(alpha = visuals.navGlassFill.alpha.coerceIn(0.70f, 0.88f))
+            mixColor(visuals.navGlassFill, Color(0xFF14151C), 0.25f)
+                .copy(alpha = (0.34f * alphaScale).coerceIn(0.24f, 0.48f))
         } else {
-            mixColor(visuals.navGlassFill, Color(0xFFF6F7FA), 0.28f)
-                .copy(alpha = visuals.navGlassFill.alpha.coerceIn(0.78f, 0.92f))
+            mixColor(visuals.navGlassFill, Color(0xFFFCFBF8), 0.40f)
+                .copy(alpha = (0.28f * alphaScale).coerceIn(0.20f, 0.42f))
         }
         strong -> visuals.glassFillStrong
         else -> visuals.glassFill
     }
     val shadowAmbient = if (visuals.isDark) {
-        Color.Black.copy(alpha = if (navTranslucent) 0.46f else 0.58f)
+        Color.Black.copy(alpha = if (navTranslucent) 0.42f else 0.58f)
     } else {
-        Color.Black.copy(alpha = if (navTranslucent) 0.14f else 0.12f)
+        Color.Black.copy(alpha = if (navTranslucent) 0.12f else 0.12f)
     }
     val shadowSpot = if (visuals.isDark) {
-        Color.Black.copy(alpha = if (navTranslucent) 0.56f else 0.72f)
+        Color.Black.copy(alpha = if (navTranslucent) 0.52f else 0.72f)
     } else {
-        Color.Black.copy(alpha = if (navTranslucent) 0.20f else 0.17f)
+        Color.Black.copy(alpha = if (navTranslucent) 0.18f else 0.17f)
     }
 
     val blurFactor = visuals.blurStrength.coerceIn(0.55f, 1.35f)
     val borderBrush = Brush.linearGradient(
         colors = if (isDarkGlass) {
             listOf(
-                Color.White.copy(alpha = if (navTranslucent) 0.48f else 0.34f),
-                Color.White.copy(alpha = if (navTranslucent) 0.16f else 0.12f),
-                Color.White.copy(alpha = if (navTranslucent) 0.09f else 0.07f),
-                Color.White.copy(alpha = if (navTranslucent) 0.28f else 0.20f)
+                Color.White.copy(alpha = if (navTranslucent) 0.62f else 0.36f),
+                Color.White.copy(alpha = if (navTranslucent) 0.22f else 0.12f),
+                Color.White.copy(alpha = if (navTranslucent) 0.14f else 0.08f),
+                Color.White.copy(alpha = if (navTranslucent) 0.44f else 0.22f)
             )
         } else {
             listOf(
-                Color.White.copy(alpha = 0.96f),
-                Color.Black.copy(alpha = if (navTranslucent) 0.08f else 0.06f),
-                Color.Black.copy(alpha = if (navTranslucent) 0.14f else 0.10f),
-                Color.White.copy(alpha = 0.72f)
+                Color.White.copy(alpha = if (navTranslucent) 0.96f else 0.94f),
+                Color.White.copy(alpha = if (navTranslucent) 0.52f else 0.22f),
+                Color.Black.copy(alpha = if (navTranslucent) 0.08f else 0.09f),
+                Color.White.copy(alpha = if (navTranslucent) 0.86f else 0.72f)
             )
         },
         start = Offset(0f, 0f),
@@ -135,51 +136,81 @@ fun LiquidGlassSurface(
                 val w = size.width
                 val h = size.height
 
-                // Layer 1: Diagonal caustic sheen (optical refraction across curved glass)
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = if (isDarkGlass) {
-                            listOf(
-                                Color.White.copy(alpha = (if (navTranslucent) 0.22f else 0.15f) * blurFactor),
-                                Color.White.copy(alpha = (if (navTranslucent) 0.07f else 0.04f) * blurFactor),
-                                Color.Transparent,
-                                Color.White.copy(alpha = if (navTranslucent) 0.05f else 0.025f)
-                            )
-                        } else {
-                            listOf(
-                                Color.White.copy(alpha = if (navTranslucent) 0.78f else 0.86f),
-                                Color.White.copy(alpha = if (navTranslucent) 0.28f else 0.34f),
-                                Color.White.copy(alpha = 0.04f),
-                                Color.White.copy(alpha = 0.22f)
-                            )
-                        },
-                        start = Offset(0f, 0f),
-                        end = Offset(w * 0.42f, h)
+                // Layer 1: Optical refraction caustic band (creates realistic watery liquid lens sheen)
+                if (navTranslucent) {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colorStops = if (isDarkGlass) {
+                                arrayOf(
+                                    0.00f to Color.White.copy(alpha = 0.18f * blurFactor),
+                                    0.32f to Color.White.copy(alpha = 0.05f),
+                                    0.47f to Color.White.copy(alpha = 0.26f * blurFactor),
+                                    0.56f to Color.White.copy(alpha = 0.08f),
+                                    0.85f to Color.Transparent,
+                                    1.00f to Color.White.copy(alpha = 0.12f)
+                                )
+                            } else {
+                                arrayOf(
+                                    0.00f to Color.White.copy(alpha = 0.44f * blurFactor),
+                                    0.26f to Color.White.copy(alpha = 0.12f),
+                                    0.43f to Color.White.copy(alpha = 0.18f),
+                                    0.50f to Color.White.copy(alpha = 0.78f * blurFactor),
+                                    0.58f to Color.White.copy(alpha = 0.16f),
+                                    0.86f to Color.White.copy(alpha = 0.06f),
+                                    1.00f to Color.White.copy(alpha = 0.34f)
+                                )
+                            },
+                            start = Offset(0f, 0f),
+                            end = Offset(w, h * 0.22f)
+                        )
                     )
-                )
+                } else {
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = if (isDarkGlass) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.16f * blurFactor),
+                                    Color.White.copy(alpha = 0.04f * blurFactor),
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.03f)
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.86f),
+                                    Color.White.copy(alpha = 0.34f),
+                                    Color.White.copy(alpha = 0.04f),
+                                    Color.White.copy(alpha = 0.22f)
+                                )
+                            },
+                            start = Offset(0f, 0f),
+                            end = Offset(w * 0.42f, h)
+                        )
+                    )
+                }
 
-                // Layer 2: Focused top specular highlight band (crisp upper glass meniscus)
+                // Layer 2: Focused top & bottom edge meniscus glow for watery depth
                 drawRect(
                     brush = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.White.copy(alpha = if (isDarkGlass) (if (navTranslucent) 0.20f else 0.12f) else 0.62f),
-                            0.18f to Color.White.copy(alpha = if (isDarkGlass) 0.04f else 0.16f),
-                            0.42f to Color.Transparent
+                            0.0f to Color.White.copy(alpha = if (isDarkGlass) (if (navTranslucent) 0.26f else 0.12f) else (if (navTranslucent) 0.56f else 0.62f)),
+                            0.20f to Color.White.copy(alpha = if (isDarkGlass) 0.05f else 0.14f),
+                            0.55f to Color.Transparent,
+                            1.0f to Color.White.copy(alpha = if (navTranslucent) (if (isDarkGlass) 0.14f else 0.30f) else 0.04f)
                         ),
                         startY = 0f,
                         endY = h
                     )
                 )
 
-                // Layer 3: Subtle bottom internal bounce glow for dimensional thickness
+                // Layer 3: Subtle depth contact shadow near bottom curve
                 drawRect(
                     brush = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.72f to Color.Transparent,
+                            0.74f to Color.Transparent,
                             1.0f to if (isDarkGlass) {
-                                Color.White.copy(alpha = if (navTranslucent) 0.075f else 0.045f)
+                                Color.White.copy(alpha = if (navTranslucent) 0.09f else 0.045f)
                             } else {
-                                Color.Black.copy(alpha = if (navTranslucent) 0.045f else 0.03f)
+                                Color.Black.copy(alpha = if (navTranslucent) 0.055f else 0.03f)
                             }
                         ),
                         startY = 0f,
@@ -190,25 +221,25 @@ fun LiquidGlassSurface(
                 // Layer 4: Foreground content stays sharp & unblurred
                 drawContent()
 
-                // Layer 5: Delicate top inner specular rim hairline (inset inside bounds)
-                val rimStroke = 1.dp.toPx()
-                val rimInsetX = (w * 0.10f).coerceAtMost(24.dp.toPx())
+                // Layer 5: Crisp top & bottom inner specular meniscus hairline
+                val rimStroke = if (navTranslucent) 1.2.dp.toPx() else 1.dp.toPx()
+                val rimInsetX = (w * 0.08f).coerceAtMost(24.dp.toPx())
                 drawLine(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.White.copy(alpha = if (isDarkGlass) 0.42f else 0.90f),
-                            Color.White.copy(alpha = if (isDarkGlass) 0.22f else 0.65f),
+                            Color.White.copy(alpha = if (isDarkGlass) (if (navTranslucent) 0.58f else 0.42f) else 0.96f),
+                            Color.White.copy(alpha = if (isDarkGlass) 0.28f else 0.72f),
                             Color.Transparent
                         )
                     ),
-                    start = Offset(rimInsetX, rimStroke * 1.15f),
-                    end = Offset((w - rimInsetX).coerceAtLeast(rimInsetX), rimStroke * 1.15f),
+                    start = Offset(rimInsetX, rimStroke * 1.1f),
+                    end = Offset((w - rimInsetX).coerceAtLeast(rimInsetX), rimStroke * 1.1f),
                     strokeWidth = rimStroke
                 )
             }
             .border(
-                width = if (navTranslucent) 1.dp else 0.9.dp,
+                width = if (navTranslucent) 1.1.dp else 0.9.dp,
                 brush = borderBrush,
                 shape = shape
             ),
@@ -324,20 +355,20 @@ fun GlassBubbleDialog(
     LaunchedEffect(Unit) { appeared = true }
 
     val scale by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0.86f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (appeared) 1f else 0.90f,
+        animationSpec = if (visuals.reduceMotion) tween(100) else spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
         label = "bubbleScale"
     )
     val alpha by animateFloatAsState(
         targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(durationMillis = 170),
+        animationSpec = tween(durationMillis = if (visuals.reduceMotion) 90 else 200),
         label = "bubbleAlpha"
     )
 
     val scrimColor = Color.Black.copy(alpha = (if (visuals.isDark || tintOverride != null) 0.56f else 0.34f) * alpha)
 
     val adaptedTint = tintOverride?.let { coverColor ->
-        mixColor(coverColor, Color(0xFF0A0A0F), 0.36f).copy(alpha = 0.88f)
+        mixColor(coverColor, Color(0xFF0A0A0F), 0.36f).copy(alpha = 0.86f)
     }
     val bubbleVisuals = if (tintOverride != null) {
         val elevated = mixColor(tintOverride, Color.White, 0.16f).copy(alpha = 0.24f)

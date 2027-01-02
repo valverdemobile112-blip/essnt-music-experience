@@ -1,5 +1,20 @@
 # Changelog — VIBEATS
 
+## [30.0.0] — 2027-01-01 (versionCode 3000 · Lanzamiento Público Global)
+### VIBEATS 30.0.0 — LIQUID GLASS TRANSLÚCIDO, LETRAS SIN RETRASO, 7 SUGERENCIAS POR PLAYLIST Y TRANSICIONES GLOBALES
+- **01 Home Limpio sin Módulo Superior IA (`HomeScreen.kt`):**
+  - Eliminada la tarjeta superior *"Seguir escuchando"* con ícono IA (`SmartHomeInsightsBar`), preservando intactas las tarjetas de *Experiencia Musical* y la identidad visual de Inicio.
+- **02 Sincronización Calibrada y Vista Compacta de Letras (`LyricsApi.kt`, `PlayerScreen.kt`):**
+  - Nuevo calibrador `LyricsSyncTiming` (`0.78 s` YouTube / `0.36 s` local), reloj monotónico anti-retroceso y cálculo proporcional `scrollAnchorOffsetPx` para que el verso que se está cantando quede iluminado a tiempo y siempre visible en la parte superior/media sin usar pantalla completa (manteniendo intacta la vista en pantalla completa).
+- **03 Barra de Navegación Liquid Glass Translúcida con Íconos Ampliados (`LiquidGlass.kt`, `MiniPlayerBar.kt`, `EssntApp.kt`):**
+  - Relleno óptico translúcido (`0.28f`/`0.34f`) con banda cáustica superior más luminosa, meniscos nítidos, cápsula inferior de `70 dp` con íconos ampliados (`26 dp` en tabs / `30 dp` en Buscar / `27 dp` colapsados / `24 dp` rail) y píldora activa brillante.
+- **04 7 Sugerencias Personalizadas en Todas las Playlists (`SmartQueueEngine.kt`, `CollectionScreens.kt`, `EssntApp.kt`, `Store.kt`):**
+  - Cada playlist (personales, *Canciones favoritas*, editoriales y playlists de YouTube) muestra 7 recomendaciones al final basadas estrictamente en los artistas y géneros de las canciones que ya contiene (sin repetir canciones existentes) con botón `+` conectado.
+- **05 Transición Suave Entre Canciones Incluso Sin Crossfade (`CrossfadeMath.kt`, `Store.kt`):**
+  - Nuevas curvas `smoothEntryGain` (`0.05 -> 1.0`) y `smoothExitGain` (`1.0 -> 0.0`) aplicadas tanto a `MediaPlayer` local como a los decks de YouTube para evitar cortes bruscos o entradas repentinas entre pistas.
+- **06 Transiciones Direccionales en Toda la App (`EssntApp.kt`, `DeepEvolutionGlass.kt`, `GlobalSheets.kt`):**
+  - Transiciones direccionales push/pop entre pantallas (`Home`, `Biblioteca`, `Configuración`, `Playlists`, `My Auriculars`, etc.), deslizamiento direccional entre pestañas principales, popovers con deslizamiento + spring y menús desplegables suavizados con `animateContentSize` / `AnimatedVisibility`.
+
 ## [29.0.0] — 2027-01-01 (versionCode 2900 · Lanzamiento Público Global)
 ### VIBEATS 29.0.0 — DEEP EVOLUTION MASTER TRANSFORMATION
 - **01 Liquid Glass System Aislado & Motion Design (`DeepEvolutionGlass.kt`):**

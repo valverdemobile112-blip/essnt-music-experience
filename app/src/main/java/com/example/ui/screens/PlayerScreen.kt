@@ -195,6 +195,7 @@ import com.example.audio.ConnectedAudioDevice
 import com.example.audio.ExtremeAudioEngine
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.LyricsSyncTiming
 import com.example.data.LyricsTranslator
 import com.example.data.RepeatMode
 import com.example.data.Track
@@ -1831,7 +1832,9 @@ fun PlayerScreen(
                                 val lyricsKeyPreview = if (!isPureYt && track != null) track.id else activeYt?.let { "yt:${it.videoId}" }
                                 val previewLine = lyricsKeyPreview?.let { key ->
                                     val entry = state.lyricsMap[key]
-                                    val curSec = if (!isPureYt && track != null) state.positionMs / 1000f + 0.16f else state.ytPositionSec + 0.38f
+                                    val isYtSource = !(!isPureYt && track != null)
+                                    val rawSec = if (!isYtSource && track != null) state.positionMs / 1000f else state.ytPositionSec
+                                    val curSec = rawSec + LyricsSyncTiming.leadSeconds(isYtSource)
                                     entry?.synced?.lastOrNull { it.at <= curSec }?.text?.takeIf { it.isNotBlank() }
                                 }
                                 Row(
@@ -3368,10 +3371,9 @@ private fun LyricsView(
 
     val synced = lyrics?.synced
     if (synced != null && synced.isNotEmpty()) {
-        // 60fps smooth clock interpolation anchored to the real playback position.
-        // Snaps immediately on seeks, pauses cleanly when playback stops, and never drifts unchecked.
+        // 60fps smooth clock interpolation anchored to live playback position with calibrated pipeline lead.
         val isYouTubeSource = lyricsKey.startsWith("yt:")
-        val syncLeadSec = if (isYouTubeSource) 0.38f else 0.16f
+        val syncLeadSec = LyricsSyncTiming.leadSeconds(isYouTubeSource)
         val clockAnchor = remember(lyricsKey) {
             object {
                 var basePosSec: Float = positionSecFloat
@@ -3386,14 +3388,14 @@ private fun LyricsView(
                 clockAnchor.basePosSec + ((now - clockAnchor.baseNanos).coerceAtLeast(0L) / 1_000_000_000f).coerceAtMost(0.65f)
             } else positionSecFloat
             val drift = abs(positionSecFloat - predictedNow)
-            // Always snap immediately on pause, seek (> 0.35s jump), backward correction, or initial sync
-            if (!isPlaying || drift > 0.35f || positionSecFloat < predictedNow - 0.08f) {
+            // Snap immediately on pause, seek (> 0.30s jump), or backward seek
+            if (!isPlaying || drift > 0.30f || positionSecFloat < predictedNow - 0.10f) {
                 clockAnchor.basePosSec = positionSecFloat
                 clockAnchor.baseNanos = now
                 smoothPosSec = positionSecFloat
             } else {
-                // Smooth anchor update without jumping backwards slightly on jittery IPC polls
-                clockAnchor.basePosSec = (positionSecFloat * 0.72f + predictedNow * 0.28f)
+                // Keep clock responsive without letting stale IPC lag drag it backwards
+                clockAnchor.basePosSec = maxOf(positionSecFloat, (positionSecFloat * 0.65f + predictedNow * 0.35f))
                 clockAnchor.baseNanos = now
             }
         }
@@ -3407,7 +3409,7 @@ private fun LyricsView(
                 withFrameNanos {
                     val elapsedSec = ((SystemClock.elapsedRealtimeNanos() - clockAnchor.baseNanos)
                         .coerceAtLeast(0L) / 1_000_000_000f)
-                        .coerceAtMost(0.45f)
+                        .coerceAtMost(0.55f)
                     smoothPosSec = (clockAnchor.basePosSec + elapsedSec).coerceAtLeast(0f)
                 }
             }
@@ -3415,30 +3417,8 @@ private fun LyricsView(
 
         val calibratedPos = smoothPosSec + syncLeadSec
         val activeIdx = synced.indexOfLast { it.at <= calibratedPos }
-        var lastAutoScrollTarget by remember(lyricsKey) { mutableStateOf(-1) }
-        LaunchedEffect(lyricsKey, activeIdx) {
-            if (activeIdx >= 0) {
-                val targetIndex = (activeIdx - 2).coerceAtLeast(0)
-                if (targetIndex == lastAutoScrollTarget) return@LaunchedEffect
-                while (true) {
-                    val lastManual = scrollClock.lastManualAtMs
-                    val elapsedSinceManual = SystemClock.elapsedRealtime() - lastManual
-                    if (lastManual > 0L && elapsedSinceManual < 4500L) {
-                        delay((4500L - elapsedSinceManual).coerceAtLeast(150L))
-                        continue
-                    }
-                    if (listState.isScrollInProgress) {
-                        delay(180L)
-                        continue
-                    }
-                    break
-                }
-                lastAutoScrollTarget = targetIndex
-                runCatching {
-                    listState.animateScrollToItem(index = targetIndex)
-                }
-            }
-        }
+        val displayFontSize = if (isImmersive) fontSize else (fontSize.value * 0.86f).sp
+
         Column(modifier = modifier.fillMaxSize().then(lyricsSwipeExitModifier)) {
             // Smart Translation quick header chip
             Row(
@@ -3446,7 +3426,7 @@ private fun LyricsView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp)
+                    .padding(bottom = 4.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -3479,131 +3459,193 @@ private fun LyricsView(
                     )
                 }
             }
-            LazyColumn(
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .nestedScroll(revealScrollConnection)
-                    .padding(top = 6.dp)
             ) {
-                itemsIndexed(synced, key = { i, line -> "$lyricsKey-$i-${line.at}" }) { i, line ->
-                    val isActive = i == activeIdx
-                    val isPast = activeIdx >= 0 && i < activeIdx
-                    val translatedText = if (translationEnabled) translatedLines?.getOrNull(i) else null
-                    val showTranslation = !translatedText.isNullOrBlank() &&
-                        !translatedText.equals(line.text.trim(), ignoreCase = true)
-                    // Full-line elevation arrival animation: lifts smoothly upward into stage focus when active
-                    val liftAnim = remember(lyricsKey, i) { Animatable(0f) }
+                val viewportHeightPx = with(density) { maxHeight.toPx().toInt() }
+                var lastAutoScrollTarget by remember(lyricsKey) { mutableStateOf(-1) }
+                var lastScrolledImmersive by remember(lyricsKey) { mutableStateOf(isImmersive) }
 
-                    LaunchedEffect(isActive, isPlaying) {
-                        if (isActive) {
-                            if (isPlaying) {
-                                liftAnim.snapTo(0.15f)
-                                liftAnim.animateTo(
-                                    targetValue = 1.0f,
-                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 280f)
-                                )
-                            } else {
-                                liftAnim.animateTo(0.92f, tween(220))
+                LaunchedEffect(lyricsKey, activeIdx, isImmersive, viewportHeightPx > 0) {
+                    if (activeIdx >= 0 && viewportHeightPx > 0) {
+                        val modeChanged = lastScrolledImmersive != isImmersive
+                        if (activeIdx == lastAutoScrollTarget && !modeChanged) return@LaunchedEffect
+                        if (!modeChanged) {
+                            while (true) {
+                                val lastManual = scrollClock.lastManualAtMs
+                                val elapsedSinceManual = SystemClock.elapsedRealtime() - lastManual
+                                if (lastManual > 0L && elapsedSinceManual < 4200L) {
+                                    delay((4200L - elapsedSinceManual).coerceAtLeast(150L))
+                                    continue
+                                }
+                                if (listState.isScrollInProgress) {
+                                    delay(140L)
+                                    continue
+                                }
+                                break
                             }
-                        } else {
-                            liftAnim.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
                         }
-                    }
-
-                    val targetScale = if (isActive) 1.0f + (liftAnim.value * 0.055f) else 0.96f
-                    val elevationOffsetPx = with(density) {
-                        val dpLift = when {
-                            isActive -> lerp(8.dp, (-6).dp, liftAnim.value.coerceIn(0f, 1.15f))
-                            isPast -> (-2).dp
-                            else -> 6.dp
-                        }
-                        dpLift.toPx()
-                    }
-                    val alpha by animateFloatAsState(
-                        targetValue = when {
-                            isActive -> 1f
-                            isPast -> 0.34f
-                            else -> 0.44f
-                        },
-                        animationSpec = tween(240),
-                        label = "lyricAlpha"
-                    )
-                    val startPad by animateDpAsState(
-                        targetValue = if (isActive) 6.dp else 0.dp,
-                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
-                        label = "lyricIndent"
-                    )
-
-                    // Whole-line uniform illumination (NO word-by-word, NO letter-by-letter, NO underlines, NO boxes).
-                    // The entire verse activates together with smooth color, alpha, soft glow, and elevation lift.
-                    val lineColor by animateColorAsState(
-                        targetValue = when {
-                            isActive -> Color.White
-                            isPast -> OnArt.fg.copy(alpha = 0.34f)
-                            else -> OnArt.fg.copy(alpha = 0.42f)
-                        },
-                        animationSpec = tween(220, easing = FastOutSlowInEasing),
-                        label = "lyricLineColor"
-                    )
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(if (isActive) 2f else 0f)
-                            .graphicsLayer {
-                                translationY = elevationOffsetPx
-                                scaleX = targetScale
-                                scaleY = targetScale
-                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                            }
-                            .clickable { onSeek(line.at.toInt()) }
-                            .padding(start = startPad, top = 6.dp, bottom = 6.dp, end = 6.dp)
-                    ) {
-                        Text(
-                            text = line.text,
-                            color = lineColor,
-                            style = TextStyle(
-                                fontSize = if (isActive) fontSize * 1.04f else fontSize,
-                                lineHeight = (if (isActive) fontSize * 1.04f else fontSize) * 1.24f,
-                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
-                                textDecoration = TextDecoration.None,
-                                shadow = if (isActive && liftAnim.value > 0.15f) {
-                                    Shadow(
-                                        color = Color.White.copy(alpha = 0.24f * liftAnim.value.coerceIn(0f, 1f)),
-                                        offset = Offset(0f, 0f),
-                                        blurRadius = 14f * liftAnim.value.coerceIn(0f, 1f)
-                                    )
-                                } else null
-                            )
+                        lastAutoScrollTarget = activeIdx
+                        lastScrolledImmersive = isImmersive
+                        val anchorOffset = LyricsSyncTiming.scrollAnchorOffsetPx(
+                            activeIndex = activeIdx,
+                            viewportHeightPx = viewportHeightPx,
+                            isImmersive = isImmersive
                         )
-                        if (showTranslation) {
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = translatedText.orEmpty(),
-                                fontSize = (fontSize.value * 0.62f).sp,
-                                lineHeight = (fontSize.value * 0.80f).sp,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                                color = OnArt.fg.copy(alpha = (alpha * 0.82f).coerceIn(0.28f, 0.9f)),
-                                textDecoration = TextDecoration.None
+                        runCatching {
+                            listState.animateScrollToItem(
+                                index = activeIdx,
+                                scrollOffset = anchorOffset
                             )
                         }
                     }
                 }
-                item {
-                    Text(
-                        text = buildString {
-                            append("Fuente: ${lyrics.source} · Sincronizada en vivo")
-                            if (translationEnabled && translatedLines != null) {
-                                append(" · Traducción inteligente (${LyricsTranslator.languageDisplayName(targetLang)})")
+
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        top = if (isImmersive) 12.dp else 6.dp,
+                        bottom = if (isImmersive) 120.dp else 96.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(if (isImmersive) 16.dp else 11.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(revealScrollConnection)
+                ) {
+                    itemsIndexed(synced, key = { i, line -> "$lyricsKey-$i-${line.at}" }) { i, line ->
+                        val isActive = i == activeIdx
+                        val isPast = activeIdx >= 0 && i < activeIdx
+                        val translatedText = if (translationEnabled) translatedLines?.getOrNull(i) else null
+                        val showTranslation = !translatedText.isNullOrBlank() &&
+                            !translatedText.equals(line.text.trim(), ignoreCase = true)
+                        // Full-line elevation arrival animation: lifts smoothly upward into stage focus when active
+                        val liftAnim = remember(lyricsKey, i) { Animatable(0f) }
+
+                        LaunchedEffect(isActive, isPlaying) {
+                            if (isActive) {
+                                if (isPlaying) {
+                                    liftAnim.snapTo(0.25f)
+                                    liftAnim.animateTo(
+                                        targetValue = 1.0f,
+                                        animationSpec = spring(dampingRatio = 0.76f, stiffness = 360f)
+                                    )
+                                } else {
+                                    liftAnim.animateTo(0.95f, tween(160))
+                                }
+                            } else {
+                                liftAnim.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
                             }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OnArt.dim,
-                        modifier = Modifier.padding(top = 14.dp, bottom = 44.dp)
-                    )
+                        }
+
+                        val targetScale = if (isActive) 1.0f + (liftAnim.value * 0.045f) else 0.96f
+                        val elevationOffsetPx = with(density) {
+                            val dpLift = when {
+                                isActive -> lerp(6.dp, (-4).dp, liftAnim.value.coerceIn(0f, 1.15f))
+                                isPast -> (-1).dp
+                                else -> 4.dp
+                            }
+                            dpLift.toPx()
+                        }
+                        val alpha by animateFloatAsState(
+                            targetValue = when {
+                                isActive -> 1f
+                                isPast -> if (isImmersive) 0.36f else 0.40f
+                                else -> if (isImmersive) 0.46f else 0.54f
+                            },
+                            animationSpec = tween(160),
+                            label = "lyricAlpha"
+                        )
+                        val startPad by animateDpAsState(
+                            targetValue = if (isActive) 6.dp else 0.dp,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            label = "lyricIndent"
+                        )
+
+                        // Whole-line uniform illumination (NO word-by-word, NO letter-by-letter, NO underlines).
+                        val lineColor by animateColorAsState(
+                            targetValue = when {
+                                isActive -> Color.White
+                                isPast -> OnArt.fg.copy(alpha = if (isImmersive) 0.36f else 0.42f)
+                                else -> OnArt.fg.copy(alpha = if (isImmersive) 0.46f else 0.56f)
+                            },
+                            animationSpec = tween(150, easing = FastOutSlowInEasing),
+                            label = "lyricLineColor"
+                        )
+                        val compactFocusBg by animateColorAsState(
+                            targetValue = if (isActive && !isImmersive) {
+                                Color.White.copy(alpha = 0.10f)
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(160),
+                            label = "compactLyricBg"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isActive) 2f else 0f)
+                                .graphicsLayer {
+                                    translationY = elevationOffsetPx
+                                    scaleX = targetScale
+                                    scaleY = targetScale
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                }
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(compactFocusBg)
+                                .clickable { onSeek(line.at.toInt()) }
+                                .padding(
+                                    start = if (!isImmersive && isActive) startPad + 8.dp else startPad,
+                                    top = if (isImmersive) 6.dp else 5.dp,
+                                    bottom = if (isImmersive) 6.dp else 5.dp,
+                                    end = 8.dp
+                                )
+                        ) {
+                            Text(
+                                text = line.text,
+                                color = lineColor,
+                                style = TextStyle(
+                                    fontSize = if (isActive) displayFontSize * 1.04f else displayFontSize,
+                                    lineHeight = (if (isActive) displayFontSize * 1.04f else displayFontSize) * 1.22f,
+                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                    textDecoration = TextDecoration.None,
+                                    shadow = if (isActive && liftAnim.value > 0.15f) {
+                                        Shadow(
+                                            color = Color.White.copy(alpha = 0.28f * liftAnim.value.coerceIn(0f, 1f)),
+                                            offset = Offset(0f, 0f),
+                                            blurRadius = 16f * liftAnim.value.coerceIn(0f, 1f)
+                                        )
+                                    } else null
+                                )
+                            )
+                            if (showTranslation) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = translatedText.orEmpty(),
+                                    fontSize = (displayFontSize.value * 0.64f).sp,
+                                    lineHeight = (displayFontSize.value * 0.82f).sp,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = OnArt.fg.copy(alpha = (alpha * 0.85f).coerceIn(0.32f, 0.92f)),
+                                    textDecoration = TextDecoration.None
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Text(
+                            text = buildString {
+                                append("Fuente: ${lyrics.source} · Sincronizada en vivo")
+                                if (translationEnabled && translatedLines != null) {
+                                    append(" · Traducción inteligente (${LyricsTranslator.languageDisplayName(targetLang)})")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnArt.dim,
+                            modifier = Modifier.padding(top = 14.dp, bottom = 44.dp)
+                        )
+                    }
                 }
             }
         }

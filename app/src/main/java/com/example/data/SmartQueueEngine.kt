@@ -155,6 +155,172 @@ object SmartQueueEngine {
             .take(limit)
     }
 
+    /**
+     * Derives up to 2 targeted search queries strictly from the artists, genres, and tracks
+     * inside a playlist so suggestions match the playlist's real identity (never random songs).
+     */
+    fun buildPlaylistSuggestionQueries(
+        playlistTitle: String,
+        localTracks: List<Track>,
+        ytTracks: List<YouTubeTrack>
+    ): List<String> {
+        val artistScores = LinkedHashMap<String, Int>()
+        val genreScores = LinkedHashMap<String, Int>()
+
+        fun countArtist(raw: String, weight: Int) {
+            raw.split(",", "&", "feat.", "ft.", " x ", " X ")
+                .map { it.trim() }
+                .filter { it.length >= 2 && !it.equals("Desconocido", ignoreCase = true) && !it.equals("Varios", ignoreCase = true) }
+                .forEachIndexed { idx, part ->
+                    val w = if (idx == 0) weight else (weight / 2).coerceAtLeast(1)
+                    val key = artistScores.keys.firstOrNull { norm(it) == norm(part) } ?: part
+                    artistScores[key] = (artistScores[key] ?: 0) + w
+                }
+        }
+
+        localTracks.forEach { t ->
+            val artist = Catalog.artistNames(t)
+            countArtist(artist, 2)
+            val genre = ReplayStats.classifyGenre(artist, t.title).orEmpty()
+            if (genre.isNotBlank() && !genre.equals("Otro", ignoreCase = true)) {
+                genreScores[genre] = (genreScores[genre] ?: 0) + 1
+            }
+        }
+        ytTracks.forEach { yt ->
+            val (artist, songTitle) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+            countArtist(artist, 2)
+            val genre = ReplayStats.classifyGenre(artist, songTitle).orEmpty()
+            if (genre.isNotBlank() && !genre.equals("Otro", ignoreCase = true)) {
+                genreScores[genre] = (genreScores[genre] ?: 0) + 1
+            }
+        }
+
+        val rankedArtists = artistScores.entries.sortedByDescending { it.value }.map { it.key }
+        val topGenre = genreScores.entries.maxByOrNull { it.value }?.key
+        val queries = LinkedHashSet<String>()
+
+        if (rankedArtists.isNotEmpty()) {
+            val first = rankedArtists.first()
+            val second = rankedArtists.getOrNull(1)
+            val third = rankedArtists.getOrNull(2)
+            if (second != null) {
+                queries.add("$first $second musica oficial")
+            } else if (topGenre != null) {
+                queries.add("$first $topGenre musica oficial")
+            } else {
+                queries.add("$first canciones similares")
+            }
+            if (third != null) {
+                queries.add("$third ${topGenre ?: first} music")
+            } else if (second != null && topGenre != null) {
+                queries.add("$second $topGenre music")
+            } else if (topGenre != null) {
+                queries.add("artistas similares a $first $topGenre")
+            }
+        } else {
+            val cleanTitle = playlistTitle.trim()
+            if (cleanTitle.isNotBlank() &&
+                !cleanTitle.equals("Canciones favoritas", ignoreCase = true) &&
+                !cleanTitle.equals("Mi lista", ignoreCase = true)
+            ) {
+                queries.add("$cleanTitle music official")
+            } else {
+                queries.add("pop latino urbano official music")
+            }
+        }
+        return queries.take(2)
+    }
+
+    /**
+     * Ranks and filters candidates so the user always gets up to [targetCount] (7) tracks
+     * matching the playlist's artists and genres, never repeating tracks already in the playlist.
+     */
+    fun selectPlaylistSuggestions(
+        targetCount: Int = 7,
+        candidates: List<YouTubeTrack>,
+        existingLocalTracks: List<Track>,
+        existingYtTracks: List<YouTubeTrack>,
+        fallbackPool: List<YouTubeTrack> = emptyList()
+    ): List<YouTubeTrack> {
+        fun canonicalTrackKey(rawArtist: String, rawTitle: String): String {
+            val cleanTitle = norm(rawTitle)
+                .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+            val cleanArtist = norm(rawArtist)
+                .split(",", "&", "feat.", "ft.")
+                .firstOrNull()
+                ?.trim()
+                .orEmpty()
+            return "$cleanArtist::$cleanTitle"
+        }
+
+        val excludedVideoIds = existingYtTracks.map { it.videoId }.filter { it.isNotBlank() }.toMutableSet()
+        val excludedKeys = HashSet<String>()
+        val playlistArtists = LinkedHashSet<String>()
+        val playlistGenres = LinkedHashMap<String, Int>()
+
+        existingLocalTracks.forEach { t ->
+            val artist = Catalog.artistNames(t)
+            excludedKeys.add(canonicalTrackKey(artist, t.title))
+            artist.split(",", "&", "feat.", "ft.")
+                .map { norm(it) }
+                .filter { it.length >= 2 }
+                .forEach { playlistArtists.add(it) }
+            val genre = norm(ReplayStats.classifyGenre(artist, t.title).orEmpty())
+            if (genre.isNotBlank() && genre != "otro") {
+                playlistGenres[genre] = (playlistGenres[genre] ?: 0) + 1
+            }
+        }
+        existingYtTracks.forEach { yt ->
+            val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+            excludedKeys.add(canonicalTrackKey(artist, title))
+            artist.split(",", "&", "feat.", "ft.")
+                .map { norm(it) }
+                .filter { it.length >= 2 }
+                .forEach { playlistArtists.add(it) }
+            val genre = norm(ReplayStats.classifyGenre(artist, title).orEmpty())
+            if (genre.isNotBlank() && genre != "otro") {
+                playlistGenres[genre] = (playlistGenres[genre] ?: 0) + 1
+            }
+        }
+
+        val dominantGenre = playlistGenres.entries.maxByOrNull { it.value }?.key
+        val candidateIds = candidates.map { it.videoId }.toSet()
+        val seenKeys = HashSet<String>(excludedKeys)
+        val seenIds = HashSet<String>(excludedVideoIds)
+
+        val mergedPool = (candidates + fallbackPool)
+            .filter { it.videoId.isNotBlank() }
+            .filter { seenIds.add(it.videoId) }
+            .filter { yt ->
+                val (a, t) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                val key = canonicalTrackKey(a, t)
+                key.isBlank() || seenKeys.add(key)
+            }
+
+        return mergedPool
+            .map { yt ->
+                val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+                val normArtist = norm(artist)
+                val artistParts = normArtist.split(",", "&", "feat.", "ft.").map { it.trim() }.filter { it.length >= 2 }
+                val genre = norm(ReplayStats.classifyGenre(artist, title).orEmpty())
+                var score = if (yt.videoId in candidateIds) 24 else 0
+                if (artistParts.any { it in playlistArtists } || norm(yt.channelTitle) in playlistArtists) {
+                    score += 60
+                }
+                if (dominantGenre != null && genre == dominantGenre) {
+                    score += 36
+                } else if (genre.isNotBlank() && genre in playlistGenres) {
+                    score += 22
+                }
+                yt to score
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .take(targetCount.coerceAtLeast(1))
+    }
+
     private fun isSubsequenceMatch(needle: String, haystack: String): Boolean {
         var i = 0
         for (ch in haystack) {

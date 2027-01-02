@@ -63,11 +63,11 @@ fun MiniPlayerBar(
         label = "miniProgress"
     )
     val barHeight by animateDpAsState(
-        targetValue = if (compact) 54.dp else 62.dp,
+        targetValue = if (compact) 56.dp else 62.dp,
         animationSpec = tween(durationMillis = 220),
         label = "miniBarHeight"
     )
-    val artSize = if (compact) 38.dp else 42.dp
+    val artSize = if (compact) 40.dp else 44.dp
 
     val title = if (localTrack != null) localTrack.title else ytTrack!!.title
     val subtitle = if (localTrack != null) Catalog.artistNames(localTrack) else ytTrack!!.channelTitle
@@ -76,7 +76,7 @@ fun MiniPlayerBar(
     LiquidGlassSurface(
         shape = CircleShape,
         navTranslucent = true,
-        elevation = if (compact) 14.dp else 16.dp,
+        elevation = if (compact) 14.dp else 18.dp,
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
@@ -89,7 +89,7 @@ fun MiniPlayerBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(barHeight)
-                    .padding(start = if (compact) 8.dp else 10.dp, end = if (compact) 4.dp else 6.dp)
+                    .padding(start = if (compact) 8.dp else 10.dp, end = if (compact) 4.dp else 8.dp)
             ) {
                 if (state.isPureYouTubeSession && ytTrack != null) {
                     RemoteCoverImage(
@@ -114,8 +114,8 @@ fun MiniPlayerBar(
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = if (compact) 13.sp else 14.sp
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (compact) 13.5.sp else 14.5.sp
                             ),
                             color = visuals.foreground,
                             maxLines = 1,
@@ -125,10 +125,10 @@ fun MiniPlayerBar(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = if (compact) 11.sp else 12.sp,
-                            fontWeight = FontWeight.Normal
+                            fontSize = if (compact) 11.5.sp else 12.5.sp,
+                            fontWeight = FontWeight.Medium
                         ),
-                        color = visuals.mutedForeground,
+                        color = visuals.foreground.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -141,7 +141,7 @@ fun MiniPlayerBar(
                         imageVector = if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (state.playing) "Pausar" else "Reproducir",
                         tint = visuals.foreground,
-                        modifier = Modifier.size(if (compact) 26.dp else 28.dp)
+                        modifier = Modifier.size(if (compact) 28.dp else 30.dp)
                     )
                 }
                 if (!compact) {
@@ -153,7 +153,7 @@ fun MiniPlayerBar(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Siguiente",
                             tint = visuals.foreground,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }

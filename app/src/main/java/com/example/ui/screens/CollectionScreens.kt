@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -80,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.SmartQueueEngine
 import com.example.data.Track
 import com.example.data.YouTubeApi
 import com.example.data.YouTubePlaylist
@@ -213,7 +215,14 @@ fun PlaylistScreen(
 ) {
     BackHandler { onBack() }
     val pl = if (playlistId == "liked") {
-        com.example.data.Playlist("liked", "Canciones favoritas", "Todo lo que marcaste con estrella.", "Tú", state.liked)
+        com.example.data.Playlist(
+            id = "liked",
+            title = "Canciones favoritas",
+            description = "Todo lo que marcaste con estrella.",
+            owner = "Tú",
+            trackIds = state.liked,
+            ytTracks = state.ytLiked
+        )
     } else {
         state.playlists.firstOrNull { it.id == playlistId } ?: Catalog.editorial.firstOrNull { it.id == playlistId }
     }
@@ -280,30 +289,16 @@ fun PlaylistScreen(
         }
     }
 
-    // 7 smart suggestions based on dominant artists/terms inside the playlist
-    val suggestionSeed = remember(pl.id, pl.title, songs.map { it.id }, ytSongs.map { it.videoId }) {
-        val artistFreq = mutableMapOf<String, Int>()
-        songs.forEach { t ->
-            Catalog.artistNames(t).split(",", "&", "feat.", "ft.").forEach { part ->
-                val clean = part.trim()
-                if (clean.length > 2) artistFreq[clean] = (artistFreq[clean] ?: 0) + 1
-            }
-        }
-        ytSongs.forEach { yt ->
-            val (artist, _) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-            val clean = artist.trim()
-            if (clean.length > 2) artistFreq[clean] = (artistFreq[clean] ?: 0) + 1
-        }
-        val topArtists = artistFreq.entries.sortedByDescending { it.value }.take(2).map { it.key }
-        when {
-            topArtists.isNotEmpty() -> topArtists.joinToString(" ") + " music"
-            pl.title.isNotBlank() && pl.title != "Canciones favoritas" -> "${pl.title} official audio"
-            else -> "top hits official audio"
-        }
+    // 7 smart suggestions tailored strictly to the tracks/artists/genres inside this playlist
+    val suggestionQueries = remember(pl.id, pl.title, songs.map { it.id }, ytSongs.map { it.videoId }) {
+        SmartQueueEngine.buildPlaylistSuggestionQueries(
+            playlistTitle = pl.title,
+            localTracks = songs,
+            ytTracks = ytSongs
+        )
     }
-    var suggestedYtTracks by remember(pl.id, suggestionSeed) { mutableStateOf<List<YouTubeTrack>>(emptyList()) }
-    var suggestionsLoading by remember(pl.id, suggestionSeed) { mutableStateOf(false) }
-    val existingYtIds = remember(ytSongs) { ytSongs.map { it.videoId }.toSet() }
+    var rawSuggestedCandidates by remember(pl.id, suggestionQueries) { mutableStateOf<List<YouTubeTrack>>(emptyList()) }
+    var suggestionsLoading by remember(pl.id, suggestionQueries) { mutableStateOf(false) }
     val existingLocalIds = remember(songs) { songs.map { it.id }.toSet() }
     val fallbackCatalogSuggestions = remember(existingLocalIds, state.localTracks) {
         (state.localTracks + Catalog.tracks)
@@ -312,19 +307,32 @@ fun PlaylistScreen(
             .take(7)
     }
 
-    LaunchedEffect(pl.id, suggestionSeed) {
+    LaunchedEffect(pl.id, suggestionQueries) {
         suggestionsLoading = true
-        val res = YouTubeApi.searchOfficialAudio(suggestionSeed, maxResults = 16)
-        suggestionsLoading = false
-        res.onSuccess { list ->
-            suggestedYtTracks = list
-                .filter { it.videoId !in existingYtIds }
-                .distinctBy { it.videoId }
-                .take(7)
+        val collected = mutableListOf<YouTubeTrack>()
+        for (q in suggestionQueries) {
+            YouTubeApi.searchOfficialAudio(q, maxResults = 12).onSuccess { list ->
+                collected.addAll(list)
+            }
         }
+        suggestionsLoading = false
+        rawSuggestedCandidates = collected.distinctBy { it.videoId }
     }
-    val visibleSuggestedYt = remember(suggestedYtTracks, existingYtIds) {
-        suggestedYtTracks.filter { it.videoId !in existingYtIds }.take(7)
+    val visibleSuggestedYt = remember(
+        rawSuggestedCandidates,
+        songs,
+        ytSongs,
+        state.homeCharts,
+        state.ytHistory,
+        state.ytLiked
+    ) {
+        SmartQueueEngine.selectPlaylistSuggestions(
+            targetCount = 7,
+            candidates = rawSuggestedCandidates,
+            existingLocalTracks = songs,
+            existingYtTracks = ytSongs,
+            fallbackPool = state.homeCharts + state.ytHistory + state.ytLiked + YouTubeApi.DEFAULT_LICENSED_TRACKS
+        )
     }
 
     CollectionTemplate(
@@ -430,7 +438,7 @@ fun PlaylistScreen(
             selectedYtIds = emptySet()
             selectionMode = false
         },
-        showSuggestions = isMine,
+        showSuggestions = true,
         suggestionsLoading = suggestionsLoading,
         suggestedYtTracks = visibleSuggestedYt,
         suggestedCatalogTracks = if (visibleSuggestedYt.isEmpty()) fallbackCatalogSuggestions else emptyList(),
@@ -869,142 +877,16 @@ private fun CollectionTemplate(
             }
 
             // 7 Smart Suggested Tracks below the last song of the playlist
-            if (showSuggestions && (suggestionsLoading || suggestedYtTracks.isNotEmpty() || suggestedCatalogTracks.isNotEmpty())) {
-                item {
-                    Spacer(modifier = Modifier.height(26.dp))
-                    HorizontalDivider(
-                        color = visuals.border.copy(alpha = 0.45f),
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                        Text(
-                            text = "SUGERENCIAS PARA TU PLAYLIST",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                letterSpacing = 1.4.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = visuals.mutedForeground
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "7 canciones recomendadas basadas en lo que más escuchas aquí",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = visuals.mutedForeground
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-                if (suggestionsLoading && suggestedYtTracks.isEmpty()) {
-                    item {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                color = visuals.accent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Buscando sugerencias acordes a tu playlist…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = visuals.mutedForeground
-                            )
-                        }
-                    }
-                } else if (suggestedYtTracks.isNotEmpty()) {
-                    itemsIndexed(suggestedYtTracks.take(7), key = { _, yt -> "sugg-yt-${yt.videoId}" }) { i, yt ->
-                        val (artist, songTitle) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPlaySuggestedYt(i) }
-                                .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
-                        ) {
-                            RemoteCoverImage(
-                                url = yt.thumbnailUrl,
-                                highResVideoId = yt.videoId,
-                                radius = 10.dp,
-                                contentDescription = songTitle,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = songTitle,
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = visuals.foreground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = visuals.mutedForeground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = { onAddSuggestedYt(yt) },
-                                modifier = Modifier.testTag("playlist_add_suggestion_yt_${yt.videoId}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Añadir $songTitle a la playlist",
-                                    tint = visuals.foreground
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    itemsIndexed(suggestedCatalogTracks.take(7), key = { _, t -> "sugg-cat-${t.id}" }) { i, tr ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onPlaySuggestedLocal(i) }
-                                .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
-                        ) {
-                            CoverImage(
-                                resId = Catalog.coverResOf(tr),
-                                size = 48.dp,
-                                radius = 10.dp,
-                                contentDescription = tr.title
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = tr.title,
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = visuals.foreground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = Catalog.artistNames(tr),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = visuals.mutedForeground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = { onAddSuggestedLocal(tr.id) },
-                                modifier = Modifier.testTag("playlist_add_suggestion_local_${tr.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Añadir ${tr.title} a la playlist",
-                                    tint = visuals.foreground
-                                )
-                            }
-                        }
-                    }
-                }
+            if (showSuggestions) {
+                playlistSuggestionsItems(
+                    suggestionsLoading = suggestionsLoading,
+                    suggestedYtTracks = suggestedYtTracks,
+                    suggestedCatalogTracks = suggestedCatalogTracks,
+                    onPlaySuggestedYt = onPlaySuggestedYt,
+                    onAddSuggestedYt = onAddSuggestedYt,
+                    onPlaySuggestedLocal = onPlaySuggestedLocal,
+                    onAddSuggestedLocal = onAddSuggestedLocal
+                )
             }
         }
 
@@ -1262,6 +1144,7 @@ fun YouTubePlaylistScreen(
     onRemoveTrack: (String) -> Unit = {},
     onPlayYouTubeNext: (YouTubeTrack) -> Unit = {},
     onOpenYouTubePlaylistPicker: (YouTubeTrack) -> Unit = {},
+    onAddSuggestionToPlaylist: (YouTubePlaylist, YouTubeTrack) -> Unit = { _, yt -> onOpenYouTubePlaylistPicker(yt) },
     onOpenYouTubePlaylistMenu: (YouTubePlaylist, List<YouTubeTrack>) -> Unit = { _, _ -> },
     onOpenPlayer: () -> Unit = {}
 ) {
@@ -1287,6 +1170,36 @@ fun YouTubePlaylistScreen(
         }
     }
     val isDownloaded = state.downloadedPlaylists.any { it.id == "yt_${pl.id}" }
+
+    val suggestionQueries = remember(pl.id, pl.title, songs.map { it.videoId }) {
+        SmartQueueEngine.buildPlaylistSuggestionQueries(
+            playlistTitle = pl.title,
+            localTracks = emptyList(),
+            ytTracks = songs
+        )
+    }
+    var rawYtCandidates by remember(pl.id, suggestionQueries) { mutableStateOf<List<YouTubeTrack>>(emptyList()) }
+    var ytSuggestionsLoading by remember(pl.id, suggestionQueries) { mutableStateOf(false) }
+    LaunchedEffect(pl.id, suggestionQueries) {
+        ytSuggestionsLoading = true
+        val collected = mutableListOf<YouTubeTrack>()
+        for (q in suggestionQueries) {
+            YouTubeApi.searchOfficialAudio(q, maxResults = 12).onSuccess { list ->
+                collected.addAll(list)
+            }
+        }
+        ytSuggestionsLoading = false
+        rawYtCandidates = collected.distinctBy { it.videoId }
+    }
+    val visibleYtSuggestions = remember(rawYtCandidates, songs, state.homeCharts, state.ytHistory, state.ytLiked) {
+        SmartQueueEngine.selectPlaylistSuggestions(
+            targetCount = 7,
+            candidates = rawYtCandidates,
+            existingLocalTracks = emptyList(),
+            existingYtTracks = songs,
+            fallbackPool = state.homeCharts + state.ytHistory + state.ytLiked + YouTubeApi.DEFAULT_LICENSED_TRACKS
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(visuals.background)) {
         LazyColumn(
@@ -1508,6 +1421,17 @@ fun YouTubePlaylistScreen(
                     }
                 }
             }
+            if (!state.selectedYtPlaylistLoading) {
+                playlistSuggestionsItems(
+                    suggestionsLoading = ytSuggestionsLoading,
+                    suggestedYtTracks = visibleYtSuggestions,
+                    suggestedCatalogTracks = emptyList(),
+                    onPlaySuggestedYt = { idx -> onPlayYouTubeQueue(visibleYtSuggestions, idx, "Sugerencias · ${pl.title}") },
+                    onAddSuggestedYt = { yt -> onAddSuggestionToPlaylist(pl, yt) },
+                    onPlaySuggestedLocal = {},
+                    onAddSuggestedLocal = {}
+                )
+            }
         }
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1667,3 +1591,155 @@ fun PlaylistEditScreen(
         }
     }
 }
+
+private fun LazyListScope.playlistSuggestionsItems(
+    suggestionsLoading: Boolean,
+    suggestedYtTracks: List<YouTubeTrack>,
+    suggestedCatalogTracks: List<Track>,
+    onPlaySuggestedYt: (Int) -> Unit,
+    onAddSuggestedYt: (YouTubeTrack) -> Unit,
+    onPlaySuggestedLocal: (Int) -> Unit,
+    onAddSuggestedLocal: (String) -> Unit
+) {
+    if (!suggestionsLoading && suggestedYtTracks.isEmpty() && suggestedCatalogTracks.isEmpty()) return
+    item(key = "playlist_suggestions_header") {
+        val visuals = LocalEssntVisuals.current
+        Spacer(modifier = Modifier.height(26.dp))
+        HorizontalDivider(
+            color = visuals.border.copy(alpha = 0.45f),
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+            Text(
+                text = "SUGERENCIAS PARA TU PLAYLIST",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    letterSpacing = 1.4.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = visuals.mutedForeground
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "7 canciones recomendadas basadas en las que ya están aquí",
+                style = MaterialTheme.typography.bodySmall,
+                color = visuals.mutedForeground
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+    if (suggestionsLoading && suggestedYtTracks.isEmpty()) {
+        item(key = "playlist_suggestions_loading") {
+            val visuals = LocalEssntVisuals.current
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = visuals.accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Buscando 7 sugerencias acordes a tu playlist…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = visuals.mutedForeground
+                )
+            }
+        }
+    } else if (suggestedYtTracks.isNotEmpty()) {
+        itemsIndexed(suggestedYtTracks.take(7), key = { _, yt -> "sugg-yt-${yt.videoId}" }) { i, yt ->
+            val visuals = LocalEssntVisuals.current
+            val (artist, songTitle) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPlaySuggestedYt(i) }
+                    .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+            ) {
+                RemoteCoverImage(
+                    url = yt.thumbnailUrl,
+                    highResVideoId = yt.videoId,
+                    size = 48.dp,
+                    radius = 10.dp,
+                    contentDescription = songTitle
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = songTitle,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = visuals.foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = visuals.mutedForeground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { onAddSuggestedYt(yt) },
+                    modifier = Modifier.testTag("playlist_add_suggestion_yt_${yt.videoId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Añadir $songTitle a la playlist",
+                        tint = visuals.foreground
+                    )
+                }
+            }
+        }
+    } else {
+        itemsIndexed(suggestedCatalogTracks.take(7), key = { _, t -> "sugg-cat-${t.id}" }) { i, tr ->
+            val visuals = LocalEssntVisuals.current
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onPlaySuggestedLocal(i) }
+                    .padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+            ) {
+                CoverImage(
+                    resId = Catalog.coverResOf(tr),
+                    size = 48.dp,
+                    radius = 10.dp,
+                    contentDescription = tr.title
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr.title,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = visuals.foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = Catalog.artistNames(tr),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = visuals.mutedForeground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { onAddSuggestedLocal(tr.id) },
+                    modifier = Modifier.testTag("playlist_add_suggestion_local_${tr.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Añadir ${tr.title} a la playlist",
+                        tint = visuals.foreground
+                    )
+                }
+            }
+        }
+    }
+}
+

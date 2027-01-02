@@ -77,11 +77,11 @@ object DeepMotionSpecs {
     val PopoverEnter = PanelEnterFade + scaleIn(
         initialScale = 0.92f,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMedium)
-    )
+    ) + slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it / 10 }
     val PopoverExit = PanelExitFade + scaleOut(
         targetScale = 0.94f,
         animationSpec = tween(durationMillis = 130)
-    )
+    ) + slideOutVertically(tween(130)) { -it / 12 }
 }
 
 /**

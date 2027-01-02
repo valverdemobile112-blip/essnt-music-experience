@@ -42,6 +42,33 @@ internal data class CachedLyricsEntry(
     }
 }
 
+/**
+ * Calibrated synchronization timing and viewport-centered scroll math for synced lyrics.
+ * Compensates WebView/audio pipeline latency so verses highlight right on beat rather than late,
+ * and computes viewport-proportional scroll offsets so the active line never hides off-screen
+ * in compact non-fullscreen layouts.
+ */
+object LyricsSyncTiming {
+    fun leadSeconds(isYouTube: Boolean): Float = if (isYouTube) 0.78f else 0.36f
+
+    fun activeLineIndex(synced: List<LyricLine>, playbackPosSec: Float, isYouTube: Boolean): Int {
+        if (synced.isEmpty()) return -1
+        val calibratedPos = (playbackPosSec + leadSeconds(isYouTube)).coerceAtLeast(0f)
+        return synced.indexOfLast { it.at <= calibratedPos }
+    }
+
+    /**
+     * Negative scrollOffset places [activeIndex] cleanly in the upper-middle sweet spot of
+     * the visible LazyColumn viewport regardless of whether full-screen mode is active.
+     */
+    fun scrollAnchorOffsetPx(activeIndex: Int, viewportHeightPx: Int, isImmersive: Boolean): Int {
+        if (activeIndex <= 0 || viewportHeightPx <= 0) return 0
+        val fraction = if (isImmersive) 0.24f else 0.14f
+        val maxOffset = if (isImmersive) 200 else 110
+        return -(viewportHeightPx * fraction).toInt().coerceIn(28, maxOffset)
+    }
+}
+
 object LyricsApi : LyricsProvider {
     override val providerName: String = "LRCLIB"
 

@@ -94,4 +94,21 @@ class PlaybackAndPlaylistTest {
         // Other playlists remain completely unaffected
         assertEquals(listOf("v1", "v2"), playlist2.map { it.videoId })
     }
+
+    @Test
+    fun smoothEntryAndExitGains_glideMonotonicallyWithoutAbruptJump() {
+        val entryStart = CrossfadeMath.smoothEntryGain(0f)
+        val entryMid = CrossfadeMath.smoothEntryGain(0.5f)
+        val entryEnd = CrossfadeMath.smoothEntryGain(1f)
+        assertTrue("Entry floor should be soft and non-zero (~0.05), got $entryStart", entryStart in 0.04f..0.06f)
+        assertTrue("Entry midpoint should smoothly swell ($entryMid)", entryMid in 0.35f..0.85f)
+        assertEquals(1.0f, entryEnd, 0.0005f)
+
+        val exitStart = CrossfadeMath.smoothExitGain(0f)
+        val exitMid = CrossfadeMath.smoothExitGain(0.5f)
+        val exitEnd = CrossfadeMath.smoothExitGain(1f)
+        assertEquals(1.0f, exitStart, 0.0005f)
+        assertTrue("Exit midpoint should smoothly taper ($exitMid)", exitMid in 0.50f..0.85f)
+        assertEquals(0.0f, exitEnd, 0.0005f)
+    }
 }

@@ -1,6 +1,8 @@
 package com.example
 
+import com.example.data.LyricLine
 import com.example.data.LyricsApi
+import com.example.data.LyricsSyncTiming
 import com.example.data.YouTubeApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -143,5 +145,27 @@ class LyricsMatchingTest {
         val (a3, t3) = YouTubeApi.extractArtistAndTitle("Stay With Me (Official Video)", "SamSmithVEVO")
         assertEquals("SamSmith", a3)
         assertEquals("Stay With Me", t3)
+    }
+
+    @Test
+    fun lyricsSyncTiming_compensatesYouTubeLagAndKeepsActiveLineVisibleInCompactView() {
+        val lines = listOf(
+            LyricLine(0.5f, "Primera línea"),
+            LyricLine(5.0f, "Segunda línea"),
+            LyricLine(10.5f, "Verso actual"),
+            LyricLine(16.0f, "Siguiente verso")
+        )
+        assertTrue(LyricsSyncTiming.leadSeconds(isYouTube = true) > LyricsSyncTiming.leadSeconds(isYouTube = false))
+        // At 9.8s on YouTube (+0.78s lead = 10.58s), verse at 10.5s is already illuminated cleanly on beat
+        assertEquals(2, LyricsSyncTiming.activeLineIndex(lines, playbackPosSec = 9.8f, isYouTube = true))
+        // At 9.8s on local audio (+0.36s lead = 10.16s), line 1 remains active until 10.14s+
+        assertEquals(1, LyricsSyncTiming.activeLineIndex(lines, playbackPosSec = 9.8f, isYouTube = false))
+
+        // Compact non-fullscreen layout keeps negative viewport-proportional offset so sung line isn't buried below
+        val compactOffset = LyricsSyncTiming.scrollAnchorOffsetPx(activeIndex = 3, viewportHeightPx = 600, isImmersive = false)
+        val fullOffset = LyricsSyncTiming.scrollAnchorOffsetPx(activeIndex = 3, viewportHeightPx = 1200, isImmersive = true)
+        assertTrue("Expected compact anchor offset < 0, got $compactOffset", compactOffset < 0)
+        assertTrue("Expected fullscreen anchor offset < compact offset ($fullOffset vs $compactOffset)", fullOffset < compactOffset)
+        assertEquals(0, LyricsSyncTiming.scrollAnchorOffsetPx(activeIndex = 0, viewportHeightPx = 600, isImmersive = false))
     }
 }

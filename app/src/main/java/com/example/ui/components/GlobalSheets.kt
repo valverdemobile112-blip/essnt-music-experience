@@ -10,6 +10,12 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.example.data.YouTubeAccountApi
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -191,6 +197,7 @@ fun GlobalSheetsHost(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize()
                     .padding(top = 14.dp, bottom = 14.dp)
             ) {
                 Row(
@@ -320,6 +327,7 @@ fun GlobalSheetsHost(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize()
                     .padding(top = 14.dp, bottom = 14.dp)
                     .testTag("youtube_track_push_menu")
             ) {
@@ -485,6 +493,7 @@ fun GlobalSheetsHost(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateContentSize()
                         .padding(top = 14.dp, bottom = 14.dp)
                         .testTag("playlist_options_sheet")
                 ) {
@@ -1840,6 +1849,7 @@ fun GlobalSheetsHost(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize()
                     .padding(vertical = 16.dp)
                     .testTag("youtube_playlist_picker_sheet")
             ) {
@@ -2108,8 +2118,12 @@ private fun SheetMenuItem(
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyLarge, color = visuals.foreground)
-            if (detail != null) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
+            AnimatedVisibility(
+                visible = detail != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Text(detail.orEmpty(), style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
             }
         }
     }
