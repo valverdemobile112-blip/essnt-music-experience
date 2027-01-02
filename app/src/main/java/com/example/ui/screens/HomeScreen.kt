@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.Catalog
 import com.example.data.EssntUiState
 import com.example.data.MusicMetadataApi
+import com.example.data.SmartQueueEngine
 import com.example.data.YouTubeApi
 import com.example.data.YouTubePlaylist
 import com.example.data.YouTubeTrack
@@ -64,6 +65,7 @@ import com.example.ui.components.EssntLogo
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
+import com.example.ui.components.SmartHomeInsightsBar
 import com.example.ui.components.SwipeTrackRow
 import com.example.ui.components.TrackRow
 import com.example.ui.components.UserAvatarView
@@ -201,6 +203,22 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+
+        // Smart Home real-data contextual strip (continue listening + real tracked minutes/genre)
+        item(key = "smart_home_insights") {
+            val smartSummary = remember(state.ytHistory, state.replayPlays) {
+                SmartQueueEngine.buildSmartHomeSummary(state.ytHistory, state.replayPlays)
+            }
+            SmartHomeInsightsBar(
+                summary = smartSummary,
+                onContinueListening = {
+                    val resumeList = state.ytHistory.distinctBy { it.videoId }
+                    if (resumeList.isNotEmpty()) {
+                        onPlayYouTubeQueue(resumeList, 0, "Continuar escuchando")
+                    }
+                }
+            )
         }
 
         // Top Picks Hero Carousel — 100% Real Licensed Music from YouTube Music Charts

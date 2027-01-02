@@ -16,10 +16,39 @@ import kotlin.math.abs
  * Enforces strict normalized title + artist + duration + variant matching so wrong songs'
  * lyrics are rejected instead of being shown for the wrong track.
  */
-object LyricsApi {
-    private val cache = object : LinkedHashMap<String, LyricsResult>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricsResult>?): Boolean {
-            return size > 64
+/**
+ * Decoupled provider contract so future licensed lyrics sources can plug in without
+ * coupling callers to a single upstream client.
+ */
+interface LyricsProvider {
+    val providerName: String
+    suspend fun lookup(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        rawTitle: String,
+        trackId: String?
+    ): Result<LyricsResult>
+}
+
+internal data class CachedLyricsEntry(
+    val result: LyricsResult,
+    val storedAtMs: Long,
+    val isEmptyMiss: Boolean
+) {
+    fun isExpired(nowMs: Long): Boolean {
+        val ttlMs = if (isEmptyMiss) 30L * 60L * 1000L else 24L * 60L * 60L * 1000L
+        return (nowMs - storedAtMs) > ttlMs
+    }
+}
+
+object LyricsApi : LyricsProvider {
+    override val providerName: String = "LRCLIB"
+
+    private const val MAX_CACHE_ENTRIES = 128
+    private val cache = object : LinkedHashMap<String, CachedLyricsEntry>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLyricsEntry>?): Boolean {
+            return size > MAX_CACHE_ENTRIES
         }
     }
 
@@ -410,6 +439,20 @@ object LyricsApi {
         return LyricsResult(synced = synced, plain = rawPlain?.trim(), source = "LRCLIB")
     }
 
+    override suspend fun lookup(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        rawTitle: String,
+        trackId: String?
+    ): Result<LyricsResult> = fetchLyrics(
+        title = title,
+        artist = artist,
+        trackId = trackId,
+        durationSec = durationSec,
+        rawTitle = rawTitle
+    )
+
     suspend fun fetchLyrics(
         title: String,
         artist: String,
@@ -426,8 +469,16 @@ object LyricsApi {
                 .firstOrNull()?.trim().orEmpty()
                 .ifBlank { cleanArtist }
             val cacheKey = "${normalizeForMatch(cleanTitle)}::${normalizeForMatch(primaryArtist)}::${if (durationSec > 10) durationSec / 5 else 0}"
+            val nowMs = System.currentTimeMillis()
             synchronized(cache) {
-                cache[cacheKey]?.let { return@withContext Result.success(it) }
+                val entry = cache[cacheKey]
+                if (entry != null) {
+                    if (!entry.isExpired(nowMs)) {
+                        return@withContext Result.success(entry.result)
+                    } else {
+                        cache.remove(cacheKey)
+                    }
+                }
             }
 
             try {
@@ -540,14 +591,28 @@ object LyricsApi {
 
                 val result = bestRecord?.let { recordToResult(it) }
                 if (result != null) {
-                    synchronized(cache) { cache[cacheKey] = result }
+                    synchronized(cache) {
+                        cache[cacheKey] = CachedLyricsEntry(
+                            result = result,
+                            storedAtMs = System.currentTimeMillis(),
+                            isEmptyMiss = false
+                        )
+                    }
                     return@withContext Result.success(result)
                 }
 
                 trackId?.let { Catalog.sampleLyricsFor(it) }?.let { sample ->
                     return@withContext Result.success(sample)
                 }
-                Result.success(LyricsResult(synced = null, plain = null, source = "LRCLIB"))
+                val emptyResult = LyricsResult(synced = null, plain = null, source = "LRCLIB")
+                synchronized(cache) {
+                    cache[cacheKey] = CachedLyricsEntry(
+                        result = emptyResult,
+                        storedAtMs = System.currentTimeMillis(),
+                        isEmptyMiss = true
+                    )
+                }
+                Result.success(emptyResult)
             } catch (e: Exception) {
                 trackId?.let { Catalog.sampleLyricsFor(it) }?.let { sample ->
                     return@withContext Result.success(sample)
@@ -639,7 +704,7 @@ object LyricsApi {
             requestMethod = "GET"
             connectTimeout = 6000
             readTimeout = 6000
-            setRequestProperty("User-Agent", "VIBEATS/27.2 (Android)")
+            setRequestProperty("User-Agent", "VIBEATS/29.0 (Android)")
             setRequestProperty("Accept", "application/json")
         }
         return try {
@@ -652,3 +717,98 @@ object LyricsApi {
         }
     }
 }
+
+/**
+ * Secondary public plain-lyrics fallback provider (lyrics.ovh REST API).
+ * Honesty contract: returns unsynced plain text ONLY ([LyricsResult.synced] is always null).
+ * Never fabricates timestamps.
+ */
+object LyricsOvhProvider : LyricsProvider {
+    override val providerName: String = "LYRICS.OVH"
+
+    override suspend fun lookup(
+        title: String,
+        artist: String,
+        durationSec: Int,
+        rawTitle: String,
+        trackId: String?
+    ): Result<LyricsResult> = withContext(Dispatchers.IO) {
+        val cleanTitle = LyricsApi.cleanForLyrics(title).ifBlank { title.trim() }
+        val cleanArtist = LyricsApi.cleanForLyrics(artist).ifBlank { artist.trim() }
+        if (cleanTitle.isBlank() || cleanArtist.isBlank()) {
+            return@withContext Result.success(LyricsResult(synced = null, plain = null, source = providerName))
+        }
+        try {
+            val encArtist = URLEncoder.encode(cleanArtist, "UTF-8").replace("+", "%20")
+            val encTitle = URLEncoder.encode(cleanTitle, "UTF-8").replace("+", "%20")
+            val conn = (URL("https://api.lyrics.ovh/v1/$encArtist/$encTitle").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", "VIBEATS/29.0 (Android)")
+                setRequestProperty("Accept", "application/json")
+            }
+            val (code, body) = try {
+                val c = conn.responseCode
+                val stream = if (c in 200..299) conn.inputStream else conn.errorStream
+                c to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+            } finally {
+                conn.disconnect()
+            }
+            if (code == 200 && body.isNotBlank()) {
+                val plain = JSONObject(body).optString("lyrics", "").trim().takeIf { it.isNotBlank() }
+                if (plain != null) {
+                    return@withContext Result.success(LyricsResult(synced = null, plain = plain, source = providerName))
+                }
+            }
+            Result.success(LyricsResult(synced = null, plain = null, source = providerName))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}
+
+/**
+ * Decoupled multi-provider lyrics registry with ordered fallback.
+ * Prefers synced results from primary providers and falls back cleanly to plain lyrics
+ * when a provider returns empty or fails, without ever fabricating timestamps.
+ */
+object LyricsProviderRegistry {
+    val defaultProviders: List<LyricsProvider> = listOf(LyricsApi, LyricsOvhProvider)
+
+    suspend fun lookup(
+        title: String,
+        artist: String,
+        durationSec: Int = 0,
+        rawTitle: String = title,
+        trackId: String? = null,
+        providers: List<LyricsProvider> = defaultProviders
+    ): Result<LyricsResult> {
+        var lastFailure: Throwable? = null
+        var lastEmpty: LyricsResult? = null
+        for (provider in providers) {
+            val res = provider.lookup(
+                title = title,
+                artist = artist,
+                durationSec = durationSec,
+                rawTitle = rawTitle,
+                trackId = trackId
+            )
+            res.onSuccess { lyrics ->
+                if (!lyrics.synced.isNullOrEmpty() || !lyrics.plain.isNullOrBlank()) {
+                    return Result.success(lyrics)
+                }
+                lastEmpty = lyrics
+            }.onFailure { err ->
+                lastFailure = err
+            }
+        }
+        lastEmpty?.let { return Result.success(it) }
+        return if (lastFailure != null) {
+            Result.failure(lastFailure!!)
+        } else {
+            Result.success(LyricsResult(synced = null, plain = null, source = "LRCLIB"))
+        }
+    }
+}
+

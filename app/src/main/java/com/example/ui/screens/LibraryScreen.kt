@@ -45,7 +45,11 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,6 +82,7 @@ import com.example.data.YouTubeApi
 import com.example.data.YouTubePlaylist
 import com.example.data.YouTubeTrack
 import com.example.ui.components.CoverImage
+import com.example.ui.components.DeepGlassActionChip
 import com.example.ui.components.EssntLogo
 import com.example.ui.components.GlassBubbleDialog
 import com.example.ui.components.GlassIconButton
@@ -135,6 +140,9 @@ fun LibraryScreen(
     var showPlusMenu by remember { mutableStateOf(false) }
     var importMode by remember { mutableStateOf<String?>(null) } // "youtube", "spotify", "colab"
     var inputText by remember { mutableStateOf("") }
+    var libraryFilter by remember { mutableStateOf("Todo") }
+    var libraryQuery by remember { mutableStateOf("") }
+    val normalizedLibQuery = libraryQuery.trim().lowercase()
 
     data class ExpCardData(
         val sectionId: String,
@@ -534,15 +542,91 @@ fun LibraryScreen(
             }
         }
 
+        // Deep Evolution isolated Library filter strip + internal search (strictly below protected cards & VIBE FLAME)
+        item(key = "library_filter_strip") {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp, bottom = 4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(visuals.surfaceElevated)
+                        .border(0.8.dp, visuals.border.copy(alpha = 0.7f), CircleShape)
+                        .padding(start = 16.dp, end = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = visuals.mutedForeground,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (libraryQuery.isEmpty()) {
+                            Text(
+                                text = "Filtrar playlists y favoritas…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = visuals.mutedForeground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = libraryQuery,
+                            onValueChange = { libraryQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = visuals.foreground),
+                            cursorBrush = SolidColor(visuals.accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("library_internal_search")
+                        )
+                    }
+                    if (libraryQuery.isNotEmpty()) {
+                        IconButton(onClick = { libraryQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Limpiar filtro",
+                                tint = visuals.mutedForeground,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("library_filter_strip")
+                ) {
+                    items(listOf("Todo", "Playlists", "Favoritas"), key = { "lib-flt-$it" }) { f ->
+                        DeepGlassActionChip(
+                            label = f,
+                            selected = libraryFilter == f,
+                            onClick = { libraryFilter = f }
+                        )
+                    }
+                }
+            }
+        }
+
         // User's Real YouTube Playlists Shelf
-        if (state.ytUserPlaylists.isNotEmpty()) {
+        val filteredYtPlaylists = if (normalizedLibQuery.isEmpty()) state.ytUserPlaylists
+        else state.ytUserPlaylists.filter { it.title.lowercase().contains(normalizedLibQuery) }
+        if (filteredYtPlaylists.isNotEmpty() && (libraryFilter == "Todo" || libraryFilter == "Playlists")) {
             item {
                 SectionTitle(title = "Tus playlists de YouTube")
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(state.ytUserPlaylists, key = { "lib-ytpl-${it.id}" }) { pl ->
+                    items(filteredYtPlaylists, key = { "lib-ytpl-${it.id}" }) { pl ->
                         val plDownloaded = state.downloadedPlaylists.any { it.id == "yt_${pl.id}" }
                         Column(
                             modifier = Modifier
@@ -593,9 +677,13 @@ fun LibraryScreen(
         }
 
         // Real YouTube Liked / Starred Songs
-        if (totalLikedYt.isNotEmpty()) {
+        val filteredLikedYt = if (normalizedLibQuery.isEmpty()) totalLikedYt
+        else totalLikedYt.filter {
+            it.title.lowercase().contains(normalizedLibQuery) || it.channelTitle.lowercase().contains(normalizedLibQuery)
+        }
+        if (filteredLikedYt.isNotEmpty() && (libraryFilter == "Todo" || libraryFilter == "Favoritas")) {
             item { SectionTitle(title = "Favoritas de YouTube") }
-            itemsIndexed(totalLikedYt.take(6), key = { _, y -> "lib-ytlike-${y.videoId}" }) { i, yt ->
+            itemsIndexed(filteredLikedYt.take(6), key = { _, y -> "lib-ytlike-${y.videoId}" }) { i, yt ->
                 SwipeTrackRow(
                     state = state,
                     onSwipePlayNext = { onPlayYouTubeNext(yt) },
@@ -604,7 +692,7 @@ fun LibraryScreen(
                     YouTubeTrackRow(
                         track = yt,
                         isCurrent = state.isPureYouTubeSession && state.activeYouTubeTrack?.videoId == yt.videoId,
-                        onClick = { onPlayYouTubeQueue(totalLikedYt, i, "Favoritas de YouTube") },
+                        onClick = { onPlayYouTubeQueue(filteredLikedYt, i, "Favoritas de YouTube") },
                         onLyrics = {
                             val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
                             onFetchLyricsForYouTube(title, artist)
@@ -664,39 +752,43 @@ fun LibraryScreen(
             )
         }
 
-        // Local User-Created Playlists
-        item {
-            SectionTitle(title = "Listas locales", action = "Nueva lista", onAction = onCreatePlaylist)
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .width(154.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onOpenPlaylist("liked") }
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(154.dp).clip(RoundedCornerShape(16.dp)).background(graphite)
+        // Local User-Created Playlists (respects filter & internal search)
+        val filteredLocalPlaylists = if (normalizedLibQuery.isEmpty()) state.playlists
+        else state.playlists.filter { it.title.lowercase().contains(normalizedLibQuery) }
+        if (libraryFilter == "Todo" || libraryFilter == "Playlists") {
+            item {
+                SectionTitle(title = "Listas locales", action = "Nueva lista", onAction = onCreatePlaylist)
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .width(154.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onOpenPlaylist("liked") }
                         ) {
-                            Icon(Icons.Rounded.Star, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(54.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(154.dp).clip(RoundedCornerShape(16.dp)).background(graphite)
+                            ) {
+                                Icon(Icons.Rounded.Star, contentDescription = null, tint = OnArt.fg, modifier = Modifier.size(54.dp))
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("Favoritas locales", style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1)
+                            Text("${state.liked.size} pistas", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                         }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Favoritas locales", style = MaterialTheme.typography.titleSmall, color = visuals.foreground, maxLines = 1)
-                        Text("${state.liked.size} pistas", style = MaterialTheme.typography.bodySmall, color = visuals.mutedForeground)
                     }
-                }
-                items(state.playlists, key = { it.id }) { pl ->
-                    PlaylistTile(
-                        playlist = pl,
-                        localTracks = state.localTracks,
-                        isDownloaded = state.downloadedPlaylists.any { it.id == pl.id },
-                        onMore = { onOpenLocalPlaylistMenu(pl.id) },
-                        onClick = { onOpenPlaylist(pl.id) }
-                    )
+                    items(filteredLocalPlaylists, key = { it.id }) { pl ->
+                        PlaylistTile(
+                            playlist = pl,
+                            localTracks = state.localTracks,
+                            isDownloaded = state.downloadedPlaylists.any { it.id == pl.id },
+                            onMore = { onOpenLocalPlaylistMenu(pl.id) },
+                            onClick = { onOpenPlaylist(pl.id) }
+                        )
+                    }
                 }
             }
         }

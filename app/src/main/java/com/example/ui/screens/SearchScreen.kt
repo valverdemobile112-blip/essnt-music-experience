@@ -64,12 +64,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.Catalog
 import com.example.data.EssntUiState
+import com.example.data.SmartQueueEngine
 import com.example.data.YouTubeApi
 import com.example.data.YouTubeTrack
 import com.example.ui.components.EmptyState
 import com.example.ui.components.LiquidGlassSurface
 import com.example.ui.components.PlaylistTile
 import com.example.ui.components.RemoteCoverImage
+import com.example.ui.components.SearchSmartSuggestionsRow
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.ShelfRow
 import com.example.ui.components.SwipeTrackRow
@@ -224,6 +226,29 @@ fun SearchScreen(
                         }
                     }
                 }
+            }
+        }
+
+        item(key = "search_smart_suggestions") {
+            val smartSuggestions = remember(query, state.searchHistory, state.ytHistory) {
+                SmartQueueEngine.buildSearchSuggestions(
+                    query = query,
+                    historyQueries = state.searchHistory,
+                    recentTracks = state.ytHistory,
+                    genreNames = Catalog.genres.map { it.name },
+                    limit = 8
+                )
+            }
+            if (smartSuggestions.isNotEmpty()) {
+                SearchSmartSuggestionsRow(
+                    suggestions = smartSuggestions,
+                    onSelect = { suggestion ->
+                        onQueryChange(suggestion)
+                        onAddHistory(suggestion)
+                        if (YouTubeApi.isConfigured) onSearchYouTube(suggestion)
+                        keyboard?.hide()
+                    }
+                )
             }
         }
 

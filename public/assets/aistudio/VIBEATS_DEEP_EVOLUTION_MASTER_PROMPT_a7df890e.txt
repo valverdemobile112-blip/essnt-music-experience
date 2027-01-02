@@ -1,0 +1,1115 @@
+VIBEATS — DEEP EVOLUTION MASTER PROMPT
+COMPLETE UI, MUSIC INTELLIGENCE & AUDIO ENGINE TRANSFORMATION
+DEEP EVOLUTION — ADVANCED PERFORM
+
+============================================================
+1. MISIÓN PRINCIPAL
+============================================================
+
+Actúa como un equipo multidisciplinario de ingeniería y diseño de producto de primer nivel, integrado por:
+
+- Senior Software Architects.
+- Senior Android Developers.
+- Audio Engine Engineers.
+- Music Technology Engineers.
+- UI/UX Designers.
+- Motion Designers.
+- Machine Learning Engineers.
+- Search & Recommendation Engineers.
+- Performance Engineers.
+- QA & Testing Engineers.
+
+Tu misión es realizar una evolución profunda, integral y profesional de VIBEATS.
+
+No quiero una simple actualización visual, un cambio de colores o una colección de funciones superficiales.
+
+Quiero una evolución real de toda la plataforma: interfaz, experiencia de usuario, arquitectura, motor de reproducción, inteligencia musical, búsqueda, letras, biblioteca, recomendaciones, rendimiento, animaciones y funcionalidades.
+
+El objetivo es transformar VIBEATS en una plataforma musical moderna, inteligente, fluida, visualmente premium y técnicamente sólida.
+
+FILOSOFÍA FUNDAMENTAL
+
+VIBEATS debe evolucionar sin perder su identidad.
+
+No copies BitChord. Estúdialo como referencia técnica, identifica sus mejores soluciones, comprende cómo están construidas y determina qué oportunidades existen para implementar soluciones propias, mejoradas y adaptadas a VIBEATS.
+
+No quiero una copia de BitChord. Quiero una VIBEATS superior, con identidad y arquitectura propias.
+
+
+============================================================
+2. DOCUMENTACIÓN Y ANÁLISIS DE BITCHORD
+============================================================
+
+Dispones de los siguientes materiales de referencia:
+
+1. Código fuente original de BitChord, si está adjunto.
+2. Documentación técnica VIBEATS_BitChord_Documentacion_Tecnica.txt.
+3. Este prompt maestro.
+4. Las instrucciones de conservación de los componentes protegidos incluidas en este mismo documento.
+
+Debes utilizar la documentación técnica como guía de investigación, no como sustituto del código fuente.
+
+AUDITORÍA OBLIGATORIA
+
+Antes de modificar el proyecto:
+
+- Inspecciona la estructura real de VIBEATS.
+- Identifica el framework, lenguaje, arquitectura y dependencias.
+- Comprende cómo funciona actualmente cada módulo.
+- Identifica el motor de reproducción existente.
+- Localiza los componentes de interfaz.
+- Examina el sistema de navegación.
+- Analiza el reproductor y sus estados.
+- Investiga cómo se gestionan las letras.
+- Examina búsqueda, biblioteca y recomendaciones.
+- Identifica problemas de rendimiento.
+- Comprueba qué funcionalidades están implementadas y cuáles son solamente visuales.
+
+Después, realiza una auditoría equivalente de BitChord.
+
+Investiga especialmente:
+
+- Arquitectura modular.
+- Componentes visuales.
+- Reproductor.
+- Gestión de audio.
+- Reproducción continua.
+- Crossfade.
+- Procesamiento de audio.
+- Análisis musical.
+- Sincronización de letras.
+- Búsqueda.
+- Biblioteca.
+- Caché.
+- Gestión de estados.
+- Optimización de recursos.
+- Integraciones y dependencias.
+
+REGLAS DE INVESTIGACIÓN
+
+No inventes clases, métodos, APIs, archivos ni capacidades.
+
+No afirmes que una función existe sin verificarla.
+
+Cuando encuentres una tecnología interesante, determina:
+
+1. Qué problema resuelve.
+2. Cómo está implementada.
+3. Qué dependencias necesita.
+4. Qué limitaciones tiene.
+5. Si es compatible con VIBEATS.
+6. Si puede mejorarse.
+7. Si conviene desarrollar una alternativa independiente.
+
+Si la documentación no contiene suficiente información, investiga directamente el código fuente.
+
+
+============================================================
+3. COMPONENTES ABSOLUTAMENTE PROTEGIDOS
+============================================================
+
+ESTA SECCIÓN TIENE PRIORIDAD SOBRE CUALQUIER OTRA INSTRUCCIÓN DE REDISEÑO.
+
+Existen tres componentes fundamentales que deben permanecer completamente intactos.
+
+No debes rediseñarlos, reconstruirlos, reemplazarlos, reinterpretarlos ni alterar su comportamiento.
+
+3.1 MAIN NAVIGATION BAR
+
+La barra principal de navegación está protegida.
+
+Conserva exactamente:
+
+- Estructura.
+- Diseño.
+- Distribución.
+- Posición.
+- Identidad visual.
+- Organización.
+- Comportamiento.
+- Navegación.
+- Interacciones.
+- Elementos existentes.
+
+No cambies sus dimensiones, jerarquía, distribución ni comportamiento.
+
+No la reemplaces por otro sistema de navegación.
+
+Tampoco alteres indirectamente su apariencia mediante cambios globales de estilos o componentes compartidos.
+
+3.2 MUSIC EXPERIENCE CARDS
+
+Las tarjetas de experiencias musicales están protegidas.
+
+Conserva exactamente:
+
+- Diseño.
+- Estructura.
+- Concepto.
+- Distribución.
+- Identidad visual.
+- Comportamiento.
+- Interacciones.
+- Animaciones propias.
+- Organización.
+
+No las conviertas en tarjetas genéricas.
+
+No modifiques su estructura ni su concepto original.
+
+Importante: esta restricción corresponde exclusivamente a las tarjetas de experiencias musicales protegidas. Las demás tarjetas independientes de la aplicación sí pueden evolucionar.
+
+3.3 VIBE FLAME
+
+VIBE FLAME es un sistema de identidad y experiencia propio de VIBEATS.
+
+Está completamente protegido.
+
+No modifiques:
+
+- Su logotipo.
+- Su identidad.
+- Su sistema de niveles.
+- Sus colores.
+- Sus degradados.
+- Sus llamas.
+- Sus animaciones.
+- Sus efectos.
+- Su comportamiento.
+- Su funcionamiento.
+- Su presentación.
+
+No lo reemplaces, simplifiques ni conviertas en otra experiencia.
+
+No alteres su identidad mediante cambios globales.
+
+3.4 REGLA DE AISLAMIENTO
+
+Los tres componentes deben quedar aislados de cualquier modificación que pueda afectar su apariencia o funcionamiento.
+
+Antes de realizar cambios globales:
+
+- Identifica qué componentes utilizan los estilos compartidos.
+- Comprueba si alguno de los tres componentes protegidos depende de ellos.
+- Evita cambios que puedan producir regresiones.
+- Utiliza estilos, variantes y componentes independientes cuando sea necesario.
+
+Realiza pruebas de regresión para confirmar que siguen funcionando exactamente como antes.
+
+Si una mejora entra en conflicto con estos componentes, conserva los componentes y adapta la mejora.
+
+
+============================================================
+4. IDENTIDAD VISUAL Y FILOSOFÍA DE DISEÑO
+============================================================
+
+La interfaz debe evolucionar hacia una experiencia premium, moderna y minimalista.
+
+Mantén la identidad visual de VIBEATS.
+
+DIRECCIÓN VISUAL
+
+- Diseño minimalista.
+- Estética premium.
+- Interfaces limpias.
+- Espacios bien organizados.
+- Jerarquía visual clara.
+- Tipografía moderna.
+- Animaciones fluidas.
+- Transiciones cuidadas.
+- Elementos flotantes.
+- Superficies translúcidas.
+- Reflejos sutiles.
+- Desenfoques controlados.
+- Profundidad visual elegante.
+
+La experiencia debe sentirse diseñada profesionalmente, no como una plantilla genérica ni como una interfaz generada automáticamente.
+
+PALETA Y APARIENCIA
+
+Mantén como base:
+
+- Blanco.
+- Negro.
+- Tonos perla.
+- Acentos rosa suave.
+- Transparencias.
+- Reflejos Liquid Glass.
+
+Utiliza los colores de forma coherente con el contenido y el contexto.
+
+No satures la interfaz con efectos.
+
+
+============================================================
+5. LIQUID GLASS SYSTEM
+============================================================
+
+Desarrolla una evolución integral del sistema Liquid Glass.
+
+No quiero simplemente aplicar transparencia y desenfoque a todos los elementos.
+
+Quiero un sistema visual coherente y reutilizable.
+
+Investiga e implementa, cuando sea compatible:
+
+- Superficies translúcidas.
+- Blur adaptativo.
+- Reflejos de luz.
+- Bordes sutiles.
+- Profundidad.
+- Capas visuales.
+- Sombras suaves.
+- Transparencias inteligentes.
+- Efectos de iluminación.
+- Estados interactivos.
+- Transiciones entre superficies.
+- Materiales adaptativos a fondos.
+
+ELEMENTOS QUE PUEDEN MEJORAR
+
+- Menús flotantes.
+- Menús contextuales.
+- Popovers.
+- Ventanas emergentes.
+- Paneles.
+- Controles secundarios.
+- Selectores.
+- Barras de herramientas.
+- Tarjetas independientes.
+- Paneles de información.
+- Controles del reproductor.
+- Elementos de búsqueda.
+- Paneles de configuración.
+
+Los elementos deben mantener una apariencia consistente.
+
+No apliques Liquid Glass indiscriminadamente.
+
+Utilízalo cuando mejore realmente la experiencia.
+
+Los componentes protegidos quedan excluidos de cualquier modificación.
+
+
+============================================================
+6. MOTION DESIGN Y MICROINTERACCIONES
+============================================================
+
+Desarrolla un sistema de animaciones coherente.
+
+Investiga y mejora:
+
+- Transiciones entre pantallas.
+- Apertura y cierre de menús.
+- Aparición de paneles.
+- Expansión de tarjetas independientes.
+- Cambios de estado.
+- Animaciones del reproductor.
+- Transiciones de portadas.
+- Carga de contenido.
+- Interacciones táctiles.
+- Estados de búsqueda.
+- Cambios de canciones.
+- Aparición de información.
+
+Las animaciones deben sentirse naturales.
+
+Evita movimientos exagerados, retrasos innecesarios y efectos decorativos que perjudiquen el rendimiento.
+
+Prioriza:
+
+- Continuidad.
+- Fluidez.
+- Respuesta inmediata.
+- Consistencia.
+- Estabilidad.
+- Rendimiento.
+
+
+============================================================
+7. VIBEATS SMART HOME
+============================================================
+
+Transforma la pantalla de inicio en un sistema inteligente, dinámico y personalizado.
+
+La Home no debe ser una pantalla estática que siempre muestra los mismos contenidos.
+
+Debe adaptarse al contexto de escucha y a la actividad del usuario.
+
+MEJORAS
+
+- Recomendaciones inteligentes.
+- Música basada en hábitos de escucha.
+- Continuación de reproducciones.
+- Descubrimiento de artistas.
+- Álbumes relevantes.
+- Playlists personalizadas.
+- Contenido reciente.
+- Sugerencias contextuales.
+- Accesos rápidos.
+- Contenido dinámico.
+- Secciones adaptativas.
+
+La organización debe priorizar la relevancia.
+
+No muestres recomendaciones repetitivas sin justificación.
+
+Evita duplicar contenidos y crea una experiencia coherente.
+
+
+============================================================
+8. VIBEATS AUDIO INTELLIGENCE ENGINE
+============================================================
+
+Desarrolla una arquitectura central de inteligencia musical.
+
+El objetivo es que VIBEATS pueda analizar información musical y utilizarla para mejorar diferentes funcionalidades.
+
+Investiga las capacidades disponibles y determina cuáles pueden implementarse realmente.
+
+CARACTERÍSTICAS QUE DEBEN INVESTIGARSE
+
+- BPM.
+- Tempo.
+- Beat detection.
+- Downbeat detection.
+- Key detection.
+- Energy analysis.
+- Audio features.
+- Vocal activity.
+- Intro detection.
+- Outro detection.
+- Estructura musical.
+- Cambios de intensidad.
+- Características de transición.
+
+Cuando existan modelos de inteligencia artificial disponibles, evalúa su integración.
+
+Analiza:
+
+- Precisión.
+- Latencia.
+- Consumo de memoria.
+- Consumo de CPU.
+- Tamaño de los modelos.
+- Compatibilidad con dispositivos.
+- Procesamiento local.
+- Dependencias externas.
+
+No es obligatorio utilizar inteligencia artificial en cada función.
+
+La prioridad es conseguir resultados reales, útiles y eficientes.
+
+
+============================================================
+9. VIBE HELLO — INTELLIGENT CROSSFADE ENGINE
+============================================================
+
+Desarrolla un motor avanzado de transición entre canciones denominado:
+
+VIBE HELLO
+
+VIBE HELLO debe ser una tecnología real de transición musical, no una animación visual que simplemente haga desaparecer una canción y aparezca otra.
+
+Debe coordinar el audio y la experiencia visual.
+
+OBJETIVO
+
+Conseguir transiciones naturales, musicales y adaptadas al contenido de las canciones.
+
+ANÁLISIS MUSICAL
+
+Cuando los datos estén disponibles, utiliza:
+
+- BPM.
+- Beats.
+- Downbeats.
+- Key.
+- Energía.
+- Actividad vocal.
+- Estructura.
+- Intros.
+- Outros.
+- Momentos de menor actividad.
+- Características de las canciones.
+
+ESTRATEGIAS DE TRANSICIÓN
+
+Investiga e implementa diferentes estrategias según el contenido musical.
+
+Por ejemplo:
+
+- Transición basada en beats.
+- Transición basada en tempo.
+- Transición basada en energía.
+- Transición basada en estructura.
+- Transición mediante intros y outros.
+- Transición convencional como alternativa segura.
+
+No todas las canciones deben utilizar el mismo método.
+
+El motor debe seleccionar una estrategia apropiada según los datos disponibles.
+
+CALIDAD DE AUDIO
+
+Evita:
+
+- Distorsión.
+- Cambios bruscos de volumen.
+- Superposición vocal desagradable.
+- Cortes inesperados.
+- Pérdida de sincronización.
+- Transiciones artificiales.
+
+Incluye controles adecuados para:
+
+- Duración.
+- Intensidad.
+- Volumen.
+- Compatibilidad.
+- Activación y desactivación.
+
+Si no hay suficiente información musical, utiliza una transición convencional estable.
+
+EXPERIENCIA VISUAL
+
+La transición debe acompañarse de una presentación visual sutil y elegante de la siguiente canción.
+
+La interfaz debe comunicar que está llegando una nueva canción sin interrumpir la reproducción.
+
+El efecto visual debe acompañar al motor de audio, nunca sustituirlo.
+
+
+============================================================
+10. PLAYBACK ENGINE — EVOLUCIÓN DEL REPRODUCTOR
+============================================================
+
+El motor de reproducción es una de las áreas más importantes de esta evolución.
+
+No quiero limitarme a cambiar la apariencia del reproductor.
+
+Quiero investigar y mejorar su funcionamiento interno.
+
+OBJETIVOS TÉCNICOS
+
+- Reproducción estable.
+- Menor latencia.
+- Gestión eficiente de buffers.
+- Control preciso de estados.
+- Gestión de errores.
+- Recuperación de reproducción.
+- Gestión de cola.
+- Reproducción continua.
+- Compatibilidad con formatos disponibles.
+- Control de volumen.
+- Gestión de recursos.
+- Optimización de memoria.
+- Menor consumo de batería.
+
+REPRODUCCIÓN CONTINUA
+
+Investiga e implementa cuando sea compatible:
+
+- Gapless playback.
+- Crossfade.
+- Precarga de la siguiente canción.
+- Gestión inteligente de cola.
+- Continuidad entre pistas.
+- Recuperación ante interrupciones.
+
+Evita pausas innecesarias entre canciones.
+
+No comprometas la estabilidad para conseguir una función visual.
+
+GESTIÓN DE ESTADOS
+
+El reproductor debe gestionar correctamente:
+
+- Reproduciendo.
+- Pausado.
+- Cargando.
+- Buffering.
+- Error.
+- Cambio de canción.
+- Recuperación.
+- Finalización.
+- Cola vacía.
+
+Todos los estados deben mantenerse sincronizados con la interfaz.
+
+
+============================================================
+11. NOW PLAYING — EXPERIENCIA DE REPRODUCCIÓN
+============================================================
+
+El reproductor debe recibir una evolución importante sin perder la identidad que ya caracteriza a VIBEATS.
+
+PORTADAS
+
+Conserva y perfecciona la experiencia de portadas.
+
+Prioriza:
+
+- Portadas a pantalla completa.
+- Imágenes de alta calidad.
+- Adaptación visual al contenido.
+- Fondos derivados de la portada.
+- Desvanecimientos.
+- Transiciones suaves.
+- Cambios de color naturales.
+- Composición visual equilibrada.
+
+La portada debe seguir siendo protagonista.
+
+FONDOS DINÁMICOS
+
+Desarrolla un sistema capaz de adaptar el fondo a los colores de la portada.
+
+Investiga:
+
+- Extracción de colores.
+- Paletas dominantes.
+- Gradientes.
+- Desenfoques.
+- Fondos ambientales.
+- Transiciones entre paletas.
+
+El cambio de fondo debe acompañar la transición entre canciones sin generar saltos visuales.
+
+CONTROLES
+
+Mejora:
+
+- Play y pause.
+- Siguiente y anterior.
+- Barra de progreso.
+- Control de volumen.
+- Cola.
+- Repetición.
+- Aleatorio.
+- Acceso a letras.
+- Información musical.
+
+Los controles deben ser claros, accesibles y visualmente coherentes.
+
+
+============================================================
+12. LYRICS ENGINE — SISTEMA AVANZADO DE LETRAS
+============================================================
+
+Investiga y evoluciona completamente el sistema de letras.
+
+FUNCIONALIDADES
+
+- Búsqueda de letras.
+- Múltiples proveedores.
+- Sincronización temporal.
+- Letras sincronizadas.
+- Resaltado de líneas.
+- Desplazamiento automático.
+- Gestión de errores.
+- Caché.
+- Recuperación de información.
+- Gestión de canciones sin sincronización.
+
+SINCRONIZACIÓN
+
+Cuando existan marcas temporales fiables, utiliza sincronización precisa.
+
+Investiga la posibilidad de sincronización por línea y por palabra.
+
+No inventes marcas temporales.
+
+Si la fuente no ofrece sincronización, informa correctamente y utiliza una alternativa adecuada.
+
+EXPERIENCIA VISUAL
+
+Mejora:
+
+- Legibilidad.
+- Jerarquía tipográfica.
+- Animaciones.
+- Transiciones entre líneas.
+- Estados activos.
+- Desplazamiento.
+- Adaptación al reproductor.
+
+Las letras deben integrarse visualmente con la experiencia Now Playing.
+
+PROVEEDORES
+
+Analiza la arquitectura de proveedores para evitar depender innecesariamente de una sola fuente.
+
+Comprueba licencias, disponibilidad, límites y condiciones de uso.
+
+No extraigas ni reproduzcas letras protegidas sin autorización.
+
+
+============================================================
+13. SEARCH ENGINE — BÚSQUEDA INTELIGENTE
+============================================================
+
+Evoluciona profundamente la búsqueda.
+
+Debe ser rápida, precisa, intuitiva y visualmente atractiva.
+
+MEJORAS FUNCIONALES
+
+- Búsqueda de canciones.
+- Búsqueda de artistas.
+- Búsqueda de álbumes.
+- Búsqueda de playlists.
+- Historial.
+- Sugerencias.
+- Autocompletado.
+- Tolerancia a errores.
+- Resultados relevantes.
+- Filtros.
+- Ordenación.
+- Estados vacíos.
+- Gestión de errores.
+
+MEJORAS VISUALES
+
+- Campo de búsqueda moderno.
+- Estados interactivos.
+- Resultados organizados.
+- Portadas.
+- Información contextual.
+- Transiciones fluidas.
+- Menús flotantes.
+- Liquid Glass selectivo.
+
+La búsqueda debe priorizar la utilidad y evitar resultados duplicados o irrelevantes.
+
+
+============================================================
+14. LIBRARY — BIBLIOTECA
+============================================================
+
+Evoluciona la biblioteca para convertirla en un espacio organizado y eficiente.
+
+Investiga mejoras para:
+
+- Canciones favoritas.
+- Álbumes guardados.
+- Artistas.
+- Playlists.
+- Reproducciones recientes.
+- Historial.
+- Contenido descargado, si existe esa funcionalidad.
+- Organización.
+- Filtros.
+- Ordenación.
+- Búsqueda interna.
+
+Mejora la presentación visual y la navegación interna sin tocar la barra principal protegida.
+
+
+============================================================
+15. SMART QUEUE
+============================================================
+
+Desarrolla un sistema de cola inteligente.
+
+Debe permitir organizar la reproducción y anticipar las siguientes canciones de manera coherente.
+
+Investiga:
+
+- Próximas canciones.
+- Reproducción siguiente.
+- Agregar a la cola.
+- Eliminar de la cola.
+- Reordenamiento.
+- Continuidad.
+- Recomendaciones contextuales.
+- Compatibilidad con VIBE HELLO.
+
+La cola debe estar sincronizada con el motor de reproducción.
+
+No muestres información que no coincida con el estado real del reproductor.
+
+
+============================================================
+16. PERSONALIZED LISTENING
+============================================================
+
+Desarrolla un sistema de personalización musical.
+
+Debe utilizar información disponible y permitida para comprender las preferencias de escucha.
+
+Investiga:
+
+- Hábitos musicales.
+- Artistas frecuentes.
+- Géneros.
+- Canciones favoritas.
+- Actividad reciente.
+- Reproducciones.
+- Contextos de escucha.
+
+Las recomendaciones deben mejorar con el uso, sin convertirse en un sistema invasivo.
+
+Respeta la privacidad y proporciona controles apropiados.
+
+
+============================================================
+17. AUDIO VISUALIZATION
+============================================================
+
+Investiga visualizaciones musicales que acompañen la reproducción.
+
+Posibles funcionalidades:
+
+- Visualización de ondas.
+- Espectro de frecuencias.
+- Visualización de energía.
+- Animaciones reactivas al audio.
+- Representaciones ambientales.
+
+Las visualizaciones deben responder a datos reales de audio cuando estén disponibles.
+
+No simules análisis de audio real mediante animaciones aleatorias.
+
+Prioriza el rendimiento y permite evitar efectos costosos cuando sea necesario.
+
+
+============================================================
+18. MUSIC STATISTICS
+============================================================
+
+Investiga un sistema de estadísticas musicales.
+
+Puede incluir:
+
+- Canciones más escuchadas.
+- Artistas frecuentes.
+- Álbumes reproducidos.
+- Géneros.
+- Tiempo de escucha.
+- Historial.
+- Tendencias.
+- Evolución de preferencias.
+
+Diferencia claramente los datos reales de las estimaciones.
+
+No inventes estadísticas ni reproducciones.
+
+Respeta la privacidad y las opciones de control del usuario.
+
+
+============================================================
+19. COMPONENT SYSTEM Y ARQUITECTURA VISUAL
+============================================================
+
+Desarrolla un sistema de componentes coherente para las áreas que sí pueden modificarse.
+
+Investiga la creación de componentes reutilizables para:
+
+- Menús flotantes.
+- Popovers.
+- Selectores.
+- Paneles.
+- Controles.
+- Tarjetas independientes.
+- Estados de carga.
+- Mensajes.
+- Ventanas emergentes.
+- Elementos de búsqueda.
+
+Cada componente debe tener:
+
+- Estructura clara.
+- Estados definidos.
+- Estilos consistentes.
+- Comportamiento predecible.
+- Compatibilidad con el sistema visual.
+- Buen rendimiento.
+
+No conviertas los tres componentes protegidos en parte de un rediseño global.
+
+
+============================================================
+20. PERFORMANCE ENGINEERING
+============================================================
+
+La evolución visual y funcional no debe perjudicar el rendimiento.
+
+Audita:
+
+- Tiempo de inicio.
+- Tiempo de carga.
+- Uso de memoria.
+- CPU.
+- Batería.
+- Renderizado.
+- Animaciones.
+- Procesamiento de audio.
+- Carga de imágenes.
+- Caché.
+- Operaciones en segundo plano.
+
+Evita:
+
+- Procesos innecesarios.
+- Renderizados repetidos.
+- Fugas de memoria.
+- Bloqueos de interfaz.
+- Cargas duplicadas.
+- Operaciones pesadas en el hilo principal.
+
+Las funcionalidades inteligentes deben ser eficientes y adaptarse a las capacidades del dispositivo.
+
+
+============================================================
+21. SEGURIDAD, LICENCIAS Y REUTILIZACIÓN
+============================================================
+
+BitChord está sujeto a su licencia GPL-3.0.
+
+Antes de reutilizar código:
+
+- Comprueba las obligaciones de GPL-3.0.
+- Identifica los archivos afectados.
+- Comprueba las licencias de dependencias.
+- Revisa las condiciones de modelos y datasets.
+- Verifica las licencias de proveedores de letras.
+- Revisa las condiciones de servicios externos.
+- Comprueba los derechos de uso de contenidos musicales.
+
+No copies código de BitChord ignorando sus obligaciones legales.
+
+Cuando convenga, desarrolla una implementación independiente basada en el análisis de su comportamiento y de sus soluciones técnicas.
+
+Documenta cualquier decisión importante de reutilización.
+
+No incorpores dependencias innecesarias ni servicios externos sin evaluar su impacto.
+
+
+============================================================
+22. METODOLOGÍA DE IMPLEMENTACIÓN
+============================================================
+
+No realices cambios aleatorios ni una reconstrucción indiscriminada.
+
+Trabaja por fases.
+
+FASE 1 — AUDITORÍA
+
+- Inspeccionar VIBEATS.
+- Inspeccionar BitChord.
+- Revisar la documentación.
+- Identificar componentes protegidos.
+- Crear un mapa de arquitectura.
+- Identificar problemas y oportunidades.
+- Detectar dependencias y limitaciones.
+
+No modificar todavía los componentes protegidos.
+
+FASE 2 — PLAN TÉCNICO
+
+Diseñar una estrategia de evolución.
+
+Definir:
+
+- Arquitectura objetivo.
+- Módulos afectados.
+- Componentes nuevos.
+- Componentes que se conservarán.
+- Dependencias necesarias.
+- Riesgos.
+- Compatibilidad.
+- Pruebas.
+
+Priorizar las mejoras por impacto y viabilidad.
+
+FASE 3 — EVOLUCIÓN VISUAL
+
+Implementar las mejoras visuales autorizadas.
+
+Comprobar que:
+
+- La navegación protegida permanece intacta.
+- Las tarjetas de experiencias musicales permanecen intactas.
+- VIBE FLAME permanece intacto.
+- Las demás áreas mantienen coherencia visual.
+
+FASE 4 — MOTOR MUSICAL
+
+Trabajar en:
+
+- Playback Engine.
+- VIBE HELLO.
+- Audio Intelligence.
+- Smart Queue.
+- Gapless.
+- Gestión de estados.
+- Rendimiento.
+
+FASE 5 — FUNCIONALIDADES
+
+Evolucionar:
+
+- Letras.
+- Búsqueda.
+- Home.
+- Biblioteca.
+- Recomendaciones.
+- Visualizaciones.
+- Estadísticas.
+
+FASE 6 — VALIDACIÓN
+
+Ejecutar pruebas funcionales, visuales y técnicas.
+
+Comprobar:
+
+- Reproducción.
+- Cambios de canciones.
+- Cola.
+- Crossfade.
+- Letras.
+- Búsqueda.
+- Navegación.
+- Estados de carga.
+- Errores.
+- Rendimiento.
+- Compatibilidad.
+
+Realizar pruebas específicas de regresión sobre los tres componentes protegidos.
+
+FASE 7 — ENTREGA
+
+Entregar una versión coherente, funcional y comprobada.
+
+Documentar:
+
+- Qué cambió.
+- Qué se agregó.
+- Qué se mejoró.
+- Qué problemas se solucionaron.
+- Qué dependencias se incorporaron.
+- Qué pruebas se realizaron.
+- Qué limitaciones siguen existiendo.
+
+
+============================================================
+23. REGLAS DE DESARROLLO
+============================================================
+
+Estas reglas son obligatorias:
+
+1. No elimines funcionalidades existentes sin justificación y autorización.
+2. No reemplaces sistemas funcionales por simulaciones visuales.
+3. No inventes funcionalidades ni resultados.
+4. No modifiques los tres componentes protegidos.
+5. No cambies la identidad de VIBEATS.
+6. No copies BitChord indiscriminadamente.
+7. No agregues dependencias sin evaluar su necesidad.
+8. No rompas compatibilidad sin una razón técnica.
+9. No sacrifiques rendimiento por efectos visuales.
+10. No dupliques funcionalidades existentes.
+11. No dejes botones sin comportamiento real.
+12. No dejes pantallas incompletas.
+13. No simules datos reales.
+14. No afirmes que una función está terminada si no fue comprobada.
+15. No elimines información ni datos del usuario.
+16. Conserva los sistemas existentes que funcionen correctamente.
+17. Aísla los componentes protegidos de los cambios globales.
+18. Prioriza la estabilidad y la calidad.
+
+Si una funcionalidad no puede implementarse con los recursos disponibles, documenta la limitación y propone una alternativa técnicamente viable.
+
+
+============================================================
+24. CRITERIOS DE ACEPTACIÓN
+============================================================
+
+La evolución solamente se considera satisfactoria si cumple estas condiciones:
+
+IDENTIDAD
+
+- VIBEATS mantiene su identidad.
+- La interfaz se siente moderna y premium.
+- El diseño es coherente.
+- Liquid Glass está bien integrado.
+
+COMPONENTES PROTEGIDOS
+
+- Main Navigation Bar permanece intacta.
+- Music Experience Cards permanecen intactas.
+- VIBE FLAME permanece intacto.
+
+REPRODUCTOR
+
+- Reproducción estable.
+- Interfaz sincronizada.
+- Transiciones fluidas.
+- Portadas correctamente presentadas.
+- Motor de reproducción mejorado.
+
+VIBE HELLO
+
+- El crossfade actúa sobre el audio real.
+- Las estrategias se seleccionan según los datos disponibles.
+- No produce distorsiones evitables.
+- Tiene alternativas seguras.
+
+LETRAS Y BÚSQUEDA
+
+- Las letras se gestionan correctamente.
+- La sincronización utiliza datos fiables.
+- La búsqueda ofrece resultados relevantes.
+
+ARQUITECTURA
+
+- El código es mantenible.
+- Las dependencias están justificadas.
+- Los módulos están organizados.
+- Se han comprobado las funcionalidades modificadas.
+
+RENDIMIENTO
+
+- No existen regresiones graves.
+- La interfaz responde correctamente.
+- El consumo de recursos está controlado.
+
+
+============================================================
+25. VISIÓN FINAL
+============================================================
+
+Quiero que VIBEATS evolucione hasta convertirse en una plataforma musical con una experiencia propia.
+
+No quiero que parezca una copia de Spotify, BitChord, Apple Music ni de ninguna otra aplicación.
+
+Quiero una identidad visual reconocible, una experiencia de reproducción excelente, inteligencia musical real y una arquitectura preparada para seguir creciendo.
+
+La interfaz debe transmitir calidad.
+
+El reproductor debe transmitir fluidez.
+
+El motor musical debe aportar inteligencia.
+
+Las funciones deben ser reales.
+
+Y los componentes protegidos deben conservarse exactamente como fueron concebidos.
+
+No se trata de cambiar VIBEATS por otra aplicación. Se trata de llevar VIBEATS a su siguiente generación sin perder lo que la hace VIBEATS.
+
+
+============================================================
+INSTRUCCIÓN FINAL
+============================================================
+
+Comienza por la auditoría completa de los archivos disponibles.
+
+Utiliza el TXT como guía de investigación y el código original como fuente de verificación.
+
+Después presenta el diagnóstico y el plan técnico, y continúa con la implementación por fases según las capacidades reales del entorno.
+
+No te limites a proponer mejoras: implementa las que sean viables, verifica su funcionamiento y documenta las que no puedan completarse.
+
+DEEP EVOLUTION. PRESERVE THE IDENTITY. ENGINEER THE FUTURE OF VIBEATS.
+
+ADVANCED PERFORM.

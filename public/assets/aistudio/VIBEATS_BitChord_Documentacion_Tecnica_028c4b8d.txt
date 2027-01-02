@@ -1,0 +1,500 @@
+VIBEATS × BitChord — DOCUMENTACIÓN TÉCNICA DE REFERENCIA
+Archivos fuente separados por tema. Este documento concatena su contenido para una sola carga.
+
+
+========================================================================================
+00_LEEME_Y_GUIA_DE_USO.md
+========================================================================================
+# VIBEATS × BitChord — Documentación técnica de referencia
+
+## Propósito
+Este conjunto de documentos sirve como guía de investigación para evolucionar VIBEATS tomando BitChord como referencia técnica y de producto. **No es una instrucción para copiar BitChord**: se deben estudiar sus decisiones, contrastarlas con las necesidades de VIBEATS y desarrollar soluciones propias compatibles con la arquitectura, licencias y capacidades reales del proyecto.
+
+## Cómo utilizar estos documentos en Google AI Studio
+Adjunta los documentos pertinentes junto con el prompt maestro de evolución y el documento de componentes protegidos.
+
+Orden recomendado:
+1. `00_LEEME_Y_GUIA_DE_USO.md`
+2. `01_MAPA_DEL_REPOSITORIO_Y_AUDITORIA.md`
+3. `02_UI_LIQUID_GLASS_Y_COMPONENTES.md`
+4. `03_REPRODUCTOR_Y_MOTOR_DE_AUDIO.md`
+5. `04_LETRAS_Y_SINCRONIZACION.md`
+6. `05_BUSQUEDA_HOME_BIBLIOTECA_Y_DISCOVERY.md`
+7. `06_ARQUITECTURA_RENDIMIENTO_Y_CALIDAD.md`
+8. `07_LICENCIAS_Y_REGLAS_DE_REUTILIZACION.md`
+
+## Regla de veracidad
+El inventario de BitChord disponible en el análisis anterior identificó, entre otros:
+- `app/`
+- `shared/`
+- `sharedUi/`
+- `tv/`
+- `wearos/`
+- `backend/`
+- `native/`
+- `.github/`
+- `docs/`
+- herramientas y configuración en la raíz.
+
+También se identificaron 928 archivos Kotlin, 175 XML, 142 PNG, 18 Go, 15 WebP, 14 C++, 13 Markdown, fuentes OTF/TTF y archivos de configuración.
+
+Esta documentación describe **qué investigar y cómo evaluar**, no certifica que una clase, función o API concreta exista. Antes de citar una implementación, Gemini debe localizarla en el código fuente real y registrar ruta, símbolo y comportamiento observado.
+
+## Flujo de trabajo exigido
+1. Auditar el código actual de VIBEATS.
+2. Localizar en BitChord los módulos relacionados con cada área.
+3. Leer implementación, interfaces, dependencias, pruebas y configuración.
+4. Resumir el patrón técnico observado con rutas y símbolos reales.
+5. Compararlo con VIBEATS.
+6. Proponer una implementación propia.
+7. Validar compatibilidad, licencias, rendimiento y regresiones.
+8. No declarar una función terminada hasta probarla.
+
+## Prioridad
+VIBEATS debe conservar su identidad y sus componentes protegidos. La referencia BitChord solo puede influir en zonas autorizadas por el prompt de conservación.
+
+
+========================================================================================
+01_MAPA_DEL_REPOSITORIO_Y_AUDITORIA.md
+========================================================================================
+# 01 — Mapa del repositorio y auditoría de BitChord
+
+## Objetivo
+Investigar BitChord como un sistema completo, no limitar el análisis al reproductor. La investigación debe cubrir UI, navegación, reproducción, procesamiento de audio, letras, búsqueda, almacenamiento, backend, plataformas y automatización.
+
+## Estructura identificada en el inventario
+| Ruta | Área que debe investigarse |
+|---|---|
+| `app/` | Aplicación principal Android: pantallas, flujos, integración de funciones y recursos |
+| `shared/` | Código y lógica compartida entre módulos |
+| `sharedUi/` | Componentes de interfaz compartidos, temas y patrones visuales |
+| `tv/` | Experiencia para Android TV |
+| `wearos/` | Experiencia para Wear OS |
+| `backend/` | Servicios y lógica del lado servidor |
+| `native/` | Integraciones y componentes nativos |
+| `.github/` | CI, automatización, validaciones y workflows |
+| `docs/` | Documentación técnica del proyecto |
+| raíz | Configuración de Gradle, dependencias, herramientas y metadatos |
+
+## Inventario de tipos de archivo observado
+El inventario anterior registró 928 `.kt`, 175 `.xml`, 142 `.png`, 18 `.go`, 15 `.webp`, 14 `.cpp`, 13 `.md`, 11 `.otf`, 9 `.ttf`, 8 `.yml`, 8 `.h` y otros archivos.
+
+Estos números describen el inventario del paquete analizado; no deben presentarse como conteos actuales si el repositorio cambia.
+
+## Auditoría que debe ejecutar Gemini
+Para cada área:
+- Enumerar archivos relevantes.
+- Identificar módulos y dependencias.
+- Detectar puntos de entrada y límites entre capas.
+- Localizar interfaces, clases, servicios, ViewModels, repositorios y componentes UI reales.
+- Localizar pruebas unitarias, instrumentadas y de integración.
+- Identificar recursos, temas, tokens, iconos y fuentes.
+- Trazar el flujo desde la interacción visual hasta la lógica y el resultado.
+- Distinguir código activo, código experimental, código legado y recursos no utilizados.
+- Registrar incertidumbres y dependencias externas.
+
+## Entregable de auditoría
+Para cada hallazgo, registrar:
+1. Área.
+2. Ruta exacta.
+3. Símbolo real (clase, función, interfaz o recurso).
+4. Qué hace, según el código.
+5. Qué lo invoca.
+6. Dependencias.
+7. Pruebas existentes.
+8. Limitaciones.
+9. Idea que podría inspirar VIBEATS.
+10. Riesgos de licencia o compatibilidad.
+
+## No hacer
+- No asumir que un nombre de archivo prueba una función.
+- No inventar nombres de clases, endpoints, métodos ni APIs.
+- No copiar módulos enteros sin revisión legal y técnica.
+- No importar dependencias solo porque aparecen en BitChord.
+- No modificar los componentes protegidos de VIBEATS.
+
+
+========================================================================================
+02_UI_LIQUID_GLASS_Y_COMPONENTES.md
+========================================================================================
+# 02 — UI, Liquid Glass, menús flotantes y componentes
+
+## Objetivo
+Investigar la arquitectura de interfaz de BitChord y utilizar los hallazgos para mejorar las áreas modificables de VIBEATS. No se debe asumir que BitChord utiliza un sistema llamado Liquid Glass: estudiar sus soluciones reales y traducir únicamente los patrones útiles.
+
+## Áreas que deben revisarse
+- `sharedUi/`: componentes reutilizables, composición, estilos y estructura.
+- `app/`: pantallas, navegación, estados y flujos.
+- Recursos XML: layouts, drawables, themes, colors, dimens, selectors y estilos, cuando existan.
+- Recursos gráficos: PNG y WebP.
+- Fuentes OTF/TTF.
+- Configuración de temas, modo claro/oscuro y accesibilidad.
+- Animaciones, transiciones y estados de interacción.
+
+## Qué investigar
+### Componentes y composición
+- Cómo se construyen componentes reutilizables.
+- Cómo se parametrizan y cómo gestionan estados.
+- Cómo se evita duplicar estilos y lógica.
+- Cómo se implementan componentes adaptables a distintas pantallas.
+- Cómo se separa presentación, estado y lógica.
+
+### Menús y superficies flotantes
+- Menús contextuales.
+- Popovers y diálogos.
+- Paneles y hojas inferiores.
+- Superficies superpuestas.
+- Capas, z-order, scrims y gestión de foco.
+- Cierre, navegación atrás y accesibilidad.
+- Comportamiento táctil y gestos.
+
+### Movimiento
+- Duración y curvas de animación.
+- Transiciones de entrada y salida.
+- Animaciones de estado.
+- Prevención de saltos de layout.
+- Reducción de movimiento y rendimiento.
+
+### Estética VIBEATS
+Para las zonas que sí pueden evolucionar, buscar un acabado:
+- Premium, limpio y minimalista.
+- Blanco/perla/negro con acentos suaves.
+- Transparencias y desenfoque selectivos.
+- Reflejos y bordes sutiles.
+- Cápsulas y superficies flotantes cuando tengan sentido.
+- Contraste y legibilidad altos.
+- Motion design coherente, sin efectos gratuitos.
+
+Liquid Glass no debe convertirse en una capa indiscriminada. Evitar blur excesivo, superficies translúcidas apiladas, reflejos fuertes, animaciones permanentes y pérdida de contraste.
+
+## Componentes protegidos de VIBEATS
+No alterar:
+1. Barra principal de navegación.
+2. Tarjetas principales de experiencias musicales.
+3. VIBE FLAME.
+
+La protección incluye estilos globales, tokens, tipografías, temas, layouts y componentes compartidos que puedan cambiar su apariencia o comportamiento indirectamente.
+
+## Entregable
+Crear un catálogo de componentes de referencia de BitChord con rutas y símbolos reales. Para cada patrón, explicar:
+- Problema que resuelve.
+- Implementación observada.
+- Ventajas y limitaciones.
+- Adaptación posible a VIBEATS.
+- Riesgo de afectar componentes protegidos.
+- Pruebas visuales y funcionales necesarias.
+
+
+========================================================================================
+03_REPRODUCTOR_Y_MOTOR_DE_AUDIO.md
+========================================================================================
+# 03 — Reproductor y motor de audio
+
+## Objetivo
+Investigar tanto la interfaz de reproducción como el sistema real que carga, prepara, reproduce, pausa, busca, mezcla y gestiona audio. No confundir animaciones de interfaz con procesamiento de audio efectivo.
+
+## Reproductor visual
+Investigar:
+- Now Playing y sus estados.
+- Controles principales y secundarios.
+- Cola de reproducción.
+- Cambio de pista.
+- Seek/progreso y marcas temporales.
+- Favoritos y acciones contextuales.
+- Portada, metadatos y estados de carga.
+- Gestión de errores y ausencia de metadatos.
+- Controles de pantalla bloqueada y notificaciones, si existen.
+
+## Motor de reproducción
+Rastrear el flujo real:
+1. Selección de pista.
+2. Resolución de fuente.
+3. Preparación del reproductor.
+4. Inicio de reproducción.
+5. Gestión de estado.
+6. Pausa/reanudación.
+7. Seek.
+8. Cambio de pista.
+9. Cola y siguiente/anterior.
+10. Liberación de recursos y recuperación ante errores.
+
+Verificar:
+- Motor o librería utilizada.
+- Formatos y codecs soportados.
+- Buffering y precarga.
+- Gapless playback.
+- Gestión de audio focus.
+- Salida Bluetooth y dispositivos externos.
+- Interrupciones del sistema.
+- Reproducción en segundo plano.
+- Notificaciones y controles externos.
+- Consumo de batería, memoria y CPU.
+
+## VIBE HELLO — crossfade inteligente
+VIBE HELLO debe ser un motor funcional de transición entre pistas, no una animación que simula una mezcla.
+
+Investigar si existen en BitChord mecanismos de análisis, transición, automatización o procesamiento que puedan aportar ideas. Verificar cada capacidad en código y pruebas.
+
+Diseño objetivo para VIBEATS:
+- Preparar la siguiente pista antes del final de la actual.
+- Calcular ventanas de transición sin cortar contenido importante.
+- Ajustar curvas de volumen para evitar saltos.
+- Evitar clipping y distorsión.
+- Gestionar cancelación, seek, pausa y cambios manuales durante una transición.
+- Recuperarse si la siguiente fuente no está disponible.
+- Permitir desactivar la función.
+- No anunciar análisis de BPM, tonalidad, beats o estructura si no se ha ejecutado realmente.
+
+Cuando exista análisis musical fiable, se puede estudiar:
+- BPM y tempo.
+- Beats y downbeats.
+- Tonalidad estimada.
+- Energía.
+- Actividad vocal.
+- Intro, outro y secciones.
+- Compatibilidad musical entre pistas.
+
+No todos estos datos estarán disponibles para todas las canciones. Definir degradación elegante cuando falte información.
+
+## Pruebas obligatorias
+- Inicio y pausa repetidos.
+- Seek durante reproducción.
+- Cambio rápido de pistas.
+- Cola vacía y cola extensa.
+- Pista no disponible.
+- Interrupciones del sistema.
+- Bluetooth y cambio de salida.
+- Crossfade con pistas de distinta duración y nivel.
+- Cancelación durante una transición.
+- Memoria y estabilidad en sesiones largas.
+
+## Principios de VIBEATS
+Conservar el protagonismo de las portadas, fondos adaptativos y transiciones suaves. La mejora técnica no debe eliminar la experiencia visual distintiva del reproductor.
+
+
+========================================================================================
+04_LETRAS_Y_SINCRONIZACION.md
+========================================================================================
+# 04 — Letras, proveedores y sincronización
+
+## Objetivo
+Investigar cómo BitChord obtiene, almacena, muestra y sincroniza letras, si esas capacidades están presentes en el código. No inferir proveedores ni APIs por nombres o referencias indirectas.
+
+## Auditoría técnica
+Localizar:
+- Modelos de letra.
+- Interfaces de proveedor.
+- Clientes de red.
+- Parsers y normalizadores.
+- Caché y almacenamiento.
+- Identificadores de pista.
+- Correspondencia entre canción, artista, álbum y versión.
+- Sincronización por timestamp.
+- Tratamiento de letras no sincronizadas.
+- Manejo de errores, rate limits y respuestas incompletas.
+- Pruebas de parsing y sincronización.
+
+## Requisitos objetivo para VIBEATS
+### Obtención
+- Proveedores desacoplados mediante interfaces.
+- Estrategia de fallback.
+- Identificación de canción robusta.
+- Detección de resultados incorrectos.
+- Caché con expiración y actualización.
+- Manejo de límites y fallos de red.
+
+### Presentación
+- Letras sincronizadas y no sincronizadas.
+- Resaltado de línea actual.
+- Desplazamiento automático estable.
+- Transiciones discretas.
+- Accesibilidad y tamaño de texto configurable.
+- Estado vacío y errores claros.
+
+### Sincronización
+- Tiempos vinculados al reloj real de reproducción.
+- Corrección de deriva.
+- Respuesta a seek, pausa, reanudación y cambio de velocidad, si aplica.
+- Tratamiento de timestamps inválidos.
+- Sincronización consistente tras cambiar de dispositivo o recuperar sesión, cuando sea compatible.
+
+## Legalidad
+Las letras pueden estar protegidas por derechos de autor. No extraerlas ni redistribuirlas sin autorización. Verificar las condiciones de cada proveedor, territorios, atribución, caché y uso permitido.
+
+## Entregable
+Documentar cada proveedor encontrado con evidencia de código, condiciones de uso verificables, formato de respuesta, límites y comportamiento de fallback. No afirmar que existe soporte multi-provider hasta comprobarlo.
+
+
+========================================================================================
+05_BUSQUEDA_HOME_BIBLIOTECA_Y_DISCOVERY.md
+========================================================================================
+# 05 — Home, búsqueda, biblioteca y discovery
+
+## Objetivo
+Ampliar la investigación más allá del reproductor. BitChord debe revisarse como una aplicación completa, y cada patrón útil debe evaluarse para VIBEATS.
+
+## Home
+Investigar:
+- Composición de pantalla.
+- Secciones y orden.
+- Carga incremental.
+- Estados de carga, vacío y error.
+- Datos personalizados.
+- Recomendaciones y sus fuentes.
+- Actualización y caché.
+- Navegación desde cada módulo.
+
+Objetivo VIBEATS: Home inteligente, dinámico y personalizado, con contenido relevante y sin convertir la pantalla en una colección desordenada de tarjetas.
+
+## Búsqueda
+Investigar:
+- Campo de búsqueda y estados.
+- Debounce.
+- Historial y sugerencias.
+- Búsqueda local y remota.
+- Ranking y relevancia.
+- Filtros y categorías.
+- Resultados de canciones, artistas, álbumes y playlists.
+- Paginación.
+- Errores y cancelación de consultas.
+- Accesibilidad y teclado.
+
+Objetivo VIBEATS: resultados rápidos, relevantes, visualmente claros y coherentes entre categorías.
+
+## Biblioteca
+Investigar:
+- Persistencia local.
+- Playlists y colecciones.
+- Favoritos.
+- Orden y filtros.
+- Sincronización.
+- Importación y exportación, si existe.
+- Gestión de duplicados.
+- Estados sin conexión.
+- Consistencia tras reiniciar la app.
+
+Objetivo VIBEATS: biblioteca flexible, organizada y fiable, sin perder datos del usuario.
+
+## Discovery y recomendaciones
+Investigar:
+- Cómo se generan las recomendaciones.
+- Qué datos se utilizan.
+- Si existe ranking, reglas o personalización.
+- Qué se calcula localmente y qué depende del servidor.
+- Privacidad y controles del usuario.
+- Explicabilidad y manejo de resultados irrelevantes.
+
+No describir un algoritmo como IA si el código solo aplica reglas estáticas.
+
+## Nuevas tarjetas y superficies
+Se pueden rediseñar tarjetas independientes, módulos de recomendaciones, discovery, paneles y menús que no estén protegidos. No modificar las tarjetas principales de experiencias musicales protegidas ni la barra principal.
+
+
+========================================================================================
+06_ARQUITECTURA_RENDIMIENTO_Y_CALIDAD.md
+========================================================================================
+# 06 — Arquitectura, rendimiento, pruebas y calidad
+
+## Objetivo
+Identificar decisiones arquitectónicas reutilizables y riesgos técnicos antes de implementar nuevas funciones en VIBEATS.
+
+## Arquitectura
+Investigar:
+- Separación de capas.
+- Modelos y contratos.
+- Estado de UI.
+- ViewModels y ciclo de vida.
+- Repositorios y fuentes de datos.
+- Servicios y casos de uso.
+- Inyección de dependencias.
+- Modularización.
+- Concurrencia y cancelación.
+- Persistencia y migraciones.
+- Comunicación con backend.
+
+Registrar cómo se conectan realmente los módulos. No imponer una arquitectura por moda si el proyecto actual requiere otra.
+
+## Rendimiento
+Medir:
+- Tiempo de inicio.
+- Tiempo de carga de pantallas.
+- Latencia de búsqueda.
+- Inicio de reproducción.
+- Saltos o cortes de audio.
+- Uso de CPU, RAM y batería.
+- Tamaño de recursos.
+- Trabajo en segundo plano.
+- Rendimiento en dispositivos modestos.
+- Jank y fluidez de animaciones.
+
+## Calidad
+- Pruebas unitarias.
+- Pruebas de integración.
+- Pruebas de UI.
+- Pruebas de regresión.
+- Pruebas de accesibilidad.
+- Manejo de errores.
+- Logs sin datos sensibles.
+- Compatibilidad entre versiones.
+- CI y automatización.
+
+## Inteligencia musical
+Si se investigan modelos o análisis de audio:
+- Verificar modelo, licencia y procedencia.
+- Verificar formato, tamaño y requisitos de ejecución.
+- Medir latencia, memoria y precisión.
+- Distinguir inferencia real de metadatos estimados.
+- Diseñar fallback si el modelo no está disponible.
+- Evitar bloquear el hilo principal.
+- No enviar audio a servicios externos sin informar y contar con base legal y consentimiento apropiados.
+
+## Criterios de aceptación
+Una mejora solo se considera completa cuando:
+1. Está implementada en el proyecto real.
+2. Compila en el entorno objetivo.
+3. Tiene pruebas relevantes.
+4. No rompe funciones existentes.
+5. No altera componentes protegidos.
+6. Sus dependencias y licencias están verificadas.
+7. El rendimiento se ha comprobado.
+8. La documentación describe el comportamiento real.
+
+
+========================================================================================
+07_LICENCIAS_Y_REGLAS_DE_REUTILIZACION.md
+========================================================================================
+# 07 — Licencias, cumplimiento y reutilización responsable
+
+## Estado de licencia de BitChord
+El proyecto BitChord fue identificado anteriormente como publicado bajo **GNU GPL-3.0**. Antes de reutilizar código, volver a verificar el archivo LICENSE del repositorio y cualquier aviso adicional o excepción aplicable.
+
+## Consecuencias prácticas
+No asumir que se puede copiar código GPL dentro de cualquier aplicación sin obligaciones. Si se incorpora o distribuye una obra derivada, pueden aplicar obligaciones de GPL-3.0, incluyendo disponibilidad del código fuente correspondiente y preservación de avisos y licencia, según el caso.
+
+Consultar asesoramiento especializado si hay dudas sobre si una integración crea una obra derivada o cómo se distribuye.
+
+## Reglas de trabajo
+- Priorizar investigación de patrones y diseño de implementaciones independientes.
+- No copiar archivos o bloques de código sin revisar la licencia.
+- Registrar cualquier fragmento reutilizado, su origen y licencia.
+- Mantener avisos de copyright y licencia cuando corresponda.
+- Revisar licencias de dependencias, modelos, datasets y recursos.
+- Verificar términos de proveedores de música, metadatos y letras.
+- No asumir que un modelo ONNX, librería nativa o recurso incluido tiene la misma licencia que el repositorio.
+- No incorporar binarios sin identificar su origen, licencia, versión y compatibilidad.
+- No eliminar avisos legales.
+- No presentar código de terceros como código original de VIBEATS.
+
+## Binarios pesados omitidos del paquete de referencia anterior
+El paquete de referencia previo omitió seis binarios precompilados pesados:
+- `app/libs/onnxruntime-android-1.28.0-automix.aar`
+- `app/src/main/assets/beat_this_final0_q8.onnx`
+- `app/src/main/assets/vocals_umxhq_int8.onnx`
+- `app/src/main/jniLibs/arm64-v8a/libffmpegJNI.so`
+- `app/src/main/jniLibs/armeabi-v7a/libffmpegJNI.so`
+- `app/src/main/jniLibs/x86_64/libffmpegJNI.so`
+
+Sus nombres y rutas fueron observados en el inventario anterior. No se incluyen sus contenidos ni se certifica aquí su licencia, función exacta o disponibilidad actual. El código fuente relacionado debe examinarse por separado.
+
+## Regla final
+La referencia a BitChord debe servir para comprender problemas, enfoques y alternativas. VIBEATS debe desarrollar una solución propia, verificable y legalmente compatible.

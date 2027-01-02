@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.BubbleSubSection
 import com.example.data.Catalog
 import com.example.data.EssntStore
@@ -893,12 +894,6 @@ fun EssntApp(
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
-                onOpenYouTubeTrackMenuWithPlaylist = { yt, ctxPid -> store.openYouTubeTrackMenu(yt, ctxPid) },
-                onRemoveTrack = { vid ->
-                    state.selectedYtPlaylist?.let { pl ->
-                        store.removeFromYouTubePlaylist(pl.id, vid)
-                    }
-                },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) }
             )
@@ -914,6 +909,12 @@ fun EssntApp(
                 },
                 onFetchLyricsForYouTube = { title, artist -> store.fetchAndShowLiveLyrics(title, artist) },
                 onOpenYouTubeTrackMenu = { yt -> store.openYouTubeTrackMenu(yt) },
+                onOpenYouTubeTrackMenuWithPlaylist = { yt, ctxPid -> store.openYouTubeTrackMenu(yt, ctxPid) },
+                onRemoveTrack = { vid ->
+                    state.selectedYtPlaylist?.let { pl ->
+                        store.removeFromYouTubePlaylist(pl.id, vid)
+                    }
+                },
                 onPlayYouTubeNext = { yt -> store.playYouTubeNext(yt) },
                 onOpenYouTubePlaylistPicker = { yt -> store.openYouTubePlaylistPicker(yt) },
                 onOpenYouTubePlaylistMenu = { pl, tracks -> store.openPlaylistMenu(PlaylistMenuTarget.YouTube(pl, tracks)) },
@@ -1396,8 +1397,10 @@ fun EssntApp(
             exit = fadeOut(tween(55)),
             modifier = Modifier.zIndex(2f)
         ) {
+            val visualizerState by store.visualizerState.collectAsStateWithLifecycle()
             PlayerScreen(
                 state = state,
+                visualizerState = visualizerState,
                 onClose = { showPlayer = false },
                 onTogglePlay = { store.togglePlay() },
                 onNext = { store.next() },

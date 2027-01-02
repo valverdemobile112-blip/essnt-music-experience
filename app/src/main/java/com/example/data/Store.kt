@@ -22,6 +22,8 @@ import com.example.core.SmartLibraryAnalyzer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.audio.RealAudioVisualizerEngine
+import com.example.audio.RealSpectrumState
 import com.example.service.EssntPlaybackService
 import com.example.service.PlaybackServiceBridge
 import com.example.ui.components.YouTubeDeckController
@@ -156,6 +158,7 @@ data class EssntUiState(
     val outgoingYtDeck: Int = 1,
     val outgoingYtVolumeFactor: Float = 0f,
     val preCuedYouTubeTrack: YouTubeTrack? = null,
+    val vibeHelloState: VibeHelloTransitionState? = null,
     val extremePowerDb: Float = 0f,
     val positionMs: Long = 0L,
     val ytSeekSerial: Long = 0L,
@@ -298,6 +301,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
     private var artistProfileJob: Job? = null
     private var lastStorageRefreshElapsedMs: Long = 0L
     private var mediaPlayer: MediaPlayer? = null
+    private val realVisualizer = RealAudioVisualizerEngine(getApplication())
+    val visualizerState: StateFlow<RealSpectrumState> = realVisualizer.state
     private var outgoingPlayer: MediaPlayer? = null
     private val extremeAudioEngine = com.example.audio.ExtremeAudioEngine()
     private val onlineAudioBooster = com.example.audio.OnlineAudioBooster()
@@ -991,7 +996,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         ytFadeOutJob?.cancel()
         YouTubeDeckController.setPlaying(0, false)
         YouTubeDeckController.setPlaying(1, false)
-        _state.update { it.copy(playing = false, outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f) }
+        _state.update { it.copy(playing = false, outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f, vibeHelloState = null) }
         EssntPlaybackService.stop(getApplication())
     }
 
@@ -1026,19 +1031,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         bassBoost = null
     }
 
-    private fun startOutgoingCrossfade(player: MediaPlayer?, crossfadeSec: Int) {
+    private fun startOutgoingCrossfade(player: MediaPlayer?, crossfadeSec: Int, plan: VibeHelloPlan? = null) {
         if (player == null) return
         fadeOutJob?.cancel()
         releaseOutgoingPlayer()
         outgoingPlayer = player
-        val durationMs = (crossfadeSec.coerceIn(1, 12) * 1000L)
+        val strategy = plan?.strategy ?: VibeHelloStrategy.OUTRO_SAFE_FADE
+        val durationMs = (plan?.durationMs?.takeIf { it > 0L } ?: (crossfadeSec.coerceIn(1, 12) * 1000L))
         val startElapsed = SystemClock.elapsedRealtime()
         fadeOutJob = viewModelScope.launch {
             while (isActive && outgoingPlayer === player) {
                 val elapsed = SystemClock.elapsedRealtime() - startElapsed
                 val t = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 val targetVol = _state.value.volume
-                val gain = CrossfadeMath.outgoingGain(t)
+                val gain = VibeHelloEngine.outgoingGain(t, strategy)
                 val v = (targetVol * gain).coerceIn(0f, 1f)
                 runCatching { if (outgoingPlayer === player) player.setVolume(v, v) }
                 if (t >= 1f) break
@@ -1070,13 +1076,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             var isFreshLoad = false
             if (loadedLocalUri != uriStr || mediaPlayer == null) {
                 val previous = mediaPlayer
+                val localPlan = if (previous != null && crossfadeSec > 0 && play) {
+                    VibeHelloEngine.planForLocalTransition(
+                        outgoing = _state.value.queue.getOrNull(_state.value.index - 1)?.let { Catalog.getTrack(it, _state.value.localTracks) },
+                        incoming = track,
+                        configuredCrossfadeSec = crossfadeSec
+                    )
+                } else null
                 val canOverlap = previous != null && crossfadeSec > 0 && play && runCatching { previous.isPlaying }.getOrDefault(false)
                 if (canOverlap) {
                     // Move previous player to outgoing slot so it smoothly fades OUT while new track fades IN!
                     mediaPlayer = null
                     loadedLocalUri = null
                     releaseAudioEffects()
-                    startOutgoingCrossfade(previous, crossfadeSec)
+                    startOutgoingCrossfade(previous, crossfadeSec, localPlan)
                 } else {
                     releaseMediaPlayer()
                 }
@@ -1117,14 +1130,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                         fadeJob?.cancel()
                         mp.setVolume(0f, 0f)
                         if (!mp.isPlaying) mp.start()
-                        val durationMs = (crossfadeSec.coerceIn(1, 12) * 1000L)
+                        realVisualizer.attach(mp.audioSessionId)
+                        val inPlan = VibeHelloEngine.planForLocalTransition(
+                            outgoing = _state.value.queue.getOrNull(_state.value.index - 1)?.let { Catalog.getTrack(it, _state.value.localTracks) },
+                            incoming = track,
+                            configuredCrossfadeSec = crossfadeSec
+                        )
+                        val durationMs = inPlan.durationMs.takeIf { it > 0L } ?: (crossfadeSec.coerceIn(1, 12) * 1000L)
                         val startElapsed = SystemClock.elapsedRealtime()
                         fadeJob = viewModelScope.launch {
                             while (isActive && mediaPlayer === mp) {
                                 val elapsed = SystemClock.elapsedRealtime() - startElapsed
                                 val t = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                                 val currentTarget = _state.value.volume
-                                val gain = CrossfadeMath.incomingGain(t)
+                                val gain = VibeHelloEngine.incomingGain(t, inPlan.strategy)
                                 val v = (currentTarget * gain).coerceIn(0f, 1f)
                                 runCatching { if (mediaPlayer === mp) mp.setVolume(v, v) }
                                 if (t >= 1f) break
@@ -1139,9 +1158,11 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                         fadeJob?.cancel()
                         mp.setVolume(targetVol, targetVol)
                         if (!mp.isPlaying) mp.start()
+                        realVisualizer.attach(mp.audioSessionId)
                     }
                 } else {
                     fadeJob?.cancel()
+                    realVisualizer.setPaused()
                     if (mp.isPlaying) mp.pause()
                     abandonAudioFocus()
                 }
@@ -1156,6 +1177,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         fadeJob?.cancel()
         fadeOutJob?.cancel()
         releaseOutgoingPlayer()
+        realVisualizer.setPaused()
         runCatching { if (mediaPlayer?.isPlaying == true) mediaPlayer?.pause() }
         abandonAudioFocus()
     }
@@ -1167,6 +1189,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         fadeOutJob = null
         releaseOutgoingPlayer()
         releaseAudioEffects()
+        realVisualizer.release()
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
         loadedLocalUri = null
@@ -1468,8 +1491,20 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         else null
     }
 
+    fun getSmartQueueSuggestions(limit: Int = 6): List<YouTubeTrack> {
+        val s = _state.value
+        return SmartQueueEngine.buildSmartQueueSuggestions(
+            activeTrack = s.activeYouTubeTrack,
+            activeQueue = s.ytQueue,
+            history = s.ytHistory,
+            homeCharts = s.homeCharts,
+            liked = s.ytLiked + s.ytAccountLiked,
+            limit = limit
+        )
+    }
+
     /**
-     * Synchronized single-clock equal-power crossfade driving BOTH outgoing and incoming
+     * VIBE HELLO synchronized single-clock equal-power crossfade driving BOTH outgoing and incoming
      * YouTube decks simultaneously via main-Looper JS commands (never pauses in background!).
      */
     private fun runUnifiedYouTubeCrossfade(outgoingDeck: Int, incomingDeck: Int, crossfadeSec: Int) {
@@ -1479,10 +1514,24 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         if (crossfadeSec <= 0) {
             YouTubeDeckController.setVolume(outgoingDeck, 0, computeYtBoostFactor(), _state.value.isUltraAudioActive, _state.value.isExtremeModeActive, _state.value.extremeIntensity)
             YouTubeDeckController.setPlaying(outgoingDeck, false)
-            _state.update { it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f) }
+            _state.update { it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f, vibeHelloState = null) }
             return
         }
-        val durationMs = (crossfadeSec.coerceIn(1, 12) * 1000L)
+        val initialSnap = _state.value
+        val plan = VibeHelloEngine.planForYouTubeTransition(
+            outgoing = initialSnap.outgoingYouTubeTrack,
+            incoming = initialSnap.activeYouTubeTrack,
+            outgoingDurationSec = initialSnap.ytDuration,
+            configuredCrossfadeSec = crossfadeSec
+        )
+        val durationMs = plan.durationMs.takeIf { it > 0L } ?: (crossfadeSec.coerceIn(1, 12) * 1000L)
+        val incomingLabel = initialSnap.activeYouTubeTrack?.let {
+            YouTubeApi.extractArtistAndTitle(it.title, it.channelTitle).second.ifBlank { it.title }
+        }.orEmpty()
+        val outgoingLabel = initialSnap.outgoingYouTubeTrack?.let {
+            YouTubeApi.extractArtistAndTitle(it.title, it.channelTitle).second.ifBlank { it.title }
+        }.orEmpty()
+
         unifiedCrossfadeJob = viewModelScope.launch {
             // Keep outgoing track playing smoothly at 100% until incoming deck genuinely starts playing
             // (up to 5.5s) so slow connections never fade into silence.
@@ -1495,7 +1544,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     YouTubeDeckController.setPlaying(outgoingDeck, false)
                     _state.update {
                         if (it.activeYtDeck == incomingDeck) {
-                            it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f)
+                            it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f, vibeHelloState = null)
                         } else it
                     }
                     return@launch
@@ -1519,15 +1568,15 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     YouTubeDeckController.setPlaying(outgoingDeck, false)
                     _state.update {
                         if (it.activeYtDeck == incomingDeck) {
-                            it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f)
+                            it.copy(outgoingYouTubeTrack = null, outgoingYtVolumeFactor = 0f, ytCrossfadeFactor = 1f, vibeHelloState = null)
                         } else it
                     }
                     return@launch
                 }
                 val elapsed = SystemClock.elapsedRealtime() - fadeStart
                 val t = (elapsed.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                val outGain = CrossfadeMath.outgoingGain(t)
-                val inGain = CrossfadeMath.incomingGain(t)
+                val outGain = VibeHelloEngine.outgoingGain(t, plan.strategy)
+                val inGain = VibeHelloEngine.incomingGain(t, plan.strategy)
                 val boost = computeYtBoostFactor()
                 val ultra = s.isUltraAudioActive
                 val ext = s.isExtremeModeActive
@@ -1542,7 +1591,19 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 _state.update { cur ->
                     cur.copy(
                         outgoingYtVolumeFactor = if (cur.outgoingYouTubeTrack != null) outGain else 0f,
-                        ytCrossfadeFactor = inGain
+                        ytCrossfadeFactor = inGain,
+                        vibeHelloState = if (cur.outgoingYouTubeTrack != null && t < 1f) {
+                            VibeHelloTransitionState(
+                                active = true,
+                                strategy = plan.strategy,
+                                label = plan.label,
+                                reason = plan.reason,
+                                outgoingTitle = outgoingLabel,
+                                incomingTitle = incomingLabel,
+                                progress = t,
+                                durationMs = durationMs
+                            )
+                        } else null
                     )
                 }
                 if (t >= 1f) break
@@ -1562,7 +1623,8 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                     outgoingYouTubeTrack = null,
                     outgoingYtVolumeFactor = 0f,
                     ytCrossfadeFactor = 1f,
-                    preCuedYouTubeTrack = nextCue
+                    preCuedYouTubeTrack = nextCue,
+                    vibeHelloState = null
                 )
             }
             if (nextCue != null && nextCue.videoId != done.activeYouTubeTrack?.videoId && nextCue.videoId != lastPreCuedVideoId) {
@@ -2346,7 +2408,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _state.update { it.copy(lyricsLoading = true, lyricsError = null) }
-            val res = LyricsApi.fetchLyrics(
+            val res = LyricsProviderRegistry.lookup(
                 title = track.title,
                 artist = Catalog.artistNames(track),
                 trackId = track.id,
@@ -2356,12 +2418,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(lyricsLoading = false, lyricsMap = it.lyricsMap + (track.id to lyrics)) }
                 lyrics.synced?.let { lines -> translateLyricsIfNeeded(track.id, lines.map { it.text }) }
             }.onFailure {
-                _state.update { it.copy(lyricsLoading = false, lyricsError = "No se pudo conectar con LRCLIB en este momento.") }
+                _state.update { it.copy(lyricsLoading = false, lyricsError = "No se pudo conectar con los proveedores de letras en este momento.") }
             }
         }
     }
 
-    // Real LRCLIB Live Synced Lyrics loader for YouTube tracks (duration-aware + smart translation)
+    // Real multi-provider Live Synced Lyrics loader for YouTube tracks (LRCLIB -> LYRICS.OVH fallback)
     fun loadLyricsForYouTube(yt: YouTubeTrack, force: Boolean = false) {
         val key = "yt:${yt.videoId}"
         val existing = _state.value.lyricsMap[key]
@@ -2373,13 +2435,12 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(lyricsLoading = true, lyricsError = null) }
             val (artist, title) = YouTubeApi.extractArtistAndTitle(yt.title, yt.channelTitle)
             val durSec = if (_state.value.activeYouTubeTrack?.videoId == yt.videoId) _state.value.ytDuration else 0
-            LyricsApi.fetchLyrics(
+            LyricsProviderRegistry.lookup(
                 title = title,
                 artist = artist,
                 trackId = null,
                 durationSec = durSec,
-                rawTitle = yt.title,
-                channelTitle = yt.channelTitle
+                rawTitle = yt.title
             )
                 .onSuccess { lyrics ->
                     _state.update { it.copy(lyricsLoading = false, lyricsMap = it.lyricsMap + (key to lyrics)) }
@@ -4971,6 +5032,7 @@ class EssntStore(application: Application) : AndroidViewModel(application) {
         hardwareAudioMonitor.stop()
         EssntPlaybackService.stop(getApplication())
         onlineAudioBooster.disableAndRelease()
+        realVisualizer.release()
         releaseMediaPlayer()
     }
 }

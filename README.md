@@ -1,14 +1,14 @@
 <div align="center">
   <img src="app/src/main/res/drawable/ic_essnt_logo_v7.png" alt="VIBEATS Logo" width="110" />
 
-  # VIBEATS · v28.1.0
+  # VIBEATS · v29.0.0
 
-  **Reproductor y plataforma musical nativa para Android con Crossfade Dual-Deck S-curve equal-power, letras sincronizadas precisas, buscador y borrado individual en playlists, Liquid Glass 2.0, nuevos íconos de navegación, VIBE FLAME (12 niveles 3D) y VIBE AI global.**
+  **Reproductor y plataforma musical nativa para Android con Deep Evolution: Liquid Glass aislado, VIBE HELLO equal-power, Audio Intelligence honesto, visualizador FFT real, letras multi-proveedor (LRCLIB + LYRICS.OVH), Smart Home/Queue/Search, Biblioteca filtrable, VIBE FLAME (12 niveles 3D) y VIBE AI.**
 
   ![Platform](https://img.shields.io/badge/Android-API%2024%E2%80%9336-3DDC84?style=for-the-badge&logo=android&logoColor=white)
   ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
-  ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass%202.0-0A84FF?style=for-the-badge)
-  ![Version](https://img.shields.io/badge/Release-v28.1.0%20(build%202810)-1DB954?style=for-the-badge)
+  ![Material 3](https://img.shields.io/badge/Material%20Design%203-Liquid%20Glass-0A84FF?style=for-the-badge)
+  ![Version](https://img.shields.io/badge/Release-v29.0.0%20(build%202900)-1DB954?style=for-the-badge)
 </div>
 
 ---

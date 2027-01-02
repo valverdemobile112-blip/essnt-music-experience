@@ -1,5 +1,28 @@
 # Changelog — VIBEATS
 
+## [29.0.0] — 2027-01-01 (versionCode 2900 · Lanzamiento Público Global)
+### VIBEATS 29.0.0 — DEEP EVOLUTION MASTER TRANSFORMATION
+- **01 Liquid Glass System Aislado & Motion Design (`DeepEvolutionGlass.kt`):**
+  - Nuevas superficies reutilizables `DeepGlassSurface`, `DeepGlassPopoverMenu`, `DeepGlassPanel`, `DeepGlassActionChip` (`48 dp` + microinteracción spring) y `DeepMotionSpecs`, completamente aisladas de `LiquidGlass.kt` para no alterar ninguno de los 3 componentes protegidos.
+- **02 Audio Intelligence & VIBE HELLO (`VibeAudioIntelligence.kt`, `VibeHelloEngine.kt`, `Store.kt`, `PlayerScreen.kt`):**
+  - Motor de perfilado por metadatos reales (`METADATA_HEURISTIC`, `isMeasuredFromPcm = false`, sin BPM/tonalidad fabricados) con popover honesto en Now Playing (`player_audio_intel_button` / `DeepGlassPopoverMenu`).
+  - Motor de crossfade dual-deck `VIBE HELLO` con 4 estrategias equal-power (`TEMPO_COMPATIBLE_SMOOTH`, `LOW_ENERGY_BRIDGE`, `SHORT_PUNCHY`, `OUTRO_SAFE_FADE`), límites seguros para pistas cortas e indicador flotante real (`VibeHelloTransitionBanner`).
+- **03 Letras Multi-Proveedor con Caché TTL (`LyricsApi.kt`, `Store.kt`):**
+  - Contrato desacoplado `LyricsProvider`, caché LRU acotada (`128` entradas, TTL `24 h` aciertos / `30 min` vacíos), proveedor secundario público `LyricsOvhProvider` (solo texto plano, sin timestamps inventados) y `LyricsProviderRegistry` con fallback automático (`LRCLIB` → `LYRICS.OVH`).
+- **04 Smart Home, Smart Queue, Search & Biblioteca (`SmartQueueEngine.kt`, `HomeScreen.kt`, `SearchScreen.kt`, `LibraryScreen.kt`, `PlayerScreen.kt`):**
+  - `SmartHomeInsightsBar` con datos reales de escucha (`continueTrack`, género top, minutos reales).
+  - `SearchSmartSuggestionsRow` sin acentos con tolerancia a subsecuencias sobre historial, artistas y géneros.
+  - Panel de **Sugerencias inteligentes** en la cola de YouTube dentro de `PlayerScreen` (`DeepGlassPanel` + acción *Siguiente*).
+  - Buscador interno (`library_internal_search`) y filtros consistentes (`Todo`, `Playlists`, `Favoritas`) para YouTube y listas locales, ubicados estrictamente debajo del carrusel protegido y VIBE FLAME.
+- **05 Visualizador de Espectro Real (`RealAudioVisualizerEngine.kt`):**
+  - Análisis FFT real de 16 bandas logarítmicas mediante Android `Visualizer` sobre sesiones locales `MediaPlayer` con permiso `RECORD_AUDIO` concedido, en `StateFlow` aislado y apagado inmediato en pausa/cierre (cero barras aleatorias).
+- **06 Auditoría de Licencias GPL-3.0 (`LICENSES_AUDIT.md`) y Regresión Protegida:**
+  - Verificación completa de dependencias (Apache-2.0 / EPL-1.0 / Google SDK Terms; cero código, binarios ni modelos ONNX de BitChord).
+  - **Componentes protegidos intactos:** *Main Navigation Bar*, *Music Experience Cards*, *VIBE FLAME* y `LiquidGlass.kt` sin modificaciones respecto a `v28.1.0`.
+- **07 Pruebas y Publicación:**
+  - `DeepEvolutionTest.kt` ampliada a 13 tests. **106/106 tests unitarios**, `assembleDebug`, `assembleRelease` y `lintVitalRelease` aprobados sin errores.
+  - Eliminadas versiones anteriores en `lanzamientos/` y publicados `VIBEATS-v29.0.0-release.apk`, `VIBEATS-v29.0.0-debug.apk` y sus `.sha256`.
+
 ## [28.1.0] — 2027-01-01 (versionCode 2810 · Lanzamiento Público Global)
 ### VIBEATS 28.1.0 — FINAL PLAYBACK & NAVIGATION UPDATE
 - **01 Crossfade Dual-Deck Real con Curva S Equal-Power (`CrossfadeMath.kt`, `Store.kt`):**

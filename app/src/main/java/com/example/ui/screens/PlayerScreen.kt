@@ -206,7 +206,16 @@ import com.example.ui.components.FluidBar
 import com.example.ui.components.GlassBubbleDialog
 import com.example.ui.components.RemoteCoverImage
 import com.example.ui.components.StarBounceButton
+import com.example.audio.RealSpectrumState
+import com.example.data.SmartQueueEngine
+import com.example.data.VibeAudioIntelligence
+import com.example.data.VibeHelloEngine
+import com.example.ui.components.DeepGlassPanel
+import com.example.ui.components.DeepGlassPopoverMenu
+import com.example.ui.components.RealSpectrumVisualizer
 import com.example.ui.components.SwipeTrackRow
+import com.example.ui.components.VibeHelloTransitionBanner
+import androidx.compose.material.icons.outlined.Info
 import com.example.ui.components.rememberRemoteBitmap
 import com.example.ui.theme.LocalEssntVisuals
 import com.example.ui.theme.OnArt
@@ -285,7 +294,8 @@ fun PlayerScreen(
     miniPlayerBounds: Rect? = null,
     hasBottomBar: Boolean = true,
     navCollapsed: Boolean = false,
-    onCollapseProgress: (Float) -> Unit = {}
+    onCollapseProgress: (Float) -> Unit = {},
+    visualizerState: RealSpectrumState = RealSpectrumState()
 ) {
     val visuals = LocalEssntVisuals.current
     val context = LocalContext.current
@@ -298,6 +308,7 @@ fun PlayerScreen(
     var mediaView by remember { mutableStateOf(if (activeYt != null) MediaView.VIDEO else MediaView.PORTADA) }
     var showOutputSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showAudioIntel by remember { mutableStateOf(false) }
     var editingQueue by remember { mutableStateOf(false) }
     var immersiveLyrics by remember { mutableStateOf(false) }
     var lyricsInteractionTick by remember { mutableIntStateOf(0) }
@@ -1228,24 +1239,120 @@ fun PlayerScreen(
                             .clip(CircleShape)
                             .background(OnArt.fg.copy(alpha = 0.65f))
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Reproduciendo desde ${state.source}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = OnArt.fg.copy(alpha = 0.80f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.fillMaxWidth()
-                    )
+                    ) {
+                        Text(
+                            text = "Reproduciendo desde ${state.source}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = OnArt.fg.copy(alpha = 0.80f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        IconButton(
+                            onClick = { showAudioIntel = !showAudioIntel },
+                            modifier = Modifier.testTag("player_audio_intel_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = "Perfil de inteligencia de audio",
+                                tint = OnArt.fg.copy(alpha = if (showAudioIntel) 1f else 0.75f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
             // Middle content (Cover / Video / Lyrics / Queue)
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .zIndex(20f)
+                ) {
+                    VibeHelloTransitionBanner(transition = state.vibeHelloState)
+                    DeepGlassPopoverMenu(
+                        visible = showAudioIntel && (activeYt != null || track != null),
+                        darkOverlay = true,
+                        modifier = Modifier.testTag("player_audio_intel_popover")
+                    ) {
+                        val profile = remember(activeYt?.videoId, track?.id, state.ytDuration) {
+                            when {
+                                activeYt != null -> {
+                                    val (art, ttl) = YouTubeApi.extractArtistAndTitle(activeYt.title, activeYt.channelTitle)
+                                    VibeAudioIntelligence.analyzeTrack(ttl, art, state.ytDuration)
+                                }
+                                track != null -> VibeAudioIntelligence.analyzeTrack(
+                                    track.title,
+                                    Catalog.artistNames(track),
+                                    track.duration
+                                )
+                                else -> null
+                            }
+                        }
+                        val crossfadeSec = state.getSettingString("reproduccion", "crossfade").toIntOrNull() ?: 0
+                        val nextPlan = remember(activeYt?.videoId, state.ytQueue, state.ytQueueIndex, crossfadeSec, track?.id, state.queue, state.index) {
+                            if (activeYt != null) {
+                                val nextYt = state.ytQueue.getOrNull(state.ytQueueIndex + 1)
+                                VibeHelloEngine.planForYouTubeTransition(activeYt, nextYt, state.ytDuration, crossfadeSec)
+                            } else if (track != null) {
+                                val nextTrack = state.queue.getOrNull(state.index + 1)?.let { Catalog.getTrack(it, state.localTracks) }
+                                VibeHelloEngine.planForLocalTransition(track, nextTrack, crossfadeSec)
+                            } else null
+                        }
+                        if (profile != null) {
+                            Text(
+                                text = "VIBEATS Audio Intelligence",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Género: ${profile.genre} · Energía: ${profile.energyBand.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.88f)
+                            )
+                            val tags = buildList {
+                                add("Vocales: ${profile.vocalDensity.name.lowercase().replaceFirstChar { it.uppercase() }}")
+                                if (profile.isAcousticOrBallad) add("Acústica/Balada")
+                                if (profile.isElectronicOrRemix) add("Electrónica/Remix")
+                                if (profile.isLive) add("En vivo")
+                                if (profile.durationSec > 0) add("${profile.durationSec}s")
+                            }.joinToString(" · ")
+                            Text(text = tags, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
+                            nextPlan?.let { p ->
+                                Text(
+                                    text = "VIBE HELLO: ${p.strategy.shortBadge} (${p.durationMs / 1000f}s) — ${p.reason}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFF3B5C8)
+                                )
+                            }
+                            Text(
+                                text = "Fuente: metadatos (sin análisis PCM/BPM/key en streaming WebView)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.56f)
+                            )
+                        }
+                    }
+                    if (visualizerState.isRealDataActive && state.playing && !isPureYt) {
+                        RealSpectrumVisualizer(
+                            bands = visualizerState.bands,
+                            isRealDataActive = true,
+                            modifier = Modifier.padding(horizontal = 24.dp)
+                        )
+                    }
+                }
                 // Measured slot for the persistent YouTube WebView hosted at app root (survives closing player!)
                 DisposableEffect(showVideoCard, activeYt?.videoId) {
                     if (!showVideoCard || activeYt == null) {
@@ -1922,6 +2029,16 @@ fun PlayerScreen(
                                             Text("No hay más canciones en la cola de YouTube.", style = MaterialTheme.typography.bodyMedium, color = OnArt.dim, textAlign = TextAlign.Center)
                                         }
                                     } else {
+                                        val smartSuggestions = remember(activeYt?.videoId, state.ytQueue, state.ytHistory, state.homeCharts, state.ytLiked) {
+                                            SmartQueueEngine.buildSmartQueueSuggestions(
+                                                activeTrack = activeYt,
+                                                activeQueue = state.ytQueue,
+                                                history = state.ytHistory,
+                                                homeCharts = state.homeCharts,
+                                                liked = state.ytLiked,
+                                                limit = 5
+                                            )
+                                        }
                                         LazyColumn(modifier = Modifier.weight(1f)) {
                                             itemsIndexed(state.ytQueue, key = { idx, y -> "ytq-$idx-${y.videoId}" }) { idx, qYt ->
                                                 val isCur = idx == state.ytQueueIndex && qYt.videoId == activeYt?.videoId
@@ -1957,6 +2074,46 @@ fun PlayerScreen(
                                                         }
                                                         IconButton(onClick = { onOpenYouTubeTrackMenu(qYt) }) {
                                                             Icon(Icons.Rounded.MoreHoriz, contentDescription = "Más opciones", tint = OnArt.dim, modifier = Modifier.size(20.dp))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (smartSuggestions.isNotEmpty()) {
+                                                item(key = "smart_queue_suggestions_panel") {
+                                                    Spacer(modifier = Modifier.height(10.dp))
+                                                    DeepGlassPanel(
+                                                        darkOverlay = true,
+                                                        modifier = Modifier.testTag("smart_queue_suggestions_panel")
+                                                    ) {
+                                                        Text(
+                                                            text = "Sugerencias inteligentes",
+                                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = OnArt.fg
+                                                        )
+                                                        smartSuggestions.forEach { sug ->
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(48.dp)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .clickable { onPlayYouTubeNext(sug) }
+                                                                    .padding(horizontal = 4.dp)
+                                                            ) {
+                                                                RemoteCoverImage(
+                                                                    url = sug.thumbnailUrl,
+                                                                    highResVideoId = sug.videoId,
+                                                                    size = 36.dp,
+                                                                    radius = 6.dp,
+                                                                    contentDescription = sug.title
+                                                                )
+                                                                Spacer(modifier = Modifier.width(10.dp))
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    Text(sug.title, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = OnArt.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                    Text(sug.channelTitle, style = MaterialTheme.typography.labelSmall, color = OnArt.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                }
+                                                                Text("Siguiente", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFFF3B5C8))
+                                                            }
                                                         }
                                                     }
                                                 }
